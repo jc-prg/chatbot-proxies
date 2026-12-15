@@ -1,0 +1,61 @@
+name: mcp-workspace
+
+services:
+  mcp-server:
+    build: ./server
+    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    environment:
+      WORKSPACE_PATH: /workspace
+      DB_PATH: /data/mcp.sqlite3
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+      SERVER_MODE: ${SERVER_MODE:-read_write}
+      EXCLUDE_NAMES: ${EXCLUDE_NAMES:-.env,.env.*,.git,.claude,.ssh,.DS_Store}
+      FOLLOW_SYMLINKS: ${FOLLOW_SYMLINKS:-false}
+      MAX_READ_BYTES: ${MAX_READ_BYTES:-1000000}
+      MAX_WRITE_BYTES: ${MAX_WRITE_BYTES:-5000000}
+      MAX_DOWNLOAD_BYTES: ${MAX_DOWNLOAD_BYTES:-50000000}
+      MAX_LIST_ENTRIES: ${MAX_LIST_ENTRIES:-1000}
+      FETCH_TIMEOUT: ${FETCH_TIMEOUT:-30}
+      ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-90}
+    volumes:
+      - ${WORKSPACE_DIR:-./workspace}:/workspace
+      - ./data:/data
+    ports:
+      - "${MCP_BIND:-127.0.0.1}:${MCP_PUBLISHED_PORT:-8765}:8765"
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PUBLISHED_PORT:-8766}:8766"
+    restart: unless-stopped
+
+  proxy:
+    build: ./proxy
+    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    environment:
+      PROXY_API_KEY: ${PROXY_API_KEY:?set PROXY_API_KEY in .env}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen4:35b-a3b}
+      ALLOWED_MODELS: ${ALLOWED_MODELS:-}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-300}
+      MODEL_CHECK_TTL: ${MODEL_CHECK_TTL:-86400}
+      MODELS_LIST_TTL: ${MODELS_LIST_TTL:-60}
+      MAX_CONCURRENT: ${MAX_CONCURRENT:-1}
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      MCP_URL: http://mcp-server:8765/mcp
+      MCP_ACCESS_KEY: ${MCP_ACCESS_KEY:-}
+      TOOLS_DEFAULT: ${TOOLS_DEFAULT:-false}
+      MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-8}
+      MAX_TOOL_RESULT_CHARS: ${MAX_TOOL_RESULT_CHARS:-20000}
+      MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
+    # optional: mount your own prompts
+    #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
+    #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro
+    ports:
+      - "${PROXY_BIND:-0.0.0.0}:${PROXY_PUBLISHED_PORT:-8098}:8098"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      mcp-server:
+        condition: service_healthy
+    restart: unless-stopped

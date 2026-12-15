@@ -1,0 +1,54 @@
+# Architecture
+
+```
+ n8n ──HTTP /run──▶ proxy (:8098) ──/api/chat──▶ Ollama (host, :11434)
+                       │  ▲
+                       │  └── tool_calls / tool results loop
+                       ▼
+              MCP client (Streamable HTTP, X-API-Key)
+                       │
+ other MCP clients ───▶ mcp-server (:8765/mcp) ──▶ /workspace (bind mount of WORKSPACE_DIR)
+                       │                       └─▶ internet (fetch / download)
+ browser ─────────────▶ mcp-server admin (:8766) ──▶ SQLite /data/mcp.sqlite3 (keys, access log)
+```
+
+Two containers (`docker-compose.yml`):
+
+| Service | Code | Ports (host) | Purpose |
+|---|---|---|---|
+| `mcp-server` | `server/` | `127.0.0.1:8765` MCP, `127.0.0.1:8766` admin | MCP tools, admin API + frontend, access log |
+| `proxy` | `proxy/` | `0.0.0.0:8098` | n8n → Ollama proxy with optional MCP tool use |
+
+## mcp-server (`server/app/`)
+
+| File | Role |
+|---|---|
+| `main.py` | Starts two uvicorn servers (MCP app, admin app) in one process; daily log retention task |
+| `config.py` | `Settings` from environment variables |
+| `db.py` | SQLite: `keys` (hashed keys + rights JSON) and `access_log` |
+| `keys.py` | Key generation/hashing, rights validation (`normalize_rights`), `KeyContext` (effective mode, allowed tools, limits) |
+| `catalog.py` | Single source of truth for tools: name, category, write flag, description, JSON schema |
+| `paths.py` | `Resolver`: the only way tools turn a relative path into a file system path (excludes, symlinks, containment) |
+| `tools_fs.py`, `tools_web.py` | Tool implementations (sync, run in worker threads) |
+| `mcp_app.py` | MCP low-level server + `StreamableHTTPSessionManager` (stateless, JSON responses); ASGI auth wrapper; `_call_tool` = rights check → schema validation → execution → access log |
+| `admin_api.py` | Admin REST API and static frontend (`server/static/`) |
+| `cli.py` | `python -m app.cli create-key|list-keys` inside the container |
+
+Request flow for a tool call: HTTP request → `McpService.asgi` authenticates the key (401 + log entry on failure)
+and stores the `KeyContext` in the request scope → MCP SDK dispatches `tools/call` → `_call_tool` checks that the
+tool is allowed for the key (mode + tool list), validates the arguments, builds a `Resolver` for the key root,
+runs the tool in a thread, writes the access log entry.
+
+Stateless mode means every HTTP request is authenticated on its own: disabling, rotating or expiring a key takes
+effect immediately.
+
+## proxy (`proxy/app/`)
+
+| File | Role |
+|---|---|
+| `main.py` | Starlette app, request parsing, `Runner` with the tool loop, system prompt layering |
+| `ollama.py` | Async Ollama client, model listing/probing, `build_information` |
+| `mcp_bridge.py` | MCP client session per request, MCP → Ollama tool schema, tool execution |
+| `jsonfix.py` | JSON extraction/repair of model output (ported from `../proxy`) |
+
+See [proxy.md](proxy.md).

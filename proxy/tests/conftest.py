@@ -1,0 +1,120 @@
+import contextlib
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.config import HERE, Config  # noqa: E402
+from app.ollama import ProxyError  # noqa: E402
+
+API_KEY = "proxy-key-0123456789"
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class FakeOllama:
+    """Scripted Ollama: each /api/chat call pops the next reply (a message dict); records payloads."""
+
+    def __init__(self):
+        self.requests: list[dict] = []
+        self.replies: list[dict] = []
+        self.port = free_port()
+
+        async def chat(request: Request):
+            payload = await request.json()
+            self.requests.append(payload)
+            msg = self.replies.pop(0) if self.replies else {"role": "assistant", "content": "done"}
+            return JSONResponse({"model": payload["model"], "message": msg, "done": True, "done_reason": "stop",
+                                 "prompt_eval_count": 10, "eval_count": 5, "eval_duration": 1_000_000_000,
+                                 "total_duration": 2_000_000_000})
+
+        async def tags(request: Request):
+            return JSONResponse({"models": [{"name": "m1", "details": {"family": "fam", "parameter_size": "1B"},
+                                             "capabilities": ["completion", "tools"]}]})
+
+        app = Starlette(routes=[Route("/api/chat", chat, methods=["POST"]), Route("/api/tags", tags)])
+        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        for _ in range(200):
+            if self.server.started:
+                return self
+            time.sleep(0.02)
+        raise RuntimeError("fake ollama did not start")
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join(5)
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}"
+
+
+class FakeTool:
+    def __init__(self, name):
+        self.name = name
+        self.description = f"{name} tool"
+        self.inputSchema = {"type": "object", "properties": {"path": {"type": "string"}}}
+
+
+class FakeMcpTools:
+    def __init__(self, names, calls):
+        self.tools = {n: FakeTool(n) for n in names}
+        self.calls = calls
+
+    def ollama_tools(self, names=None):
+        from app.mcp_bridge import to_ollama_tool
+        return [to_ollama_tool(t) for n, t in self.tools.items() if names is None or n in names]
+
+    async def call(self, name, args):
+        self.calls.append((name, args))
+        if name == "read_file" and args.get("path") == "missing.txt":
+            return '{"error": "not found"}', False
+        return f"result of {name}({args.get('path', '')})", True
+
+
+class FakeBridge:
+    def __init__(self, names=("list_dir", "read_file")):
+        self.names = list(names)
+        self.calls: list = []
+        self.keys: list = []
+
+    @contextlib.asynccontextmanager
+    async def open(self, access_key):
+        if not access_key:
+            raise ProxyError(400, "mcp_key_missing", "no key")
+        self.keys.append(access_key)
+        yield FakeMcpTools(self.names, self.calls)
+
+    async def health(self, access_key):
+        return {"ok": True}
+
+
+@pytest.fixture
+def ollama():
+    fake = FakeOllama().start()
+    yield fake
+    fake.stop()
+
+
+@pytest.fixture
+def cfg(ollama):
+    return Config(api_key=API_KEY, ollama_url=ollama.url, default_model="m1", mcp_access_key="mcpk_default",
+                  guard_prompt_file=HERE / "guard_prompt.md", tools_prompt_file=HERE / "tools_prompt.md")

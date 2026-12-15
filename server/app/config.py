@@ -1,0 +1,91 @@
+"""Server configuration, read from environment variables (see .env.example and docs/configuration.md)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+READ_ONLY = "read_only"
+READ_WRITE = "read_write"
+MODES = (READ_ONLY, READ_WRITE)
+
+DEFAULT_EXCLUDES = ".env,.env.*,.git,.claude,.ssh,.DS_Store"
+
+
+def _int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else default
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
+def _list(raw: str) -> list[str]:
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+@dataclass
+class Settings:
+    workspace: Path = Path("/workspace")
+    db_path: Path = Path("/data/mcp.sqlite3")
+    server_mode: str = READ_WRITE
+    exclude_names: list[str] = field(default_factory=lambda: _list(DEFAULT_EXCLUDES))
+    follow_symlinks: bool = False
+    max_read_bytes: int = 1_000_000
+    max_write_bytes: int = 5_000_000
+    max_download_bytes: int = 50_000_000
+    max_list_entries: int = 1000
+    fetch_timeout: int = 30
+    allow_private_urls: bool = False
+    log_retention_days: int = 90
+    admin_token: str = ""
+    mcp_host: str = "0.0.0.0"
+    mcp_port: int = 8765
+    admin_host: str = "0.0.0.0"
+    admin_port: int = 8766
+    user_agent: str = "mcp-workspace-server/1.0"
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        mode = os.environ.get("SERVER_MODE", READ_WRITE).strip() or READ_WRITE
+        if mode not in MODES:
+            raise ValueError(f"SERVER_MODE must be one of {MODES}, got {mode!r}")
+        return cls(
+            workspace=Path(os.environ.get("WORKSPACE_PATH", "/workspace")),
+            db_path=Path(os.environ.get("DB_PATH", "/data/mcp.sqlite3")),
+            server_mode=mode,
+            exclude_names=_list(os.environ.get("EXCLUDE_NAMES", DEFAULT_EXCLUDES)),
+            follow_symlinks=_bool("FOLLOW_SYMLINKS", False),
+            max_read_bytes=_int("MAX_READ_BYTES", 1_000_000),
+            max_write_bytes=_int("MAX_WRITE_BYTES", 5_000_000),
+            max_download_bytes=_int("MAX_DOWNLOAD_BYTES", 50_000_000),
+            max_list_entries=_int("MAX_LIST_ENTRIES", 1000),
+            fetch_timeout=_int("FETCH_TIMEOUT", 30),
+            allow_private_urls=_bool("ALLOW_PRIVATE_URLS", False),
+            log_retention_days=_int("LOG_RETENTION_DAYS", 90),
+            admin_token=os.environ.get("ADMIN_TOKEN", "").strip(),
+            mcp_port=_int("MCP_PORT", 8765),
+            admin_port=_int("ADMIN_PORT", 8766),
+        )
+
+    def public_dict(self) -> dict:
+        """Effective configuration without secrets (shown in the admin UI)."""
+        return {
+            "workspace": str(self.workspace),
+            "server_mode": self.server_mode,
+            "exclude_names": self.exclude_names,
+            "follow_symlinks": self.follow_symlinks,
+            "max_read_bytes": self.max_read_bytes,
+            "max_write_bytes": self.max_write_bytes,
+            "max_download_bytes": self.max_download_bytes,
+            "max_list_entries": self.max_list_entries,
+            "fetch_timeout": self.fetch_timeout,
+            "allow_private_urls": self.allow_private_urls,
+            "log_retention_days": self.log_retention_days,
+            "mcp_port": self.mcp_port,
+        }

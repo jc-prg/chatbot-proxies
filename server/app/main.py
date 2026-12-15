@@ -1,0 +1,97 @@
+"""Entry point: runs the MCP endpoint and the admin app on two ports in one process."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import sys
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from .admin_api import build_admin_app
+from .config import Settings
+from .db import Database
+from .mcp_app import McpService
+
+log = logging.getLogger("mcp.main")
+
+
+class AsgiEndpoint:
+    """Wraps an ASGI callable so Starlette's Route passes scope/receive/send through unchanged."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    async def __call__(self, scope, receive, send):
+        await self.fn(scope, receive, send)
+
+
+def build_mcp_app(service: McpService) -> Starlette:
+    async def health(request: Request):
+        return JSONResponse({"status": "ok"})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        async with service.lifespan():
+            yield
+
+    return Starlette(routes=[Route("/health", health), Route("/mcp", AsgiEndpoint(service.asgi), methods=None)],
+                     lifespan=lifespan)
+
+
+async def retention_loop(db: Database, days: int) -> None:
+    while True:
+        try:
+            n = db.purge_logs(days)
+            if n:
+                log.info("removed %d log entries older than %d days", n, days)
+        except Exception:  # noqa: BLE001
+            log.exception("log retention failed")
+        await asyncio.sleep(24 * 3600)
+
+
+async def serve(settings: Settings) -> None:
+    db = Database(settings.db_path)
+    service = McpService(settings, db)
+    mcp_app = build_mcp_app(service)
+    admin_app = build_admin_app(settings, db)
+    servers = [
+        uvicorn.Server(uvicorn.Config(mcp_app, host=settings.mcp_host, port=settings.mcp_port,
+                                      log_level="warning", proxy_headers=False)),
+        uvicorn.Server(uvicorn.Config(admin_app, host=settings.admin_host, port=settings.admin_port,
+                                      log_level="warning", proxy_headers=False)),
+    ]
+    log.info("MCP endpoint on :%d/mcp, admin on :%d, workspace %s, mode %s, excludes %s",
+             settings.mcp_port, settings.admin_port, settings.workspace, settings.server_mode,
+             ",".join(settings.exclude_names))
+    retention = asyncio.create_task(retention_loop(db, settings.log_retention_days))
+    try:
+        await asyncio.gather(*(s.serve() for s in servers))
+    finally:
+        retention.cancel()
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
+                        stream=sys.stdout)
+    try:
+        settings = Settings.from_env()
+    except ValueError as e:
+        log.error("configuration error: %s", e)
+        sys.exit(1)
+    if len(settings.admin_token) < 16:
+        log.error("ADMIN_TOKEN must be set (at least 16 characters)")
+        sys.exit(1)
+    if not settings.workspace.is_dir():
+        log.error("workspace %s does not exist or is not a directory", settings.workspace)
+        sys.exit(1)
+    asyncio.run(serve(settings))
+
+
+if __name__ == "__main__":
+    main()

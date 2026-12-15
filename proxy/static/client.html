@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama MCP Proxy – Test client</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e3e6eb; --accent:#2f5bd3; --err:#c0392b; --ok:#1e8e3e;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  h1 { font-size: 18px; margin: 20px auto 0; max-width: 1100px; padding: 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  label { display: block; color: var(--muted); margin-bottom: 10px; }
+  input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+  textarea { resize: vertical; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .row label { flex: 1; min-width: 140px; }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--text); margin: 0; flex: 0 0 auto; min-width: 0; }
+  .check input { width: auto; display: inline; margin: 0; }
+  button { font: inherit; padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); padding: 10px; border-radius: 6px; margin: 0;
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 70vh; overflow: auto; }
+  .status { color: var(--muted); margin: 8px 0; white-space: pre-wrap; }
+  .status.err { color: var(--err); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--err); }
+</style>
+</head>
+<body>
+<h1>Ollama MCP Proxy – Test client</h1>
+<main>
+  <section class="card">
+    <div class="row">
+      <label>Proxy API key <input id="key" type="password" autocomplete="off"></label>
+      <button id="health">Health (deep)</button>
+    </div>
+    <div class="row">
+      <label>Model <select id="model"></select></label>
+      <button id="loadModels">Load models</button>
+    </div>
+    <label>System prompt (optional) <textarea id="systemprompt" rows="3"></textarea></label>
+    <label>Prompt <textarea id="prompt" rows="6">List the files in the workspace and summarize what you find.</textarea></label>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="tools" checked> MCP tools</label>
+      <label class="check"><input type="checkbox" id="json"> JSON mode</label>
+      <label class="check"><input type="checkbox" id="think"> Think</label>
+    </div>
+    <div class="row">
+      <label>Only these tools (comma-separated, empty = all permitted) <input id="toolNames" placeholder="list_dir, read_file"></label>
+      <label>Max tool rounds <input id="rounds" type="number" min="1" placeholder="server default"></label>
+    </div>
+    <div class="row">
+      <label>MCP access key (optional, overrides server default) <input id="mcpKey" type="password" autocomplete="off"></label>
+      <label>Timeout (s) <input id="timeout" type="number" min="30" max="900" placeholder="default"></label>
+    </div>
+    <button id="send" class="primary">Send</button>
+    <div id="status" class="status"></div>
+  </section>
+  <section class="card">
+    <div id="toolTrace"></div>
+    <pre id="out">–</pre>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+$("key").value = sessionStorage.getItem("proxyKey") || "";
+$("key").addEventListener("change", () => sessionStorage.setItem("proxyKey", $("key").value));
+
+async function call(method, path, body) {
+  const t0 = performance.now();
+  const res = await fetch(path, { method, headers: { "X-API-Key": $("key").value, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({ error: "no JSON response" }));
+  return { res, data, ms: Math.round(performance.now() - t0) };
+}
+
+function setStatus(text, err) { $("status").textContent = text; $("status").className = "status" + (err ? " err" : ""); }
+
+function renderTrace(info) {
+  const box = $("toolTrace");
+  box.replaceChildren();
+  if (!info || !info.tool_calls || !info.tool_calls.length) return;
+  const table = document.createElement("table");
+  table.innerHTML = "<tr><th>#</th><th>Tool</th><th>Arguments</th><th>Result</th><th>ms</th></tr>";
+  info.tool_calls.forEach((c, i) => {
+    const tr = table.insertRow();
+    [String(i + 1), c.name, JSON.stringify(c.args), c.ok ? "ok" : (c.error || "error"), String(c.duration_ms)].forEach((v, j) => {
+      const td = tr.insertCell(); td.textContent = v; if (j === 3) td.className = c.ok ? "ok" : "bad";
+    });
+  });
+  box.append(table);
+}
+
+$("loadModels").addEventListener("click", async () => {
+  setStatus("Loading models…");
+  const { res, data } = await call("GET", "/models");
+  if (!res.ok) return setStatus(data.error || res.status, true);
+  $("model").replaceChildren(...data.models.map((m) => {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.textContent = m.id + (m.display_name ? ` (${m.display_name})` : "") + (m.tools === false ? " – no tool support" : "");
+    o.selected = m.default;
+    return o;
+  }));
+  setStatus(`${data.models.length} models (source: ${data.source})` + (data.api_error ? `\n⚠ ${data.api_error}` : ""), !!data.api_error);
+});
+
+$("health").addEventListener("click", async () => {
+  setStatus("Checking…");
+  const { data, ms } = await call("GET", "/health?deep=1&fresh=1");
+  $("out").textContent = JSON.stringify(data, null, 2);
+  renderTrace(null);
+  setStatus(`health in ${ms} ms`);
+});
+
+$("send").addEventListener("click", async () => {
+  const body = { prompt: $("prompt").value, json: $("json").checked, think: $("think").checked };
+  if ($("model").value) body.model = $("model").value;
+  if ($("systemprompt").value.trim()) body.systemprompt = $("systemprompt").value;
+  const names = $("toolNames").value.split(",").map((s) => s.trim()).filter(Boolean);
+  body.tools = $("tools").checked ? (names.length ? names : true) : false;
+  if ($("rounds").value) body.max_tool_rounds = Number($("rounds").value);
+  if ($("mcpKey").value.trim()) body.mcp_key = $("mcpKey").value.trim();
+  if ($("timeout").value) body.timeout = Number($("timeout").value);
+  setStatus("Running…");
+  $("send").disabled = true;
+  try {
+    const { res, data, ms } = await call("POST", "/run", body);
+    $("out").textContent = JSON.stringify(data, null, 2);
+    renderTrace(data.information || data._information);
+    setStatus(`HTTP ${res.status} in ${ms} ms`, !res.ok);
+  } catch (e) {
+    setStatus(String(e), true);
+  } finally {
+    $("send").disabled = false;
+  }
+});
+</script>
+</body>
+</html>

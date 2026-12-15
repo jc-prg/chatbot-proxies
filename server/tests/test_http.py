@@ -1,0 +1,151 @@
+"""End-to-end: admin API creates keys, an MCP client uses them over Streamable HTTP, logs are checked."""
+
+import json
+
+import anyio
+import httpx
+import pytest
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from app.admin_api import build_admin_app
+from app.db import Database
+from app.main import build_mcp_app
+from app.mcp_app import McpService
+from conftest import ADMIN_TOKEN, ServerThread
+
+
+@pytest.fixture
+def servers(settings):
+    db = Database(settings.db_path)
+    service = McpService(settings, db)
+    with ServerThread(build_mcp_app(service)) as mcp_srv, ServerThread(build_admin_app(settings, db)) as admin_srv:
+        yield mcp_srv.url, admin_srv.url
+
+
+def admin(base, method, path, **kw):
+    r = httpx.request(method, base + path, headers={"Authorization": f"Bearer {ADMIN_TOKEN}"}, **kw)
+    return r.status_code, r.json()
+
+
+def create_key(base, **rights):
+    status, data = admin(base, "POST", "/api/keys", json={"name": "k", "rights": rights})
+    assert status == 201, data
+    return data["key"]["id"], data["secret"]
+
+
+async def _session(url, key, fn):
+    async with httpx.AsyncClient(headers={"X-API-Key": key}, timeout=30) as hc:
+        async with streamable_http_client(url + "/mcp", http_client=hc) as (r, w, _):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                return await fn(s)
+
+
+def run(url, key, fn):
+    return anyio.run(_session, url, key, fn)
+
+
+def test_admin_requires_token(servers):
+    _, admin_url = servers
+    assert httpx.get(admin_url + "/api/keys").status_code == 401
+    assert httpx.get(admin_url + "/api/keys", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert httpx.get(admin_url + "/health").status_code == 200
+
+
+def test_admin_validation(servers):
+    _, admin_url = servers
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"subdir": "../etc"}})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"subdir": "missing"}})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"tools": ["rm_rf"]}})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"mode": "god"}})[0] == 400
+    status, dirs = admin(admin_url, "GET", "/api/dirs")
+    assert status == 200 and "sub" in dirs["dirs"] and ".git" not in dirs["dirs"]
+
+
+def test_unauthenticated_is_rejected_and_logged(servers):
+    mcp_url, admin_url = servers
+    r = httpx.post(mcp_url + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                   headers={"X-API-Key": "mcpk_wrong", "Accept": "application/json, text/event-stream"})
+    assert r.status_code == 401
+    _, logs = admin(admin_url, "GET", "/api/logs?key_id=none")
+    assert logs["logs"][0]["event"] == "auth" and logs["logs"][0]["status"] == "denied"
+
+
+def test_read_only_key(servers, workspace):
+    mcp_url, admin_url = servers
+    key_id, secret = create_key(admin_url, mode="read_only")
+
+    async def body(s):
+        tools = [t.name for t in (await s.list_tools()).tools]
+        listing = await s.call_tool("list_dir", {"path": "."})
+        read = await s.call_tool("read_file", {"path": "hello.txt"})
+        write = await s.call_tool("write_file", {"path": "x.txt", "content": "x"})
+        env = await s.call_tool("read_file", {"path": ".env"})
+        trav = await s.call_tool("read_file", {"path": "../outside.txt"})
+        return tools, listing, read, write, env, trav
+
+    tools, listing, read, write, env, trav = run(mcp_url, secret, body)
+    assert "read_file" in tools and "write_file" not in tools and "delete_dir" not in tools
+    names = [e["path"] for e in json.loads(listing.content[0].text)["entries"]]
+    assert ".env" not in names and "hello.txt" in names
+    assert not read.isError and read.content[1].text == "hello world\n"
+    assert write.isError and "not permitted" in write.content[0].text
+    assert env.isError and "not found" in env.content[0].text
+    assert trav.isError
+    assert not (workspace / "x.txt").exists()
+
+    _, logs = admin(admin_url, "GET", f"/api/logs?key_id={key_id}&event=tool")
+    by_tool = {(l["tool"], l["status"]) for l in logs["logs"]}
+    assert ("write_file", "denied") in by_tool and ("read_file", "ok") in by_tool
+    _, failed = admin(admin_url, "GET", f"/api/logs?key_id={key_id}&status=failed")
+    assert failed["total"] == 3
+    _, keys = admin(admin_url, "GET", "/api/keys")
+    assert keys["keys"][0]["last_used_at"] is not None
+
+
+def test_write_key_confined_to_subdir(servers, workspace):
+    mcp_url, admin_url = servers
+    _, secret = create_key(admin_url, mode="read_write", subdir="sub", tools=["list_dir", "write_file"])
+
+    async def body(s):
+        tools = [t.name for t in (await s.list_tools()).tools]
+        w = await s.call_tool("write_file", {"path": "made.txt", "content": "hi"})
+        d = await s.call_tool("delete_file", {"path": "inner.txt"})
+        bad = await s.call_tool("write_file", {"path": "x.txt"})  # missing content
+        return tools, w, d, bad
+
+    tools, w, d, bad = run(mcp_url, secret, body)
+    assert tools == ["list_dir", "write_file"]
+    assert not w.isError and (workspace / "sub" / "made.txt").read_text() == "hi"
+    assert d.isError and (workspace / "sub" / "inner.txt").exists()
+    assert bad.isError and "invalid arguments" in bad.content[0].text
+
+
+def test_server_read_only_mode_wins(servers, settings, workspace):
+    mcp_url, admin_url = servers
+    _, secret = create_key(admin_url, mode="read_write")
+    settings.server_mode = "read_only"
+
+    async def body(s):
+        return [t.name for t in (await s.list_tools()).tools]
+
+    assert "write_file" not in run(mcp_url, secret, body)
+
+
+def test_disabled_and_rotated_keys(servers):
+    mcp_url, admin_url = servers
+    key_id, secret = create_key(admin_url)
+    headers = {"X-API-Key": secret, "Accept": "application/json, text/event-stream"}
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 200
+    admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"enabled": False})
+    assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 401
+    admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"enabled": True})
+    _, rotated = admin(admin_url, "POST", f"/api/keys/{key_id}/rotate")
+    assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 401
+    headers["X-API-Key"] = rotated["secret"]
+    assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 200
+    admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"expires_at": "2000-01-01T00:00:00"})
+    assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 401

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Workspace – Admin</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>MCP Workspace <span class="muted">Admin</span></h1>
+  <nav id="nav" hidden>
+    <button data-view="keys" class="tab active">Access keys</button>
+    <button data-view="logs" class="tab">Logs</button>
+    <button data-view="config" class="tab">Server config</button>
+    <button id="logout" class="link">Log out</button>
+  </nav>
+</header>
+
+<main>
+  <!-- login -->
+  <section id="view-login" class="card narrow">
+    <h2>Sign in</h2>
+    <form id="login-form">
+      <label>Admin token <input type="password" id="login-token" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Sign in</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <!-- keys -->
+  <section id="view-keys" hidden>
+    <div class="toolbar">
+      <h2>Access keys</h2>
+      <button id="new-key" class="primary">New key</button>
+    </div>
+    <div id="secret-box" class="card notice" hidden>
+      <strong>Copy this key now – it will not be shown again.</strong>
+      <div class="secret-row"><code id="secret-value"></code><button id="secret-copy">Copy</button>
+        <button id="secret-close" class="link">Done</button></div>
+    </div>
+    <table class="grid">
+      <thead><tr><th>Name</th><th>Key</th><th>Mode</th><th>Subdir</th><th>Tools</th><th>Status</th>
+        <th>Last used</th><th>24h calls / failed</th><th></th></tr></thead>
+      <tbody id="keys-body"></tbody>
+    </table>
+  </section>
+
+  <!-- key editor -->
+  <section id="view-edit" class="card" hidden>
+    <h2 id="edit-title">New key</h2>
+    <form id="edit-form">
+      <div class="cols">
+        <label>Name <input id="f-name" required maxlength="100"></label>
+        <label>Expires (optional) <input id="f-expires" type="datetime-local"></label>
+      </div>
+      <label>Description <input id="f-description" maxlength="500"></label>
+      <div class="cols">
+        <label>Mode
+          <select id="f-mode"><option value="read_only">read-only</option><option value="read_write">read &amp; write</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="f-enabled" checked> Enabled</label>
+      </div>
+      <label>Subdirectory (key root inside the workspace, empty = whole workspace)
+        <div class="picker"><input id="f-subdir" placeholder="e.g. projects/alpha"><button type="button" id="pick-subdir">Browse…</button></div>
+      </label>
+      <div id="dir-picker" class="card inset" hidden>
+        <div class="toolbar"><code id="dir-current">/</code>
+          <span><button type="button" id="dir-up">Up</button> <button type="button" id="dir-choose" class="primary">Use this directory</button></span></div>
+        <ul id="dir-list" class="dirs"></ul>
+      </div>
+      <fieldset>
+        <legend>Tools <label class="check inline"><input type="checkbox" id="f-alltools"> all tools (incl. future ones)</label></legend>
+        <div id="f-tools" class="tools"></div>
+        <p class="muted small">Write tools only work with mode “read &amp; write” (and if the server is not in read-only mode).</p>
+      </fieldset>
+      <div class="cols">
+        <label>Extra excluded names (one per line, wildcards allowed)<textarea id="f-excludes" rows="3" placeholder="*.key&#10;secrets"></textarea></label>
+        <label>URL host allow list (empty = all public hosts)<textarea id="f-urlallow" rows="3" placeholder="example.com&#10;*.wikipedia.org"></textarea></label>
+        <label>URL host deny list<textarea id="f-urldeny" rows="3"></textarea></label>
+      </div>
+      <div class="cols">
+        <label>Max read bytes <input id="f-maxread" type="number" min="1" placeholder="server limit"></label>
+        <label>Max write bytes <input id="f-maxwrite" type="number" min="1" placeholder="server limit"></label>
+        <label>Max download bytes <input id="f-maxdownload" type="number" min="1" placeholder="server limit"></label>
+      </div>
+      <p id="edit-error" class="error"></p>
+      <div class="toolbar">
+        <span>
+          <button type="submit" class="primary">Save</button>
+          <button type="button" id="edit-cancel">Cancel</button>
+        </span>
+        <span id="edit-danger" hidden>
+          <button type="button" id="edit-rotate">Rotate key</button>
+          <button type="button" id="edit-delete" class="danger">Delete key</button>
+        </span>
+      </div>
+    </form>
+  </section>
+
+  <!-- logs -->
+  <section id="view-logs" hidden>
+    <div class="toolbar">
+      <h2>Logs</h2>
+      <form id="log-filter" class="filters">
+        <select id="l-key"><option value="">All keys</option><option value="none">Unauthenticated</option></select>
+        <select id="l-status"><option value="">Any status</option><option value="ok">ok</option>
+          <option value="failed">failed (denied + error)</option><option value="denied">denied</option><option value="error">error</option></select>
+        <select id="l-tool"><option value="">Any tool</option></select>
+        <button type="submit">Apply</button>
+        <button type="button" id="l-refresh">Refresh</button>
+      </form>
+    </div>
+    <table class="grid logs">
+      <thead><tr><th>Time</th><th>Key</th><th>Event</th><th>Tool</th><th>Arguments</th><th>Status</th><th>Error</th><th>ms</th><th>Bytes</th><th>IP</th></tr></thead>
+      <tbody id="logs-body"></tbody>
+    </table>
+    <div class="pager"><button id="l-prev">‹ Newer</button><span id="l-info"></span><button id="l-next">Older ›</button></div>
+  </section>
+
+  <!-- config -->
+  <section id="view-config" class="card" hidden>
+    <h2>Server configuration</h2>
+    <p class="muted">Set via environment variables (.env); restart the container to change.</p>
+    <table class="kv" id="config-body"></table>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
