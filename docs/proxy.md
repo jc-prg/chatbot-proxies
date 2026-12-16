@@ -12,25 +12,64 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `prompt` | yes | User prompt |
 | `systemprompt` | no | Workflow system prompt (subordinate to the guard prompt) |
 | `model` | no | Ollama model, else `OLLAMA_MODEL`; restricted by `ALLOWED_MODELS` |
-| `think` | no | Thinking mode; text in `information.thinking` |
+| `think` | no | Thinking mode; text in `information.thinking` (of all model calls, separated by `---`) |
 | `json` | no | Force JSON output |
 | `temperature` | no | 0–2 |
 | `timeout` | no | Seconds, clamped 30–900; covers the **whole** request incl. all tool rounds |
 | `tools` | no | `true` = all tools the MCP key allows, a list of tool names, or `false` (default `TOOLS_DEFAULT`) |
 | `mcp_key` | no | MCP access key for this request (else `MCP_ACCESS_KEY`) – lets workflows use keys with different rights |
 | `max_tool_rounds` | no | Lower the round limit (`MAX_TOOL_ROUNDS` is the maximum) |
+| `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
+| `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
 Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
 arrays, otherwise `{"answer": "..."}`; errors `{"error", "code"}`. `information` (or `_information`) contains
 timings and tokens **summed over all Ollama calls**, plus `ollama_calls` and, with tools,
 `tool_rounds` and `tool_calls: [{name, args, ok, duration_ms, error?}]`.
 
-New error codes: `invalid_tools`, `tool_not_available` (400, a requested tool is not allowed for the MCP key),
+Sessions: the proxy is stateless. To continue a conversation, the client sends the previous questions and answers
+in `history`; they are placed between the system prompt and `prompt`. Only `user`/`assistant` roles are accepted
+(no `system` or `tool` messages), and tool results of earlier turns are not part of it – the model calls the tools
+again if it needs the data. With history, `information.history_messages` is the number of messages sent.
+
+Streaming (`"stream": true`): the response is `application/x-ndjson`, one JSON event per line, so a client can show
+what the model does while it runs. Validation errors (400/401/413) still come back as a normal JSON error before the
+stream starts. Events:
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `start` | `model`, `timeout`, `tools`, `history_messages` | Request accepted |
+| `call` | `call`, `tools_offered`, `json` | An Ollama call starts (one per tool round, plus nudges) |
+| `thinking` / `content` | `call`, `text` | Next piece of thinking / answer text of that call |
+| `tool_call` | `call`, `name`, `args` | The model calls a tool (long arguments shortened) |
+| `tool_result` | `call`, `name`, `ok`, `duration_ms`, `chars`, `excerpt` | Result; `excerpt` = first 600 characters (only sent to the client, never logged) |
+| `note` | `text` | Tool budget used up / JSON retry |
+| `final` | `data` | Last line on success: exactly the normal `/run` answer |
+| `error` | `status`, `error`, `code` | Last line on failure (HTTP status is already 200) |
+
+If the client disconnects, the run is cancelled and its Ollama slot freed. Ollama is called with streaming in this
+mode only; without `stream` nothing changes.
+
+New error codes: `invalid_stream`, `invalid_history`, `history_too_long` (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
 `mcp_key_missing` (400), `mcp_unauthorized` / `mcp_unreachable` / `mcp_error` (502).
 
-Other endpoints as in `../proxy`: `GET /health` (with key: config; `?deep=1` also checks Ollama **and** the MCP
+Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout` and `timeout_range`; `?deep=1` also checks Ollama **and** the MCP
 connection), `GET /models` (now with `tools: true/false` = model supports tool calling), `GET /models/check?model=`,
-`GET /` test client (with tool trace table).
+`GET /` test client (`proxy/static/client.html`): with "Live steps" (default on) it uses `stream` and shows a
+timeline per answer (model calls, thinking, interim text, tool calls with result excerpts; thinking and tool calls
+are collapsed (the title of a model call's first section names the call, e.g. "model call 2 · tools offered"),
+consecutive tool calls form one group "Tool calls (n)", parts still being written show animated dots; the thinking
+being written is expanded and follows its newest text, and collapses when the next step starts; live updates patch the page in place, so sections can be opened
+while text streams in; the timeline stays open for the
+latest answer, and the last call's text is only left out when it is identical to the answer shown below); "Stop" aborts the
+request (in stream mode this also cancels it on the server). Three columns – request form, the answer rendered as Markdown
+(built-in renderer that escapes all HTML and only links http(s) URLs; JSON answers are shown pretty-printed,
+`information.thinking` as a collapsible block), and the raw JSON response with tool trace table. With "Keep session"
+(default on) the page stores the exchanges in the browser's `sessionStorage`, sends them as `history`, and shows the
+whole conversation; "New session" clears it. Failed requests are not added; the oldest exchanges are left out when
+the limits would be exceeded. All form fields (incl. the keys and the chosen model), the last raw response and the
+conversation are kept in `sessionStorage` across reloads of the tab; closing the tab clears them. With a key
+present, the model list is loaded automatically on page load.
 
 ## Tool loop
 

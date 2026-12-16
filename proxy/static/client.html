@@ -10,9 +10,12 @@
   @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); }
-  main { max-width: 1100px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  main { max-width: 1800px; margin: 0 auto; padding: 20px; display: grid; gap: 16px;
+    grid-template-columns: minmax(320px, 0.9fr) 1fr 1fr; align-items: start; }
+  @media (max-width: 1300px) { main { grid-template-columns: 1fr 1fr; } #rawCard { grid-column: 1 / -1; } }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  h1 { font-size: 18px; margin: 20px auto 0; max-width: 1100px; padding: 0 20px; }
+  h1 { font-size: 18px; margin: 20px auto 0; max-width: 1800px; padding: 0 20px; }
+  h2.col { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
   label { display: block; color: var(--muted); margin-bottom: 10px; }
   input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 6px 8px;
@@ -31,6 +34,42 @@
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
   td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .ok { color: var(--ok); } .bad { color: var(--err); }
+  .md { line-height: 1.55; overflow-wrap: anywhere; max-height: 80vh; overflow: auto; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1.1em 0 .5em; line-height: 1.3; }
+  .md h1 { font-size: 1.5em; } .md h2 { font-size: 1.3em; } .md h3 { font-size: 1.15em; } .md h4, .md h5, .md h6 { font-size: 1em; }
+  .md p, .md ul, .md ol, .md blockquote, .md pre, .md .tbl { margin: 0 0 .8em; }
+  .md ul, .md ol { padding-left: 1.6em; } .md li > p { margin: 0 0 .3em; } .md li > ul, .md li > ol { margin: .2em 0; }
+  .md code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  .md pre code { padding: 0; background: none; font-size: 12px; }
+  .md blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); margin-left: 0; }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+  .md a { color: var(--accent); }
+  .md .tbl { overflow-x: auto; } .md table { font-size: 13px; width: auto; min-width: 50%; }
+  .md th { border-bottom: 2px solid var(--line); }
+  details.thinking { margin-bottom: 12px; color: var(--muted); } details.thinking summary { cursor: pointer; }
+  details.thinking pre { margin-top: 6px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  details.steps { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  details.steps > summary { cursor: pointer; color: var(--muted); }
+  .step { margin: 8px 0; }
+  .step .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 2px; }
+  .step pre { max-height: 260px; }
+  .step .md { max-height: none; font-size: 13px; }
+  .step code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  details.step > summary { cursor: pointer; color: var(--muted); }   /* triangle (marker) takes this color too */
+  details.step > summary::marker, details.step > summary::-webkit-details-marker { color: var(--muted); }
+  .tool-names { font-family: ui-monospace, Menlo, "Courier New", monospace; font-size: 12px; color: var(--muted); }
+  details.step > summary .lbl { display: inline; }
+  .dots { display: inline-block; width: 1.5em; color: var(--accent); font-weight: 700; }
+  .tool-item { margin-top: 6px; } .tool-item pre { max-height: 160px; margin-top: 4px; }
+  .step.text { margin: 16px 0; }
+  .call-info { color: var(--muted); font-size: 12px; }
+  .step.note { color: var(--muted); font-style: italic; font-size: 12px; }
+  .turn { margin-bottom: 16px; } .turn:last-child { margin-bottom: 0; }
+  .turn .q { background: var(--bg); border-left: 3px solid var(--accent); border-radius: 4px; padding: 6px 10px;
+    margin-bottom: 8px; white-space: pre-wrap; font-weight: 500; }
+  .turn + .turn { border-top: 1px solid var(--line); padding-top: 16px; }
 </style>
 </head>
 <body>
@@ -51,6 +90,12 @@
       <label class="check"><input type="checkbox" id="tools" checked> MCP tools</label>
       <label class="check"><input type="checkbox" id="json"> JSON mode</label>
       <label class="check"><input type="checkbox" id="think"> Think</label>
+      <label class="check"><input type="checkbox" id="stream" checked> Live steps (show thinking and tool calls while running)</label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="keepSession" checked> Keep session (the model remembers earlier questions and answers)</label>
+      <button id="newSession" type="button">New session</button>
+      <span id="sessionInfo" class="hint"></span>
     </div>
     <div class="row">
       <label>Only these tools (comma-separated, empty = all permitted) <input id="toolNames" placeholder="list_dir, read_file"></label>
@@ -58,12 +103,18 @@
     </div>
     <div class="row">
       <label>MCP access key (optional, overrides server default) <input id="mcpKey" type="password" autocomplete="off"></label>
-      <label>Timeout (s) <input id="timeout" type="number" min="30" max="900" placeholder="default"></label>
+      <label><span id="timeoutLabel">Timeout (s) – default 300, range 30–900</span>
+        <input id="timeout" type="number" min="30" max="900" placeholder="300 (default)"></label>
     </div>
-    <button id="send" class="primary">Send</button>
+    <button id="send" class="primary">Send</button> <button id="stop" disabled>Stop</button> <span class="hint">Ctrl/⌘ + Enter in the prompt also sends</span>
     <div id="status" class="status"></div>
   </section>
-  <section class="card">
+  <section class="card" id="answerCard">
+    <h2 class="col">Answer (Markdown)</h2>
+    <div id="answer" class="md">–</div>
+  </section>
+  <section class="card" id="rawCard">
+    <h2 class="col">Raw response</h2>
     <div id="toolTrace"></div>
     <pre id="out">–</pre>
   </section>
@@ -72,11 +123,67 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 $("key").value = sessionStorage.getItem("proxyKey") || "";
-$("key").addEventListener("change", () => sessionStorage.setItem("proxyKey", $("key").value));
+$("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
 
-async function call(method, path, body) {
+// ---- Form state survives a reload (sessionStorage: this tab only, cleared when the tab is closed).
+const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "stream", "toolNames", "rounds", "mcpKey", "timeout", "model"];
+const store = {
+  get(name, fallback) { try { return JSON.parse(sessionStorage.getItem(name)) ?? fallback; } catch { return fallback; } },
+  set(name, value) { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* storage full */ } },
+};
+const formState = store.get("formState", {});
+function saveForm() {
+  for (const id of FIELDS) {
+    const el = $(id);
+    if (id === "model" && !el.value) continue;    // models not loaded yet: keep the saved choice
+    formState[id] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  store.set("formState", formState);
+}
+function restoreForm() {
+  for (const id of FIELDS) {
+    if (!(id in formState)) continue;
+    const el = $(id);
+    if (id === "model") {   // until the model list is loaded, offer just the saved model
+      const o = document.createElement("option");
+      o.value = o.textContent = formState.model;
+      el.replaceChildren(o);
+    } else if (el.type === "checkbox") el.checked = !!formState[id];
+    else el.value = formState[id];
+  }
+}
+for (const id of FIELDS) { $(id).addEventListener("input", saveForm); $(id).addEventListener("change", saveForm); }
+
+// Raw response column, also restored after a reload.
+function showRaw(data) {
+  $("out").textContent = data ? JSON.stringify(data, null, 2) : "–";
+  renderTrace(data && (data.information || data._information));
+  store.set("lastRaw", data || null);
+}
+
+// Timeout default and range: fallback values, replaced by the server's when /health accepts the key.
+const timeoutCfg = { def: 300, min: 30, max: 900 };
+function showTimeoutInfo() {
+  $("timeoutLabel").textContent = `Timeout (s) – default ${timeoutCfg.def}, range ${timeoutCfg.min}–${timeoutCfg.max}`;
+  $("timeout").placeholder = `${timeoutCfg.def} (default)`;
+  $("timeout").min = timeoutCfg.min;
+  $("timeout").max = timeoutCfg.max;
+}
+async function loadTimeoutInfo() {
+  if (!$("key").value) return;
+  try {
+    const { res, data } = await call("GET", "/health");
+    if (res.ok && Number.isFinite(data.default_timeout) && Array.isArray(data.timeout_range)) {
+      [timeoutCfg.min, timeoutCfg.max] = data.timeout_range;
+      timeoutCfg.def = data.default_timeout;
+      showTimeoutInfo();
+    }
+  } catch { /* keep fallback values */ }
+}
+
+async function call(method, path, body, signal) {
   const t0 = performance.now();
-  const res = await fetch(path, { method, headers: { "X-API-Key": $("key").value, ...(body ? { "Content-Type": "application/json" } : {}) },
+  const res = await fetch(path, { method, signal, headers: { "X-API-Key": $("key").value, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({ error: "no JSON response" }));
   return { res, data, ms: Math.round(performance.now() - t0) };
@@ -99,30 +206,368 @@ function renderTrace(info) {
   box.append(table);
 }
 
-$("loadModels").addEventListener("click", async () => {
+// Minimal Markdown renderer. Everything is HTML-escaped first (model output may echo untrusted workspace
+// content); only http(s) links are turned into anchors, images are not loaded.
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+const TABLE_SEP_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const indentOf = (l) => l.match(/^\s*/)[0].length;
+const isBlank = (l) => !l.trim();
+
+function mdInline(text) {
+  const codes = [];
+  let s = text.replace(/`([^`\n]+)`/g, (m, c) => { codes.push("<code>" + esc(c) + "</code>"); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  s = esc(s)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*(.+?)\*\*|__(.+?)__/g, (m, a, b) => "<strong>" + (a ?? b) + "</strong>")
+    .replace(/\*([^*\s](?:[^*]*?[^*\s])?)\*/g, "<em>$1</em>")
+    .replace(/(^|[^\w])_([^_\s](?:[^_]*?[^_\s])?)_(?=[^\w]|$)/g, "$1<em>$2</em>")
+    .replace(/~~(.+?)~~/g, "<del>$1</del>")
+    .replace(/(?: {2,}|\\)\n/g, "<br>\n");
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[i]);
+}
+
+function startsBlock(lines, i) {
+  const l = lines[i];
+  return FENCE_RE.test(l) || /^\s{0,3}#{1,6}\s/.test(l) || /^\s{0,3}>/.test(l) || LIST_RE.test(l)
+    || /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l) || (l.includes("|") && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1]));
+}
+
+function dedent(lines) {
+  const n = Math.min(...lines.filter((l) => !isBlank(l)).map(indentOf));
+  return lines.map((l) => l.slice(Math.min(n, indentOf(l)))).join("\n");
+}
+
+function renderMarkdown(src) {
+  const lines = String(src).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
+  const out = [];
+  let i = 0, m;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlank(line)) { i++; continue; }
+    if ((m = line.match(FENCE_RE))) {
+      const fence = m[1], buf = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) buf.push(lines[i++]);
+      i++;
+      out.push("<pre><code>" + esc(buf.join("\n")) + "</code></pre>");
+    } else if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/))) {
+      out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++;
+    } else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      out.push("<hr>"); i++;
+    } else if (/^\s{0,3}>/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s{0,3}>/.test(lines[i])) buf.push(lines[i++].replace(/^\s{0,3}> ?/, ""));
+      out.push("<blockquote>" + renderMarkdown(buf.join("\n")) + "</blockquote>");
+    } else if (line.includes("|") && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
+      const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+      const align = cells(lines[i + 1]).map((c) => c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : (c.startsWith(":") ? "left" : ""));
+      const td = (tag, c, j) => `<${tag}${align[j] ? ` style="text-align:${align[j]}"` : ""}>${mdInline(c)}</${tag}>`;
+      let html = "<tr>" + cells(line).map((c, j) => td("th", c, j)).join("") + "</tr>";
+      i += 2;
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes("|")) {
+        html += "<tr>" + cells(lines[i++]).map((c, j) => td("td", c, j)).join("") + "</tr>";
+      }
+      out.push('<div class="tbl"><table>' + html + "</table></div>");
+    } else if ((m = line.match(LIST_RE))) {
+      const indent = m[1].length, ordered = /\d/.test(m[2]), items = [];
+      while (i < lines.length) {
+        const l = lines[i], mm = l.match(LIST_RE);
+        if (mm && mm[1].length === indent && /\d/.test(mm[2]) === ordered) { items.push([mm[3]]); i++; continue; }
+        if (isBlank(l)) {
+          const nx = lines[i + 1], nm = nx !== undefined && nx.match(LIST_RE);
+          if (nx !== undefined && !isBlank(nx) && (indentOf(nx) > indent || (nm && nm[1].length === indent))) { items[items.length - 1].push(""); i++; continue; }
+          break;
+        }
+        if (indentOf(l) > indent || !startsBlock(lines, i)) { items[items.length - 1].push(l); i++; continue; }
+        break;
+      }
+      const tag = ordered ? "ol" : "ul", start = ordered ? parseInt(m[2], 10) : 1;
+      out.push(`<${tag}${start !== 1 ? ` start="${start}"` : ""}>` + items.map((it) => {
+        const rest = it.length > 1 ? dedent(it.slice(1)) : "";
+        return "<li>" + (rest.trim() ? renderMarkdown(it[0] + "\n" + rest) : mdInline(it[0])) + "</li>";
+      }).join("") + `</${tag}>`);
+    } else {
+      const buf = [line];
+      i++;
+      while (i < lines.length && !isBlank(lines[i]) && !startsBlock(lines, i)) buf.push(lines[i++]);
+      out.push("<p>" + mdInline(buf.map((l) => l.replace(/^\s+/, "")).join("\n")) + "</p>");
+    }
+  }
+  return out.join("\n");
+}
+
+function answerHtml(data, hasSteps) {
+  const info = data.information || data._information;
+  let html = "";
+  if (info && info.thinking && !hasSteps) html += '<details class="thinking"><summary>Thinking</summary><pre>' + esc(info.thinking) + "</pre></details>";
+  if (typeof data.answer === "string") html += renderMarkdown(data.answer);
+  else if (data.error) html += '<p class="bad">' + esc(data.error) + (data.code ? ` (${esc(data.code)})` : "") + "</p>";
+  else {
+    const rest = { ...data };
+    delete rest.information; delete rest._information;
+    html += "<pre><code>" + esc(JSON.stringify(rest, null, 2)) + "</code></pre>";
+  }
+  return html;
+}
+
+// ---- Steps of one request (stream mode): built from the NDJSON events of /run.
+function applyEvent(steps, ev) {
+  const last = steps[steps.length - 1];
+  if (ev.type === "thinking" || ev.type === "content") {
+    if (last && last.type === ev.type && last.call === ev.call) last.text += ev.text;
+    else steps.push({ type: ev.type, call: ev.call, text: ev.text });
+  } else if (ev.type === "call") steps.push({ type: "call", call: ev.call, tools_offered: ev.tools_offered, json: ev.json });
+  else if (ev.type === "tool_call") steps.push({ type: "tool_call", call: ev.call, name: ev.name, args: ev.args });
+  else if (ev.type === "tool_result") {
+    const t = [...steps].reverse().find((s) => s.type === "tool_call" && s.name === ev.name && !s.result);
+    if (t) t.result = { ok: ev.ok, duration_ms: ev.duration_ms, chars: ev.chars, excerpt: ev.excerpt };
+  } else if (ev.type === "note") steps.push({ type: "note", text: ev.text });
+}
+
+// Animated "." / ".." / "..." for parts that are still being written (updated by a timer while a request runs).
+const dots = () => ".".repeat(1 + Math.floor(Date.now() / 400) % 3);
+const dotsHtml = () => ' <span class="dots">' + dots() + "</span>";
+
+function toolItemHtml(g, live) {
+  const r = g.result;
+  return '<div class="tool-item"><code>' + esc(g.name) + "</code> <code>" + esc(JSON.stringify(g.args)) + "</code> "
+    + (!r ? (live ? '<span class="hint">running</span>' + dotsHtml() : '<span class="hint">no result</span>')
+      : `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "ok" : "error"}</span> <span class="hint">${r.duration_ms} ms · ${r.chars} chars`
+        + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown` : "") + "</span><pre>" + esc(r.excerpt) + "</pre>")
+    + "</div>";
+}
+
+// answer: the final answer text; the last call's text is left out only when it is exactly that answer (shown below).
+// Thinking and tool calls are collapsed; consecutive tool calls form one group "Tool calls (n)".
+function stepsHtml(steps, live, answer, open) {
+  const lastCall = Math.max(0, ...steps.map((s) => s.call || 0));
+  const out = [];
+  // "model call n · tools offered" is shown in the title of that call's first thinking or tool section
+  const calls = new Map(steps.filter((s) => s.type === "call").map((s) => [s.call, s]));
+  const labelled = new Set();
+  const callInfo = (n) => {
+    const c = calls.get(n);
+    if (!c || labelled.has(n)) return "";
+    labelled.add(n);
+    return ` <span class="call-info">· model call ${n}${c.tools_offered ? " · tools offered" : ""}${c.json ? " · JSON mode" : ""}</span>`;
+  };
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i], ongoing = live && i === steps.length - 1;
+    if (s.type === "thinking") {
+      // the thinking being written is expanded (data-live); it collapses once the next step starts
+      out.push(`<details class="step"${ongoing ? " open data-live" : ""}><summary><span class="lbl">Thinking</span>${callInfo(s.call)}${ongoing ? dotsHtml() : ""}</summary>`
+        + `<pre${ongoing ? " data-follow" : ""}>${esc(s.text)}</pre></details>`);
+    } else if (s.type === "content") {
+      if (!live && s.call === lastCall && typeof answer === "string" && s.text.trim() === answer.trim()) continue;
+      out.push(`<div class="step text"><div class="md">${renderMarkdown(s.text)}</div>${ongoing ? '<span class="hint">writing</span>' + dotsHtml() : ""}</div>`);
+    } else if (s.type === "tool_call") {
+      const group = [s];
+      while (i + 1 < steps.length && steps[i + 1].type === "tool_call") group.push(steps[++i]);
+      const running = live && group.some((g) => !g.result), failed = group.filter((g) => g.result && !g.result.ok).length;
+      out.push(`<details class="step"><summary><span class="lbl">${group.length > 1 ? `Tool calls (${group.length})` : "Tool call"}</span> `
+        + '<span class="tool-names">' + esc(group.map((g) => g.name).join(", ")) + "</span>" + callInfo(s.call) + (failed ? ` <span class="bad">${failed} failed</span>` : "") + (running ? dotsHtml() : "")
+        + "</summary>" + group.map((g) => toolItemHtml(g, live)).join("") + "</details>");
+    } else if (s.type === "note") {
+      out.push('<div class="step note">' + esc(s.text) + "</div>");
+    }
+  }
+  const nCalls = steps.filter((s) => s.type === "call").length, nTools = steps.filter((s) => s.type === "tool_call").length;
+  const summary = `Steps – ${nCalls} model ${nCalls === 1 ? "call" : "calls"}, ${nTools} tool ${nTools === 1 ? "call" : "calls"}`;
+  return `<details class="steps"${live || open ? " open" : ""}><summary>${summary}${live ? dotsHtml() : ""}</summary>${out.join("")}</details>`;
+}
+
+// ---- Answer column: the session's turns (or only the latest one without a session), each with steps and answer.
+let lastSingle = (() => { const v = store.get("lastAnswer", null); return v && v.prompt !== undefined ? v : null; })();
+
+// open: steps expanded – the running and the latest finished turn; older turns start collapsed.
+function turnInner(t, open) {
+  const hasSteps = !!(t.steps && t.steps.length);
+  return '<div class="q">' + esc(t.prompt) + '</div><div class="a">'
+    + (hasSteps ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open) : "")
+    + (t.data ? answerHtml(t.data, hasSteps) : t.live ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
+}
+
+// Live updates patch the running turn in place (same elements, only changed text/attributes), so clicks on a
+// section title are not lost while text streams in, and expanded sections and scroll positions stay as they are.
+function morph(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
+  if (from.nodeType !== Node.ELEMENT_NODE) {
+    if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+    return;
+  }
+  if (from.tagName === "DETAILS" && from.hasAttribute("data-live") && !to.hasAttribute("data-live")) from.open = false;
+  const userState = (name) => from.tagName === "DETAILS" && name === "open";   // otherwise open/closed belongs to the user
+  for (const at of [...from.attributes]) if (!to.hasAttribute(at.name) && !userState(at.name)) from.removeAttribute(at.name);
+  for (const at of [...to.attributes]) if (!userState(at.name) && from.getAttribute(at.name) !== at.value) from.setAttribute(at.name, at.value);
+  morphChildren(from, to);
+}
+function morphChildren(from, to) {
+  const a = [...from.childNodes], b = [...to.childNodes];
+  b.forEach((node, i) => { if (i < a.length) morph(a[i], node); else from.appendChild(node); });
+  a.slice(b.length).forEach((node) => node.remove());
+}
+// opening the thinking that is being written jumps to its end (toggle does not bubble: capture)
+$("answer").addEventListener("toggle", (e) => {
+  const pre = e.target.querySelector && e.target.querySelector(":scope > pre[data-follow]");
+  if (pre) pre.scrollTop = pre.scrollHeight;
+}, true);
+
+function renderView(pending) {
+  const box = $("answer");
+  const list = $("keepSession").checked ? turns.map((t) => ({ t })) : [];
+  const cur = pending || (!$("keepSession").checked && lastSingle);
+  if (cur) list.push({ t: cur, live: !!pending });
+  if (list.length) {
+    box.innerHTML = list.map(({ t, live }, i) =>
+      `<div class="turn"${live ? ' id="liveTurn"' : ""}>${turnInner(t, i === list.length - 1)}</div>`).join("");
+  }
+  else box.textContent = "–";
+  box.scrollTop = box.scrollHeight;
+  updateSessionInfo();
+}
+
+function renderLive(cur) {
+  const el = document.getElementById("liveTurn"), box = $("answer");
+  if (!el) return renderView(cur);
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const next = document.createElement("div");
+  next.innerHTML = turnInner(cur, true);
+  morphChildren(el, next);
+  el.querySelectorAll("pre[data-follow]").forEach((pre) => { pre.scrollTop = pre.scrollHeight; });
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// /run with stream: true – reads the NDJSON events; validation errors arrive as a plain JSON error instead.
+async function runStream(body, signal, onEvent) {
+  const t0 = performance.now();
+  const res = await fetch("/run", { method: "POST", signal, body: JSON.stringify(body),
+    headers: { "X-API-Key": $("key").value, "Content-Type": "application/json" } });
+  if (!(res.headers.get("content-type") || "").includes("ndjson")) {
+    const data = await res.json().catch(() => ({ error: "no JSON response" }));
+    return { ok: res.ok, status: res.status, data, ms: Math.round(performance.now() - t0) };
+  }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "", end = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === "final" || ev.type === "error") end = ev; else onEvent(ev);
+    }
+  }
+  const ms = Math.round(performance.now() - t0);
+  if (!end) return { ok: false, status: 502, data: { error: "the stream ended without a result", code: "stream_incomplete" }, ms };
+  if (end.type === "final") return { ok: true, status: 200, data: end.data, ms };
+  return { ok: false, status: end.status, data: { error: end.error, code: end.code }, ms };
+}
+
+// ---- Session: the proxy is stateless; earlier turns are kept here and sent as /run "history".
+const HISTORY_MAX_MESSAGES = 100, HISTORY_MAX_CHARS = 200000;   // server limits
+let turns = (() => {
+  try { const t = JSON.parse(sessionStorage.getItem("chatTurns") || "[]"); return Array.isArray(t) ? t : []; } catch { return []; }
+})();
+$("keepSession").checked = sessionStorage.getItem("keepSession") !== "0";
+
+function saveTurns() {
+  try { sessionStorage.setItem("chatTurns", JSON.stringify(turns)); } catch { /* storage full: keep in memory only */ }
+}
+
+// What is kept of a response: the answer itself plus the thinking text, without timings and tool trace.
+function slim(data, hasSteps) {
+  const info = data.information || data._information, d = { ...data };
+  delete d.information; delete d._information;
+  if (info && info.thinking && !hasSteps) d.information = { thinking: info.thinking };
+  return d;
+}
+
+function answerText(data) {
+  if (typeof data.answer === "string") return data.answer;
+  const rest = { ...data };
+  delete rest.information; delete rest._information;
+  return JSON.stringify(rest);
+}
+
+// Oldest turns are dropped when the history would exceed the server limits.
+function buildHistory() {
+  const h = turns.flatMap((t) => [{ role: "user", content: t.prompt }, { role: "assistant", content: answerText(t.data) }]);
+  let chars = h.reduce((n, m) => n + m.content.length, 0);
+  while (h.length && (h.length > HISTORY_MAX_MESSAGES || chars > HISTORY_MAX_CHARS)) {
+    chars -= h[0].content.length + h[1].content.length;
+    h.splice(0, 2);
+  }
+  return h;
+}
+
+function updateSessionInfo() {
+  const on = $("keepSession").checked, n = turns.length;
+  $("sessionInfo").textContent = !on ? "off – every request stands alone"
+    : n ? `${n} earlier ${n === 1 ? "exchange" : "exchanges"} in this session` : "new session";
+  $("newSession").disabled = !n;
+}
+
+$("newSession").addEventListener("click", () => {
+  turns = [];
+  saveTurns();
+  showRaw(null);
+  renderView();
+  setStatus("New session started.");
+});
+
+$("keepSession").addEventListener("change", () => {
+  sessionStorage.setItem("keepSession", $("keepSession").checked ? "1" : "0");
+  renderView();
+});
+
+$("prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !$("send").disabled) { e.preventDefault(); $("send").click(); }
+});
+
+async function loadModels() {
   setStatus("Loading models…");
   const { res, data } = await call("GET", "/models");
   if (!res.ok) return setStatus(data.error || res.status, true);
+  const want = $("model").value || formState.model;
+  const pick = data.models.some((m) => m.id === want) ? want : (data.models.find((m) => m.default) || {}).id;
   $("model").replaceChildren(...data.models.map((m) => {
     const o = document.createElement("option");
     o.value = m.id;
     o.textContent = m.id + (m.display_name ? ` (${m.display_name})` : "") + (m.tools === false ? " – no tool support" : "");
-    o.selected = m.default;
+    o.selected = m.id === pick;
     return o;
   }));
-  setStatus(`${data.models.length} models (source: ${data.source})` + (data.api_error ? `\n⚠ ${data.api_error}` : ""), !!data.api_error);
-});
+  saveForm();
+  setStatus(`${data.models.length} models (source: ${data.source})` + (data.api_error ? `\n⚠ ${data.api_error}` : "")
+    + (want && want !== pick ? `\nSaved model ${want} is no longer available.` : ""), !!data.api_error || (want && want !== pick));
+}
+$("loadModels").addEventListener("click", loadModels);
 
 $("health").addEventListener("click", async () => {
   setStatus("Checking…");
   const { data, ms } = await call("GET", "/health?deep=1&fresh=1");
-  $("out").textContent = JSON.stringify(data, null, 2);
-  renderTrace(null);
+  showRaw(data);
+  if (!$("keepSession").checked) { lastSingle = null; store.set("lastAnswer", null); renderView(); }
   setStatus(`health in ${ms} ms`);
 });
 
+let abort = null;
+$("stop").addEventListener("click", () => { if (abort) abort.abort(); });
+
 $("send").addEventListener("click", async () => {
-  const body = { prompt: $("prompt").value, json: $("json").checked, think: $("think").checked };
+  const prompt = $("prompt").value.trim();
+  if (!prompt) return setStatus("Enter a prompt first.", true);
+  const session = $("keepSession").checked, live = $("stream").checked;
+  const body = { prompt, json: $("json").checked, think: $("think").checked };
+  if (live) body.stream = true;
+  if (session && turns.length) body.history = buildHistory();
+  const dropped = session ? turns.length - (body.history ? body.history.length / 2 : 0) : 0;
   if ($("model").value) body.model = $("model").value;
   if ($("systemprompt").value.trim()) body.systemprompt = $("systemprompt").value;
   const names = $("toolNames").value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -130,19 +575,70 @@ $("send").addEventListener("click", async () => {
   if ($("rounds").value) body.max_tool_rounds = Number($("rounds").value);
   if ($("mcpKey").value.trim()) body.mcp_key = $("mcpKey").value.trim();
   if ($("timeout").value) body.timeout = Number($("timeout").value);
-  setStatus("Running…");
+  const effTimeout = body.timeout ? Math.max(timeoutCfg.min, Math.min(timeoutCfg.max, Math.trunc(body.timeout))) : timeoutCfg.def;
+
+  const cur = { prompt, steps: [], live: true };
+  const started = Date.now();
+  const tick = () => {
+    const n = cur.steps.filter((s) => s.type === "call").length, k = cur.steps.filter((s) => s.type === "tool_call").length;
+    setStatus(`Running… ${Math.floor((Date.now() - started) / 1000)} s (timeout ${effTimeout} s)`
+      + (n ? ` – model call ${n}, ${k} tool ${k === 1 ? "call" : "calls"}` : ""));
+  };
+  let raf = 0;
+  const onEvent = (ev) => {
+    applyEvent(cur.steps, ev);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLive(cur); tick(); });
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  const dotTimer = setInterval(() => document.querySelectorAll("#answer .dots").forEach((d) => { d.textContent = dots(); }), 400);
+  abort = new AbortController();
   $("send").disabled = true;
+  $("stop").disabled = false;
+  renderView(cur);
+  // a finished request: shown and kept (session: only if successful); a failed session turn is shown, not kept
+  const finish = (data, ok) => {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    Object.assign(cur, { live: false, data });
+    const hasSteps = cur.steps.length > 0;
+    const kept = { prompt, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined };
+    if (!session) { lastSingle = kept; store.set("lastAnswer", kept); renderView(); }
+    else if (ok) {
+      turns.push(kept);
+      saveTurns();
+      $("prompt").value = "";
+      saveForm();
+      renderView();
+    } else renderView(cur);
+  };
   try {
-    const { res, data, ms } = await call("POST", "/run", body);
-    $("out").textContent = JSON.stringify(data, null, 2);
-    renderTrace(data.information || data._information);
-    setStatus(`HTTP ${res.status} in ${ms} ms`, !res.ok);
+    let r;
+    if (live) r = await runStream(body, abort.signal, onEvent);
+    else {
+      const { res, data, ms } = await call("POST", "/run", body, abort.signal);
+      r = { ok: res.ok, status: res.status, data, ms };
+    }
+    showRaw(r.data);
+    finish(r.data, r.ok);
+    setStatus(`HTTP ${r.status} in ${r.ms} ms` + (dropped > 0 ? ` – ${dropped} oldest exchanges not sent (size limit)` : ""), !r.ok);
   } catch (e) {
-    setStatus(String(e), true);
+    const stopped = e.name === "AbortError";
+    finish({ error: stopped ? "Stopped." : String(e), code: stopped ? "stopped" : undefined }, false);
+    setStatus(stopped ? `Stopped after ${Math.round((Date.now() - started) / 1000)} s.` : String(e), true);
   } finally {
+    clearInterval(timer);
+    clearInterval(dotTimer);
+    abort = null;
     $("send").disabled = false;
+    $("stop").disabled = true;
   }
 });
+restoreForm();
+showTimeoutInfo();
+loadTimeoutInfo();
+showRaw(store.get("lastRaw", null));
+renderView();
+if ($("key").value) loadModels().catch(() => {});
 </script>
 </body>
 </html>

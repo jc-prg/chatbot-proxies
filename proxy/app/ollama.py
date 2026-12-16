@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 import httpx
 
@@ -46,17 +47,7 @@ class Ollama:
             raise ProxyError(504, "timeout", f"Ollama timed out after {timeout:.0f}s")
         except httpx.HTTPError as e:
             raise ProxyError(502, "ollama_unreachable", f"Ollama not reachable at {self.cfg.ollama_url}: {e}")
-        if resp.status_code >= 400:
-            try:
-                msg = str(resp.json().get("error") or "")
-            except ValueError:
-                msg = ""
-            msg = msg or f"HTTP {resp.status_code}"
-            if resp.status_code == 404:
-                raise ProxyError(400, "model_not_found", f"Ollama: {msg}")
-            if resp.status_code == 400:
-                raise ProxyError(400, "ollama_bad_request", f"Ollama: {msg}")
-            raise ProxyError(502, "ollama_error", f"Ollama error (HTTP {resp.status_code}): {msg}")
+        _raise_for_status(resp)
         try:
             return resp.json()
         except ValueError as e:
@@ -92,6 +83,56 @@ class Ollama:
         if data.get("error"):
             raise ProxyError(502, "ollama_error", f"Ollama: {data['error']}")
         return data
+
+    async def chat_stream(self, messages: list[dict], model: str, timeout: float,
+                          on_delta: Callable[[str, str], Awaitable[None]], think: bool = False,
+                          json_mode: bool = False, temperature: Optional[float] = None,
+                          tools: Optional[list[dict]] = None) -> dict:
+        """POST /api/chat with streaming. Calls on_delta("thinking"|"content", text) for every piece and
+        returns the same shape as chat(): the final chunk with the assembled message."""
+        log.info("chat(stream): model=%s think=%s json=%s tools=%d messages=%d timeout=%.0fs", model, think,
+                 json_mode, len(tools or []), len(messages), timeout)
+        payload = {**self.build_payload(messages, model, think, json_mode, temperature, tools), "stream": True}
+        parts: dict[str, list[str]] = {"thinking": [], "content": []}
+        tool_calls: list = []
+        final: Optional[dict] = None
+        try:
+            async with asyncio.timeout(timeout):
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    async with client.stream("POST", self.cfg.ollama_url + "/api/chat", json=payload) as resp:
+                        if resp.status_code >= 400:
+                            await resp.aread()
+                            _raise_for_status(resp)
+                        async for line in resp.aiter_lines():
+                            if not line.strip():
+                                continue
+                            try:
+                                chunk = json.loads(line)
+                            except ValueError:
+                                raise ProxyError(502, "ollama_error", f"Invalid stream line from Ollama: {line[:200]}")
+                            if chunk.get("error"):
+                                raise ProxyError(502, "ollama_error", f"Ollama: {chunk['error']}")
+                            msg = chunk.get("message") or {}
+                            for kind in ("thinking", "content"):
+                                if msg.get(kind):
+                                    parts[kind].append(msg[kind])
+                                    await on_delta(kind, msg[kind])
+                            tool_calls += msg.get("tool_calls") or []
+                            if chunk.get("done"):
+                                final = chunk
+                                break
+        except (TimeoutError, httpx.TimeoutException):
+            raise ProxyError(504, "timeout", f"Ollama timed out after {timeout:.0f}s")
+        except httpx.HTTPError as e:
+            raise ProxyError(502, "ollama_unreachable", f"Ollama not reachable at {self.cfg.ollama_url}: {e}")
+        if final is None:
+            raise ProxyError(502, "ollama_error", "Ollama stream ended without a final chunk")
+        message = {"role": "assistant", "content": "".join(parts["content"])}
+        if parts["thinking"]:
+            message["thinking"] = "".join(parts["thinking"])
+        if tool_calls:
+            message["tool_calls"] = tool_calls
+        return {**final, "message": message}
 
     # ------------------------------------------------------------------ models
 
@@ -186,6 +227,21 @@ class Ollama:
         return {**self._health["result"], "checked_at": self._health["ts"]}
 
 
+def _raise_for_status(resp: httpx.Response) -> None:
+    if resp.status_code < 400:
+        return
+    try:
+        msg = str(resp.json().get("error") or "")
+    except ValueError:
+        msg = ""
+    msg = msg or f"HTTP {resp.status_code}"
+    if resp.status_code == 404:
+        raise ProxyError(400, "model_not_found", f"Ollama: {msg}")
+    if resp.status_code == 400:
+        raise ProxyError(400, "ollama_bad_request", f"Ollama: {msg}")
+    raise ProxyError(502, "ollama_error", f"Ollama error (HTTP {resp.status_code}): {msg}")
+
+
 def _ms(ns) -> Optional[int]:
     return round(ns / 1e6) if isinstance(ns, (int, float)) else None
 
@@ -220,7 +276,8 @@ def build_information(metas: list[dict], model: str, duration_ms: int) -> dict:
         "stop_reason": last.get("done_reason"),
         "ollama_calls": len(metas),
     }
-    thinking = (last.get("message") or {}).get("thinking")
-    if thinking:
-        info["thinking"] = thinking
+    # thinking of every call (one per tool round), not only of the last one
+    thoughts = [t for m in metas if (t := (m.get("message") or {}).get("thinking"))]
+    if thoughts:
+        info["thinking"] = "\n\n---\n\n".join(thoughts)
     return info

@@ -1,25 +1,27 @@
 """Ollama proxy for n8n with optional MCP tool use.
 
 Same API as ../proxy (POST /run, GET /health, /models, /models/check, GET / test client); new optional /run
-fields: tools, mcp_key, max_tool_rounds. Always answers with JSON.
+fields: tools, mcp_key, max_tool_rounds, history, stream. Always answers with JSON (with stream: NDJSON events,
+the last one carrying the normal JSON answer).
 """
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
 import re
 import sys
 import time
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from .config import TIMEOUT_LIMIT, Config
@@ -34,6 +36,11 @@ TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 FINAL_NUDGE = ("The tool budget for this request is used up. Do not call any more tools; give your final answer "
                "now, based on the information you have.")
 JSON_NUDGE = "Return your final answer as valid JSON only, without any other text."
+MAX_HISTORY_MESSAGES = 100
+MAX_HISTORY_CHARS = 200_000
+STEP_EXCERPT_CHARS = 600   # tool result excerpt in stream events (never logged)
+
+Emit = Optional[Callable[[dict], Awaitable[None]]]
 
 
 # ---------------------------------------------------------------------------- system prompt
@@ -79,6 +86,25 @@ def validate_model(cfg: Config, model: Any) -> str:
     if cfg.allowed_models and model not in cfg.allowed_models:
         raise ProxyError(400, "model_not_allowed", f"model not allowed. Allowed: {', '.join(cfg.allowed_models)}")
     return model
+
+
+def parse_history(raw: Any) -> list[dict]:
+    """Earlier turns of a session, sent by the client (the proxy itself is stateless). Only user/assistant
+    roles are accepted, so a client cannot inject system or tool messages."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_HISTORY_MESSAGES:
+        raise ProxyError(400, "invalid_history", f"'history' must be a list of at most {MAX_HISTORY_MESSAGES} messages")
+    out, total = [], 0
+    for m in raw:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or not isinstance(m.get("content"), str):
+            raise ProxyError(400, "invalid_history",
+                             "each 'history' entry must be {\"role\": \"user\" or \"assistant\", \"content\": string}")
+        total += len(m["content"])
+        out.append({"role": m["role"], "content": m["content"]})
+    if total > MAX_HISTORY_CHARS:
+        raise ProxyError(400, "history_too_long", f"'history' exceeds {MAX_HISTORY_CHARS} characters; start a new session")
+    return out
 
 
 def parse_run_request(cfg: Config, body: Any) -> dict:
@@ -133,6 +159,8 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         "tools": tools,                       # False, True or [names]
         "mcp_key": (mcp_key or "").strip() or cfg.mcp_access_key,
         "max_tool_rounds": min(rounds, cfg.max_tool_rounds),
+        "history": parse_history(body.get("history")),
+        "stream": _bool_field(body, "stream"),
     }
 
 
@@ -142,8 +170,11 @@ class Runner:
     def __init__(self, cfg: Config, ollama: Ollama, bridge: McpBridge):
         self.cfg, self.ollama, self.bridge = cfg, ollama, bridge
 
-    async def run(self, body: Any) -> dict:
-        r = parse_run_request(self.cfg, body)
+    async def run(self, body: Any, emit: Emit = None) -> dict:
+        return await self.run_parsed(parse_run_request(self.cfg, body), emit)
+
+    async def run_parsed(self, r: dict, emit: Emit = None) -> dict:
+        """With emit, every step is reported as an event while it happens (stream mode)."""
         guard = read_prompt(self.cfg.guard_prompt_file, "guard_prompt_missing")
         tools_section = read_prompt(self.cfg.tools_prompt_file, "tools_prompt_missing") if r["tools"] else None
         system = build_system_prompt(guard, r["systemprompt"], tools_section)
@@ -151,20 +182,37 @@ class Runner:
             raise ProxyError(429, "busy", f"too many concurrent requests (max {self.cfg.max_concurrent})")
         async with self.ollama.slots:
             t0 = time.monotonic()
-            messages = [{"role": "system", "content": system}, {"role": "user", "content": r["prompt"]}]
+            if emit:
+                await emit({"type": "start", "model": r["model"], "timeout": r["timeout"], "tools": bool(r["tools"]),
+                            "history_messages": len(r["history"])})
+            messages = [{"role": "system", "content": system}, *r["history"],
+                        {"role": "user", "content": r["prompt"]}]
             if r["tools"]:
                 async with self.bridge.open(r["mcp_key"]) as mcp:
-                    text, metas, trace, rounds = await self._tool_loop(r, messages, mcp, t0)
+                    text, metas, trace, rounds = await self._tool_loop(r, messages, mcp, t0, emit)
             else:
-                meta = await self.ollama.chat(messages, r["model"], r["timeout"], r["think"], r["json_mode"],
-                                              r["temperature"])
+                meta = await self._chat(r, messages, r["timeout"], r["json_mode"], None, emit, 1)
                 metas, trace, rounds = [meta], None, None
                 text = str(meta["message"].get("content") or "").strip()
             info = build_information(metas, r["model"], round((time.monotonic() - t0) * 1000))
+            if r["history"]:
+                info["history_messages"] = len(r["history"])
             if trace is not None:
                 info["tool_rounds"] = rounds
                 info["tool_calls"] = trace
         return format_answer(text, info)
+
+    async def _chat(self, r: dict, messages: list[dict], timeout: float, json_mode: bool,
+                    tools: Optional[list[dict]], emit: Emit, call_no: int) -> dict:
+        if not emit:
+            return await self.ollama.chat(messages, r["model"], timeout, r["think"], json_mode, r["temperature"], tools)
+
+        async def on_delta(kind: str, text: str) -> None:
+            await emit({"type": kind, "call": call_no, "text": text})
+
+        await emit({"type": "call", "call": call_no, "tools_offered": bool(tools), "json": json_mode})
+        return await self.ollama.chat_stream(messages, r["model"], timeout, on_delta, r["think"], json_mode,
+                                             r["temperature"], tools)
 
     def _remaining(self, r: dict, t0: float) -> float:
         left = r["timeout"] - (time.monotonic() - t0)
@@ -172,7 +220,7 @@ class Runner:
             raise ProxyError(504, "timeout", f"request exceeded its timeout of {r['timeout']}s")
         return left
 
-    async def _tool_loop(self, r: dict, messages: list[dict], mcp: McpTools, t0: float):
+    async def _tool_loop(self, r: dict, messages: list[dict], mcp: McpTools, t0: float, emit: Emit = None):
         requested = r["tools"] if isinstance(r["tools"], list) else None
         if requested:
             missing = [n for n in requested if n not in mcp.tools]
@@ -189,8 +237,10 @@ class Runner:
             offer = tool_defs if rounds < r["max_tool_rounds"] and tool_defs else None
             if offer is None and rounds:
                 messages.append({"role": "user", "content": FINAL_NUDGE})
-            meta = await self.ollama.chat(messages, r["model"], self._remaining(r, t0), r["think"], False,
-                                          r["temperature"], offer)
+                if emit:
+                    await emit({"type": "note",
+                                "text": f"Tool budget used up after {rounds} rounds – asking for the final answer"})
+            meta = await self._chat(r, messages, self._remaining(r, t0), False, offer, emit, len(metas) + 1)
             metas.append(meta)
             msg = meta["message"]
             calls = msg.get("tool_calls") or []
@@ -203,6 +253,8 @@ class Runner:
                 fn = call.get("function") or {}
                 name = str(fn.get("name") or "")
                 args = parse_arguments(fn.get("arguments"))
+                if emit:
+                    await emit({"type": "tool_call", "call": len(metas), "name": name, "args": _short_args(args)})
                 started = time.monotonic()
                 if name not in allowed:
                     result, ok = f"error: tool '{name}' is not available", False
@@ -213,14 +265,19 @@ class Runner:
                 if not ok:
                     entry["error"] = result[:300]
                 trace.append(entry)
+                if emit:
+                    await emit({"type": "tool_result", "call": len(metas), "name": name, "ok": ok,
+                                "duration_ms": entry["duration_ms"], "chars": len(result),
+                                "excerpt": result[:STEP_EXCERPT_CHARS]})
                 log.info("tool %s ok=%s %dms", name, ok, entry["duration_ms"])
                 messages.append({"role": "tool", "tool_name": name, "content": result})
 
         if r["json_mode"] and not extract_json(text)[0]:
             # tools and Ollama's JSON mode do not mix well: ask once more, without tools, in JSON mode
             messages += [{"role": "assistant", "content": text}, {"role": "user", "content": JSON_NUDGE}]
-            meta = await self.ollama.chat(messages, r["model"], self._remaining(r, t0), r["think"], True,
-                                          r["temperature"])
+            if emit:
+                await emit({"type": "note", "text": "Answer was not valid JSON – asking again in JSON mode"})
+            meta = await self._chat(r, messages, self._remaining(r, t0), True, None, emit, len(metas) + 1)
             metas.append(meta)
             text = str(meta["message"].get("content") or "").strip()
         return text, metas, trace, rounds
@@ -267,7 +324,10 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                 body = json.loads(raw or b"null")
             except ValueError as e:
                 raise ProxyError(400, "invalid_json", f"invalid JSON: {e}")
-            return JSONResponse(await runner.run(body))
+            r = parse_run_request(cfg, body)
+            if r["stream"]:
+                return stream_run(r)
+            return JSONResponse(await runner.run_parsed(r))
         except ProxyError as e:
             if e.status >= 500:
                 log.warning("run failed: %s %s", e.code, e.message)
@@ -276,13 +336,47 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
             log.exception("unexpected error")
             return err(ProxyError(500, "internal_error", str(e)))
 
+    def stream_run(r: dict) -> StreamingResponse:
+        """NDJSON: one event per line while the request runs; the last line is {"type": "final", "data": <the
+        normal /run answer>} or {"type": "error", "status", "error", "code"}. If the client disconnects, the run
+        is cancelled (frees the Ollama slot)."""
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def work() -> None:
+            try:
+                await queue.put({"type": "final", "data": await runner.run_parsed(r, queue.put)})
+            except ProxyError as e:
+                if e.status >= 500:
+                    log.warning("run failed: %s %s", e.code, e.message)
+                await queue.put({"type": "error", "status": e.status, "error": e.message, "code": e.code})
+            except Exception as e:  # noqa: BLE001
+                log.exception("unexpected error")
+                await queue.put({"type": "error", "status": 500, "error": str(e), "code": "internal_error"})
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(work())
+
+        async def events():
+            try:
+                while (ev := await queue.get()) is not None:
+                    yield json.dumps(ev, ensure_ascii=False) + "\n"
+            finally:
+                if not task.done():
+                    log.info("stream client went away – cancelling the run")
+                    task.cancel()
+
+        return StreamingResponse(events(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     async def health(request: Request) -> Response:
         data: dict = {"status": "ok"}
         if authorized(request):
             data.update(model=cfg.default_model, allowed_models=cfg.allowed_models or None, ollama_url=cfg.ollama_url,
                         max_concurrent=cfg.max_concurrent, guard_prompt=cfg.guard_prompt_file.is_file(),
                         mcp_url=cfg.mcp_url, mcp_key_configured=bool(cfg.mcp_access_key),
-                        tools_default=cfg.tools_default, max_tool_rounds=cfg.max_tool_rounds)
+                        tools_default=cfg.tools_default, max_tool_rounds=cfg.max_tool_rounds,
+                        default_timeout=cfg.default_timeout(), timeout_range=list(TIMEOUT_LIMIT))
             if request.query_params.get("deep") == "1":
                 fresh = request.query_params.get("fresh") == "1"
                 data["ollama"] = await ollama.health(fresh)

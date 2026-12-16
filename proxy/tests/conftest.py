@@ -1,4 +1,5 @@
 import contextlib
+import json
 import socket
 import sys
 import threading
@@ -9,7 +10,7 @@ import pytest
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -38,9 +39,22 @@ class FakeOllama:
             payload = await request.json()
             self.requests.append(payload)
             msg = self.replies.pop(0) if self.replies else {"role": "assistant", "content": "done"}
-            return JSONResponse({"model": payload["model"], "message": msg, "done": True, "done_reason": "stop",
-                                 "prompt_eval_count": 10, "eval_count": 5, "eval_duration": 1_000_000_000,
-                                 "total_duration": 2_000_000_000})
+            final = {"model": payload["model"], "done": True, "done_reason": "stop", "prompt_eval_count": 10,
+                     "eval_count": 5, "eval_duration": 1_000_000_000, "total_duration": 2_000_000_000}
+            if not payload.get("stream"):
+                return JSONResponse({**final, "message": msg})
+
+            async def chunks():   # like Ollama: thinking and content in pieces, tool calls, then the final chunk
+                for kind in ("thinking", "content"):
+                    text = msg.get(kind) or ""
+                    for piece in (text[: len(text) // 2], text[len(text) // 2:]):
+                        if piece:
+                            yield json.dumps({"message": {"role": "assistant", kind: piece}, "done": False}) + "\n"
+                if msg.get("tool_calls"):
+                    yield json.dumps({"message": {"role": "assistant", "content": "",
+                                                  "tool_calls": msg["tool_calls"]}, "done": False}) + "\n"
+                yield json.dumps({**final, "message": {"role": "assistant", "content": ""}}) + "\n"
+            return StreamingResponse(chunks(), media_type="application/x-ndjson")
 
         async def tags(request: Request):
             return JSONResponse({"models": [{"name": "m1", "details": {"family": "fam", "parameter_size": "1B"},
