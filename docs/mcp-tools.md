@@ -23,6 +23,28 @@ reports "not found").
 | `fetch_url_markdown` | | `url` | metadata `{url, status, title, truncated}` + Markdown block (trafilatura, markdownify fallback) |
 | `download_file` | ✓ | `url`, `path`, `overwrite` | `{url, path, size, content_type, status}`; HTTP ≥ 400 or over the size limit → error, nothing written |
 
+## Code (`run_js`)
+
+| Tool | Args | Result |
+|---|---|---|
+| `run_js` | `path` (.js/.cjs/.mjs), `root` (default: the script's directory), `args` (≤ 20 strings), `timeout` (s) | `{path, root, files_copied, exit_code, timed_out, signal, duration_ms, node, stdout, stderr, output_truncated?, note?}` |
+
+Runs a JavaScript file with Node.js (e.g. tests) in the `js-runner` container. Only offered when the runner is
+configured (`RUNNER_TOKEN`) **and** the key has the right `run_code` – "all tools" never includes it. How it works:
+
+1. The visible files under `root` are copied – through the `Resolver`, so excluded names, symlinks and paths
+   outside the key root are left out – into a fresh run directory `data/runs/<run id>` (limits `RUN_MAX_FILES`,
+   `RUN_MAX_BYTES`).
+2. The runner starts `node --permission --allow-fs-read=<run dir> --allow-fs-write=<run dir> <script>` with a
+   minimal environment, cwd = the script's directory, `--max-old-space-size=RUN_MAX_MEMORY_MB`, and kills it after
+   `timeout` (default `RUN_TIMEOUT`, max `RUN_MAX_TIMEOUT`).
+3. The run directory is deleted. Files the script wrote are discarded; the workspace is never changed by `run_js`.
+
+Output: the first 4 000 and last 12 000 characters of stdout and stderr each. A non-zero exit code is a normal
+result (e.g. failing tests), not a tool error. Script output is never logged; the access log has path, args,
+duration and output size. The tool's own status is an error only if it could not run (runner busy/unreachable,
+root too large, not a script).
+
 Tools with long text (`read_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
 (with `"content_follows"`), then the unescaped text – easier for LLMs to read.
 

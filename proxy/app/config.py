@@ -41,6 +41,8 @@ class Config:
     max_body_bytes: int = 1024 * 1024
     guard_prompt_file: Path = HERE / "guard_prompt.md"
     tools_prompt_file: Path = HERE / "tools_prompt.md"
+    unfinished_prompt_file: Path = HERE / "unfinished_prompt.md"
+    mark_unfinished: bool = True
     client_file: Path | None = HERE / "static" / "client.html"
     cors_origins: list[str] = field(default_factory=list)
     mcp_url: str = "http://mcp-server:8765/mcp"
@@ -68,6 +70,8 @@ class Config:
             max_body_bytes=_int("MAX_BODY_BYTES", 1024 * 1024),
             guard_prompt_file=Path(os.environ.get("GUARD_PROMPT_FILE") or HERE / "guard_prompt.md"),
             tools_prompt_file=Path(os.environ.get("TOOLS_PROMPT_FILE") or HERE / "tools_prompt.md"),
+            unfinished_prompt_file=Path(os.environ.get("UNFINISHED_PROMPT_FILE") or HERE / "unfinished_prompt.md"),
+            mark_unfinished=_bool("MARK_UNFINISHED", True),
             client_file=(Path(client) if client else None) if client is not None else HERE / "static" / "client.html",
             cors_origins=_list("CORS_ORIGINS"),
             mcp_url=os.environ.get("MCP_URL", "http://mcp-server:8765/mcp").strip(),

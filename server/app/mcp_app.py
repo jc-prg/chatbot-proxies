@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import tools_fs, tools_web
+from . import tools_exec, tools_fs, tools_web
 from .catalog import BY_NAME
 from .config import Settings
 from .db import Database
@@ -45,6 +45,7 @@ IMPLEMENTATIONS = {
     "fetch_url": tools_web.fetch_url,
     "fetch_url_markdown": tools_web.fetch_url_markdown,
     "download_file": tools_web.download_file,
+    "run_js": tools_exec.run_js,
 }
 NEEDS_RESOLVER = {name for name in IMPLEMENTATIONS if name not in ("fetch_url", "fetch_url_markdown")}
 # long text fields that are returned as a separate, unescaped text block (easier for LLMs to read)

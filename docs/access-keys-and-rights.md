@@ -28,8 +28,10 @@ docker compose exec mcp-server python -m app.cli list-keys
 | `url_allow` | `[]` | Host patterns (`example.com`, `*.example.org`) the web tools may access; empty = all public hosts |
 | `url_deny` | `[]` | Host patterns that are always refused (checked first) |
 | `max_read_bytes`, `max_write_bytes`, `max_download_bytes` | `null` | Lower per-key limits; the server limit always applies |
+| `run_code` | `false` | Allows code tools (`run_js`). Never implied by `tools: null`; works in both modes (runs on a copy) |
 
-Allowed tools = in `tools` (or all) AND (not a write tool OR effective mode is `read_write`).
+Allowed tools = in `tools` (or all) AND (not a write tool OR effective mode is `read_write`) AND (not a code tool
+OR (`run_code` AND the runner is configured)).
 Rights changes take effect with the next request.
 
 ## Admin API

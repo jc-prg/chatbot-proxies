@@ -23,3 +23,12 @@
   data, but the real protection is the key's rights – give LLM-facing keys the least rights possible (read-only,
   subdir, tool list, URL allow list).
 - **Containers** run as a non-root user (`RUN_UID`/`RUN_GID`).
+- **Code execution (`run_js`)**: opt-in per key (`run_code`, never part of "all tools") and only with a configured
+  runner. Scripts run in the separate `js-runner` container, which has no workspace and no database mount – only
+  `data/runs`, where `mcp-server` puts a copy of the visible files (excluded names such as `.env`/`.git` and symlinks
+  are not copied). Inside, Node's permission model limits file access to the run's own copy and blocks child
+  processes, workers, native add-ons and WASI; the environment contains no secrets. The container sits on an
+  internal Docker network (no internet, no host access), runs with a read-only root file system, no capabilities,
+  `no-new-privileges` and memory/CPU/process limits; runs are killed at their timeout and the copy is deleted.
+  Residual risk: a script can reach `mcp-server` on that network, whose endpoints still require a key or the admin
+  token.

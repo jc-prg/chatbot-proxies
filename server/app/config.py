@@ -49,6 +49,14 @@ class Settings:
     admin_host: str = "0.0.0.0"
     admin_port: int = 8766
     user_agent: str = "mcp-workspace-server/1.0"
+    # run_js: the isolated JavaScript runner (empty URL or token = tool not offered)
+    runner_url: str = ""
+    runner_token: str = ""
+    runs_dir: Path = Path("/data/runs")
+    run_timeout: int = 30
+    run_max_timeout: int = 120
+    run_max_files: int = 5000
+    run_max_bytes: int = 100_000_000
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -71,7 +79,18 @@ class Settings:
             admin_token=os.environ.get("ADMIN_TOKEN", "").strip(),
             mcp_port=_int("MCP_PORT", 8765),
             admin_port=_int("ADMIN_PORT", 8766),
+            runner_url=os.environ.get("RUNNER_URL", "").strip().rstrip("/"),
+            runner_token=os.environ.get("RUNNER_TOKEN", "").strip(),
+            runs_dir=Path(os.environ.get("RUNS_DIR", "/data/runs")),
+            run_timeout=_int("RUN_TIMEOUT", 30),
+            run_max_timeout=_int("RUN_MAX_TIMEOUT", 120),
+            run_max_files=_int("RUN_MAX_FILES", 5000),
+            run_max_bytes=_int("RUN_MAX_BYTES", 100_000_000),
         )
+
+    @property
+    def runner_enabled(self) -> bool:
+        return bool(self.runner_url and self.runner_token)
 
     def public_dict(self) -> dict:
         """Effective configuration without secrets (shown in the admin UI)."""
@@ -87,5 +106,8 @@ class Settings:
             "fetch_timeout": self.fetch_timeout,
             "allow_private_urls": self.allow_private_urls,
             "log_retention_days": self.log_retention_days,
+            "runner_enabled": self.runner_enabled,
+            "run_timeout": self.run_timeout,
+            "run_max_timeout": self.run_max_timeout,
             "mcp_port": self.mcp_port,
         }

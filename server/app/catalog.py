@@ -1,6 +1,6 @@
 """Catalog of all MCP tools: name, category, whether it writes, description and JSON input schema.
 
-The implementations live in tools_fs.py / tools_web.py; mcp_app.py maps names to functions.
+The implementations live in tools_fs.py / tools_web.py / tools_exec.py; mcp_app.py maps names to functions.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
-    category: str          # "files", "directories" or "web"
+    category: str          # "files", "directories", "web" or "code" (code tools need the key right run_code)
     writes: bool           # needs read_write mode
     description: str
     schema: dict
@@ -83,6 +83,25 @@ TOOLS: list[ToolSpec] = [
              "Download a URL into a file in the workspace. The parent directory must exist.",
              _obj({"url": _URL, "path": _PATH, "overwrite": _OVERWRITE}, ["url", "path"])),
 ]
+
+TOOLS.append(
+    ToolSpec("run_js", "code", False,
+             "Run a JavaScript file with Node.js in an isolated sandbox, e.g. a test script, and get its exit code, "
+             "stdout and stderr. The script works on a temporary copy of 'root' (default: the script's directory) "
+             "and can read only that copy; it has no network access and cannot start other programs. Files it "
+             "writes are discarded afterwards, so use write_file to change workspace files. Exit code 0 usually "
+             "means success (e.g. all tests passed).",
+             _obj({"path": {"type": "string", "description": "The .js/.cjs/.mjs file to run, relative to the "
+                                                             "workspace root, e.g. 'game/test.js'."},
+                   "root": {"type": "string", "description": "Directory copied into the sandbox; must contain the "
+                                                             "script. Default: the script's directory. Set it to "
+                                                             "the project directory if the script requires files "
+                                                             "from parent directories."},
+                   "args": {"type": "array", "items": {"type": "string", "maxLength": 1000}, "maxItems": 20,
+                            "description": "Command line arguments for the script."},
+                   "timeout": {"type": "integer", "minimum": 1, "maximum": 600,
+                               "description": "Seconds before the script is stopped (capped by the server)."}},
+                  ["path"])))
 
 BY_NAME: dict[str, ToolSpec] = {t.name: t for t in TOOLS}
 TOOL_NAMES: list[str] = [t.name for t in TOOLS]

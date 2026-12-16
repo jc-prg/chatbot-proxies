@@ -19,6 +19,7 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `tools` | no | `true` = all tools the MCP key allows, a list of tool names, or `false` (default `TOOLS_DEFAULT`) |
 | `mcp_key` | no | MCP access key for this request (else `MCP_ACCESS_KEY`) – lets workflows use keys with different rights |
 | `max_tool_rounds` | no | Lower the round limit (`MAX_TOOL_ROUNDS` is the maximum) |
+| `mark_unfinished` | no | Ask the model to report an unfinished request (default `MARK_UNFINISHED`, `true`) |
 | `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
@@ -26,6 +27,11 @@ Response (always JSON), as in `../proxy`: a JSON object from the model (repaired
 arrays, otherwise `{"answer": "..."}`; errors `{"error", "code"}`. `information` (or `_information`) contains
 timings and tokens **summed over all Ollama calls**, plus `ollama_calls` and, with tools,
 `tool_rounds` and `tool_calls: [{name, args, ok, duration_ms, error?}]`.
+
+Unfinished requests: with `mark_unfinished` (default on) the system prompt contains `unfinished_prompt.md`: if the
+model could not complete everything, it ends its answer with a line `REQUEST_NOT_FINISHED: <what is still open>`.
+The proxy removes that line (also with JSON output) and reports `information.request_not_finished` (`true`/`false`)
+and `information.unfinished_reason`. When the tool budget is used up, the final nudge reminds the model of it.
 
 Sessions: the proxy is stateless. To continue a conversation, the client sends the previous questions and answers
 in `history`; they are placed between the system prompt and `prompt`. Only `user`/`assistant` roles are accepted
@@ -44,6 +50,7 @@ stream starts. Events:
 | `tool_call` | `call`, `name`, `args` | The model calls a tool (long arguments shortened) |
 | `tool_result` | `call`, `name`, `ok`, `duration_ms`, `chars`, `excerpt` | Result; `excerpt` = first 600 characters (only sent to the client, never logged) |
 | `note` | `text` | Tool budget used up / JSON retry |
+| `ping` | – | Keep-alive after 15 s without other events (e.g. while the model writes a long tool call) |
 | `final` | `data` | Last line on success: exactly the normal `/run` answer |
 | `error` | `status`, `error`, `code` | Last line on failure (HTTP status is already 200) |
 
@@ -64,7 +71,14 @@ while text streams in; the timeline stays open for the
 latest answer, and the last call's text is only left out when it is identical to the answer shown below); "Stop" aborts the
 request (in stream mode this also cancels it on the server). Three columns – request form, the answer rendered as Markdown
 (built-in renderer that escapes all HTML and only links http(s) URLs; JSON answers are shown pretty-printed,
-`information.thinking` as a collapsible block), and the raw JSON response with tool trace table. With "Keep session"
+`information.thinking` as a collapsible block), and the raw JSON response with tool trace table (long arguments
+and errors shortened to one line, full text on click). A request that breaks off (browser error such as "TypeError: Load failed", or a stream without result) shows a
+yellow hint with "Retry" (same prompt) and "Proceed" (same prompt plus a note to check what is already done and
+continue); while the stream is quiet for over 20 s the status line says so. An unfinished answer shows a yellow warning with the reason; on the latest answer it has a "Finish the open
+parts" button that sends a follow-up prompt asking the model to complete what is open (in the session, or – without
+session – with the unfinished exchange as `history`). Below the Send button a summary of the last request shows
+duration, tokens (in/out/total) and tokens/s. Times are shown as `S.mmm s`, `MM:SS.mmm` or `HH:MM:SS.mmm`
+(hours and minutes only when not 0); the running timer and the timeout use whole seconds. With "Keep session"
 (default on) the page stores the exchanges in the browser's `sessionStorage`, sends them as `history`, and shows the
 whole conversation; "New session" clears it. Failed requests are not added; the oldest exchanges are left out when
 the limits would be exceeded. All form fields (incl. the keys and the chosen model), the last raw response and the
@@ -73,7 +87,8 @@ present, the model list is loaded automatically on page load.
 
 ## Tool loop
 
-1. System prompt = guard (`guard_prompt.md`) + tool rules (`tools_prompt.md`, only with tools) + the workflow
+1. System prompt = guard (`guard_prompt.md`) + tool rules (`tools_prompt.md`, only with tools) + completion report
+   rule (`unfinished_prompt.md`, only with `mark_unfinished`) + the workflow
    prompt in `<n8n_systemprompt>` (closing tag defused) + reminder.
 2. Open an MCP session with the access key, list the permitted tools, convert them to Ollama function tools.
 3. Call `/api/chat` with `tools`. If the reply contains `tool_calls`, run each via MCP and append

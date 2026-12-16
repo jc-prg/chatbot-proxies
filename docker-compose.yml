@@ -18,12 +18,43 @@ services:
       FETCH_TIMEOUT: ${FETCH_TIMEOUT:-30}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-90}
+      RUNNER_URL: http://js-runner:8790
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RUNS_DIR: /data/runs
+      RUN_TIMEOUT: ${RUN_TIMEOUT:-30}
+      RUN_MAX_TIMEOUT: ${RUN_MAX_TIMEOUT:-120}
+      RUN_MAX_FILES: ${RUN_MAX_FILES:-5000}
+      RUN_MAX_BYTES: ${RUN_MAX_BYTES:-100000000}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
       - ./data:/data
+    networks: [default, runner]
     ports:
       - "${MCP_BIND:-127.0.0.1}:${MCP_PUBLISHED_PORT:-8765}:8765"
       - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PUBLISHED_PORT:-8766}:8766"
+    restart: unless-stopped
+
+  # run_js: executes JavaScript on copies of workspace files. It sees only ./data/runs (no workspace, no
+  # database), has no internet access (internal network), a read-only root file system and no capabilities.
+  js-runner:
+    build: ./runner
+    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RUNS_DIR: /runs
+      RUN_MAX_TIMEOUT: ${RUN_MAX_TIMEOUT:-120}
+      RUN_MAX_CONCURRENT: ${RUN_MAX_CONCURRENT:-2}
+      RUN_MAX_MEMORY_MB: ${RUN_MAX_MEMORY_MB:-256}
+    volumes:
+      - ./data/runs:/runs
+    networks: [runner]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 2
     restart: unless-stopped
 
   proxy:
@@ -48,6 +79,7 @@ services:
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-8}
       MAX_TOOL_RESULT_CHARS: ${MAX_TOOL_RESULT_CHARS:-20000}
       MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
+      MARK_UNFINISHED: ${MARK_UNFINISHED:-true}
     # optional: mount your own prompts
     #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro
@@ -59,3 +91,7 @@ services:
       mcp-server:
         condition: service_healthy
     restart: unless-stopped
+
+networks:
+  runner:
+    internal: true    # no route to the internet or the host

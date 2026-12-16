@@ -4,7 +4,7 @@ import json
 from starlette.testclient import TestClient
 
 from app.jsonfix import extract_json, format_answer
-from app.main import build_app, build_system_prompt
+from app.main import build_app, build_system_prompt, split_unfinished
 from conftest import API_KEY, FakeBridge
 
 H = {"X-API-Key": API_KEY}
@@ -136,6 +136,50 @@ def test_stream_without_tools_and_errors(client, ollama):
     events = stream(client, {"prompt": "x", "tools": ["write_file"]})
     assert events[-1] == {"type": "error", "status": 400, "code": "tool_not_available",
                           "error": "tools not available for this MCP key: write_file"}
+
+
+@pytest.mark.parametrize("text,clean,reason", [
+    ("All done.", "All done.", None),
+    ("Read 2 of 5 files.\n\nREQUEST_NOT_FINISHED: 3 files are left.", "Read 2 of 5 files.", "3 files are left."),
+    ("Partial.\n**REQUEST_NOT_FINISHED**: budget ran out", "Partial.", "budget ran out"),
+    ("Partial. REQUEST_NOT_FINISHED", "Partial.", ""),
+    ('{"a": 1}\nREQUEST_NOT_FINISHED: b missing', '{"a": 1}', "b missing"),
+])
+def test_split_unfinished(text, clean, reason):
+    assert split_unfinished(text) == (clean, reason)
+
+
+def test_unfinished_marker_is_reported_and_removed(client, ollama):
+    ollama.replies = [{"role": "assistant", "content": "Did part 1.\nREQUEST_NOT_FINISHED: part 2 is open"}]
+    data = client.post("/run", json={"prompt": "do 1 and 2"}, headers=H).json()
+    assert data["answer"] == "Did part 1."
+    assert data["information"]["request_not_finished"] is True
+    assert data["information"]["unfinished_reason"] == "part 2 is open"
+    assert "REQUEST_NOT_FINISHED: <one short sentence" in ollama.requests[0]["messages"][0]["content"]
+    # finished answers say so explicitly
+    data = client.post("/run", json={"prompt": "x"}, headers=H).json()
+    assert data["information"]["request_not_finished"] is False and "unfinished_reason" not in data["information"]
+
+
+def test_unfinished_marker_with_json_and_opt_out(client, ollama):
+    ollama.replies = [{"role": "assistant", "content": '{"done": ["a"]}\nREQUEST_NOT_FINISHED: b is open'}]
+    data = client.post("/run", json={"prompt": "x", "json": True}, headers=H).json()
+    assert data["done"] == ["a"] and data["information"]["request_not_finished"] is True
+    # opted out: no instruction, text untouched, no flag
+    ollama.replies = [{"role": "assistant", "content": "x\nREQUEST_NOT_FINISHED: y"}]
+    data = client.post("/run", json={"prompt": "x", "mark_unfinished": False}, headers=H).json()
+    assert data["answer"] == "x\nREQUEST_NOT_FINISHED: y" and "request_not_finished" not in data["information"]
+    assert "REQUEST_NOT_FINISHED" not in ollama.requests[-1]["messages"][0]["content"]
+    assert client.post("/run", json={"prompt": "x", "mark_unfinished": "no"}, headers=H).json()["code"] == \
+        "invalid_mark_unfinished"
+
+
+def test_stream_sends_pings_while_the_model_is_silent(client, ollama, monkeypatch):
+    import app.main
+    monkeypatch.setattr(app.main, "HEARTBEAT_SECONDS", 0.05)
+    ollama.delay = 0.4
+    events = stream(client, {"prompt": "slow"})
+    assert "ping" in [e["type"] for e in events] and events[-1]["type"] == "final"
 
 
 def test_tool_error_is_passed_to_model(client, ollama):

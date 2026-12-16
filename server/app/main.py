@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import sys
 
 import uvicorn
@@ -90,6 +91,13 @@ def main() -> None:
     if not settings.workspace.is_dir():
         log.error("workspace %s does not exist or is not a directory", settings.workspace)
         sys.exit(1)
+    if settings.runner_enabled:
+        # run directories of run_js; leftovers of an interrupted run are removed
+        settings.runs_dir.mkdir(parents=True, exist_ok=True)
+        for old in settings.runs_dir.iterdir():
+            shutil.rmtree(old, ignore_errors=True)
+        log.info("run_js enabled (runner %s, timeout %ss, max %ss)", settings.runner_url, settings.run_timeout,
+                 settings.run_max_timeout)
     asyncio.run(serve(settings))
 
 

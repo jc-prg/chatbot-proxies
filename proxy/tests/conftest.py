@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import json
 import socket
@@ -33,11 +34,14 @@ class FakeOllama:
     def __init__(self):
         self.requests: list[dict] = []
         self.replies: list[dict] = []
+        self.delay = 0.0   # seconds before each reply
         self.port = free_port()
 
         async def chat(request: Request):
             payload = await request.json()
             self.requests.append(payload)
+            if self.delay:
+                await asyncio.sleep(self.delay)
             msg = self.replies.pop(0) if self.replies else {"role": "assistant", "content": "done"}
             final = {"model": payload["model"], "done": True, "done_reason": "stop", "prompt_eval_count": 10,
                      "eval_count": 5, "eval_duration": 1_000_000_000, "total_duration": 2_000_000_000}

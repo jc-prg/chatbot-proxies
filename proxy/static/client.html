@@ -6,8 +6,10 @@
 <title>Ollama MCP Proxy – Test client</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e3e6eb; --accent:#2f5bd3; --err:#c0392b; --ok:#1e8e3e;
+    --warn-bg:#fff6d6; --warn-line:#e6b800; --warn-text:#6b5000;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5; } }
+  @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5;
+    --warn-bg:#3b3212; --warn-line:#b8930a; --warn-text:#f4d77a; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); }
   main { max-width: 1800px; margin: 0 auto; padding: 20px; display: grid; gap: 16px;
@@ -34,6 +36,15 @@
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
   td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .ok { color: var(--ok); } .bad { color: var(--err); }
+  td.clip { max-width: 0; width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+    font-family: ui-monospace, Menlo, monospace; }
+  td.clip.open { white-space: pre-wrap; word-break: break-word; overflow: visible; }
+  .summary { margin: 4px 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
+  .summary:empty { display: none; }
+  .warn { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--warn-line); border-left-width: 4px; border-radius: 6px;
+    background: var(--warn-bg); color: var(--warn-text); }
+  .warn button { margin-top: 8px; border-color: var(--warn-line); }
+  .summary b { font-weight: 600; }
   .md { line-height: 1.55; overflow-wrap: anywhere; max-height: 80vh; overflow: auto; }
   .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
   .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1.1em 0 .5em; line-height: 1.3; }
@@ -108,6 +119,7 @@
     </div>
     <button id="send" class="primary">Send</button> <button id="stop" disabled>Stop</button> <span class="hint">Ctrl/⌘ + Enter in the prompt also sends</span>
     <div id="status" class="status"></div>
+    <div id="summary" class="summary"></div>
   </section>
   <section class="card" id="answerCard">
     <h2 class="col">Answer (Markdown)</h2>
@@ -158,6 +170,7 @@ for (const id of FIELDS) { $(id).addEventListener("input", saveForm); $(id).addE
 function showRaw(data) {
   $("out").textContent = data ? JSON.stringify(data, null, 2) : "–";
   renderTrace(data && (data.information || data._information));
+  renderSummary(data && (data.information || data._information));
   store.set("lastRaw", data || null);
 }
 
@@ -191,19 +204,58 @@ async function call(method, path, body, signal) {
 
 function setStatus(text, err) { $("status").textContent = text; $("status").className = "status" + (err ? " err" : ""); }
 
+// Durations: "5.123 s", "01:05.400" (minutes), "01:02:03.004" (hours) – hours and minutes only when not 0.
+// withMs = false (running timer, timeout): whole seconds, "5 s", "01:05", "01:02:03".
+function fmtDuration(ms, withMs = true) {
+  if (typeof ms !== "number" || !isFinite(ms)) return "–";
+  ms = Math.max(0, withMs ? Math.round(ms) : Math.floor(ms / 1000) * 1000);
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
+  const p2 = (n) => String(n).padStart(2, "0"), frac = withMs ? "." + String(ms % 1000).padStart(3, "0") : "";
+  if (h) return `${p2(h)}:${p2(m)}:${p2(sec)}${frac}`;
+  if (m) return `${p2(m)}:${p2(sec)}${frac}`;
+  return `${sec}${frac} s`;
+}
+const fmtNum = (n) => (typeof n === "number" ? n.toLocaleString("en-US") : "–");
+
+// A table cell that shows one shortened line and the full text on click.
+function clipCell(td, short, full) {
+  td.className = "clip";
+  td.textContent = short;
+  td.title = "Click to expand";
+  td.addEventListener("click", () => {
+    const open = td.classList.toggle("open");
+    td.textContent = open ? full : short;
+    td.title = open ? "Click to collapse" : "Click to expand";
+  });
+}
+
 function renderTrace(info) {
   const box = $("toolTrace");
   box.replaceChildren();
   if (!info || !info.tool_calls || !info.tool_calls.length) return;
   const table = document.createElement("table");
-  table.innerHTML = "<tr><th>#</th><th>Tool</th><th>Arguments</th><th>Result</th><th>ms</th></tr>";
+  table.innerHTML = "<tr><th>#</th><th>Tool</th><th>Arguments</th><th>Result</th><th>Time</th></tr>";
   info.tool_calls.forEach((c, i) => {
     const tr = table.insertRow();
-    [String(i + 1), c.name, JSON.stringify(c.args), c.ok ? "ok" : (c.error || "error"), String(c.duration_ms)].forEach((v, j) => {
-      const td = tr.insertCell(); td.textContent = v; if (j === 3) td.className = c.ok ? "ok" : "bad";
-    });
+    tr.insertCell().textContent = String(i + 1);
+    tr.insertCell().textContent = c.name;
+    clipCell(tr.insertCell(), JSON.stringify(c.args), JSON.stringify(c.args, null, 2));
+    const res = tr.insertCell(), text = c.ok ? "ok" : (c.error || "error");
+    if (text.length > 40) clipCell(res, text, text); else res.textContent = text;
+    res.classList.add(c.ok ? "ok" : "bad");
+    tr.insertCell().textContent = fmtDuration(c.duration_ms);
   });
   box.append(table);
+}
+
+// Summary below the Send button: duration, tokens and speed of the last finished request.
+function renderSummary(info) {
+  const box = $("summary");
+  if (!info || !info.tokens) { box.textContent = ""; return; }
+  const t = info.tokens;
+  box.innerHTML = `<b>Done in ${esc(fmtDuration(info.duration_ms))}</b><br>`
+    + `-&gt; tokens: ${fmtNum(t.input)} in / ${fmtNum(t.output)} out / ${fmtNum(t.total)} total<br>`
+    + `-&gt; ${info.tokens_per_second != null ? esc(String(info.tokens_per_second)) : "–"} tokens/s`;
 }
 
 // Minimal Markdown renderer. Everything is HTML-escaped first (model output may echo untrusted workspace
@@ -298,18 +350,46 @@ function renderMarkdown(src) {
   return out.join("\n");
 }
 
-function answerHtml(data, hasSteps) {
+// The proxy reports REQUEST_NOT_FINISHED as information.request_not_finished (+ unfinished_reason).
+const continuePrompt = (reason) => "Please continue and finish everything from my request that is still open"
+  + (reason ? ` (you noted: "${reason}")` : "") + ". Do not repeat what is already done.";
+
+function unfinishedHtml(info, latest) {
+  if (!info || !info.request_not_finished) return "";
+  return '<div class="warn"><b>⚠ Warning: request not finished</b>'
+    + (info.unfinished_reason ? " – " + esc(info.unfinished_reason) : " – the model reports that parts are still open.")
+    + (latest ? '<div><button type="button" data-action="continue">Finish the open parts</button></div>' : "") + "</div>";
+}
+
+// A request that broke off (browser error like "TypeError: Load failed", or a stream without result): hint with
+// Retry (same prompt again) and Proceed (same prompt, told to check what is already done and continue).
+const LOST_CODES = ["connection_lost", "stream_incomplete"];
+const proceedPrompt = (prompt) => prompt + "\n\nNote: an earlier attempt at this request was interrupted by a connection "
+  + "error. Parts of it may already be done (for example files written). Check the current state first and continue "
+  + "from there instead of starting over.";
+
+function connectionLostHtml(data, latest) {
+  return '<div class="warn"><b>⚠ Connection to the proxy lost</b> – ' + esc(data.error)
+    + '<div class="hint">The request was interrupted (the proxy cancels it too). Parts of it may already be done, e.g. files written.</div>'
+    + (latest ? '<div><button type="button" data-action="retry">Retry</button> '
+      + '<button type="button" data-action="proceed">Proceed (continue from the current state)</button></div>' : "")
+    + "</div>";
+}
+
+// latest: the newest finished answer – only it gets the "Finish the open parts" button
+function answerHtml(data, hasSteps, latest) {
   const info = data.information || data._information;
   let html = "";
   if (info && info.thinking && !hasSteps) html += '<details class="thinking"><summary>Thinking</summary><pre>' + esc(info.thinking) + "</pre></details>";
   if (typeof data.answer === "string") html += renderMarkdown(data.answer);
+  else if (data.error && LOST_CODES.includes(data.code)) html += connectionLostHtml(data, latest);
   else if (data.error) html += '<p class="bad">' + esc(data.error) + (data.code ? ` (${esc(data.code)})` : "") + "</p>";
   else {
     const rest = { ...data };
     delete rest.information; delete rest._information;
     html += "<pre><code>" + esc(JSON.stringify(rest, null, 2)) + "</code></pre>";
   }
-  return html;
+  return html + unfinishedHtml(info, latest);
 }
 
 // ---- Steps of one request (stream mode): built from the NDJSON events of /run.
@@ -334,7 +414,7 @@ function toolItemHtml(g, live) {
   const r = g.result;
   return '<div class="tool-item"><code>' + esc(g.name) + "</code> <code>" + esc(JSON.stringify(g.args)) + "</code> "
     + (!r ? (live ? '<span class="hint">running</span>' + dotsHtml() : '<span class="hint">no result</span>')
-      : `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "ok" : "error"}</span> <span class="hint">${r.duration_ms} ms · ${r.chars} chars`
+      : `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "ok" : "error"}</span> <span class="hint">${fmtDuration(r.duration_ms)} · ${r.chars} chars`
         + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown` : "") + "</span><pre>" + esc(r.excerpt) + "</pre>")
     + "</div>";
 }
@@ -360,7 +440,8 @@ function stepsHtml(steps, live, answer, open) {
       out.push(`<details class="step"${ongoing ? " open data-live" : ""}><summary><span class="lbl">Thinking</span>${callInfo(s.call)}${ongoing ? dotsHtml() : ""}</summary>`
         + `<pre${ongoing ? " data-follow" : ""}>${esc(s.text)}</pre></details>`);
     } else if (s.type === "content") {
-      if (!live && s.call === lastCall && typeof answer === "string" && s.text.trim() === answer.trim()) continue;
+      if (!live && s.call === lastCall && typeof answer === "string"
+        && s.text.replace(/[*_`]*REQUEST_NOT_FINISHED[^\n]*/g, "").trim() === answer.trim()) continue;
       out.push(`<div class="step text"><div class="md">${renderMarkdown(s.text)}</div>${ongoing ? '<span class="hint">writing</span>' + dotsHtml() : ""}</div>`);
     } else if (s.type === "tool_call") {
       const group = [s];
@@ -386,7 +467,7 @@ function turnInner(t, open) {
   const hasSteps = !!(t.steps && t.steps.length);
   return '<div class="q">' + esc(t.prompt) + '</div><div class="a">'
     + (hasSteps ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open) : "")
-    + (t.data ? answerHtml(t.data, hasSteps) : t.live ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
+    + (t.data ? answerHtml(t.data, hasSteps, open && !t.live) : t.live ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
 }
 
 // Live updates patch the running turn in place (same elements, only changed text/attributes), so clicks on a
@@ -484,7 +565,12 @@ function saveTurns() {
 function slim(data, hasSteps) {
   const info = data.information || data._information, d = { ...data };
   delete d.information; delete d._information;
-  if (info && info.thinking && !hasSteps) d.information = { thinking: info.thinking };
+  if (info) {
+    const keep = {};
+    if (info.thinking && !hasSteps) keep.thinking = info.thinking;
+    if (info.request_not_finished) Object.assign(keep, { request_not_finished: true, unfinished_reason: info.unfinished_reason });
+    if (Object.keys(keep).length) d.information = keep;
+  }
   return d;
 }
 
@@ -554,19 +640,43 @@ $("health").addEventListener("click", async () => {
   const { data, ms } = await call("GET", "/health?deep=1&fresh=1");
   showRaw(data);
   if (!$("keepSession").checked) { lastSingle = null; store.set("lastAnswer", null); renderView(); }
-  setStatus(`health in ${ms} ms`);
+  setStatus(`health in ${fmtDuration(ms)}`);
 });
 
 let abort = null;
 $("stop").addEventListener("click", () => { if (abort) abort.abort(); });
 
-$("send").addEventListener("click", async () => {
-  const prompt = $("prompt").value.trim();
+$("send").addEventListener("click", () => send());
+let lostTurn = null;   // the interrupted turn in a session (it is not part of the session's history)
+$("answer").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (!btn || $("send").disabled) return;
+  if (btn.dataset.action === "retry" || btn.dataset.action === "proceed") {
+    const t = $("keepSession").checked ? lostTurn : lastSingle;
+    if (!t) return;
+    const original = t.original || t.prompt;
+    const next = btn.dataset.action === "retry" ? original : proceedPrompt(original);
+    return send(next, t.continueFrom, original);
+  }
+  if (btn.dataset.action !== "continue") return;
+  const last = $("keepSession").checked ? turns[turns.length - 1] : lastSingle;
+  const info = last && last.data && last.data.information;
+  send(continuePrompt(info && info.unfinished_reason), last);
+});
+
+// promptOverride: sent instead of the prompt field (which is left as it is); continueFrom: the turn being
+// continued – without a session it is sent as history so the model knows what it was doing.
+// original: for retry/proceed, the prompt as first sent (so repeated proceeds do not pile up notes)
+async function send(promptOverride, continueFrom, original) {
+  const prompt = (promptOverride ?? $("prompt").value).trim();
   if (!prompt) return setStatus("Enter a prompt first.", true);
   const session = $("keepSession").checked, live = $("stream").checked;
   const body = { prompt, json: $("json").checked, think: $("think").checked };
   if (live) body.stream = true;
   if (session && turns.length) body.history = buildHistory();
+  else if (!session && continueFrom && continueFrom.data && !continueFrom.data.error) {
+    body.history = [{ role: "user", content: continueFrom.prompt }, { role: "assistant", content: answerText(continueFrom.data) }];
+  }
   const dropped = session ? turns.length - (body.history ? body.history.length / 2 : 0) : 0;
   if ($("model").value) body.model = $("model").value;
   if ($("systemprompt").value.trim()) body.systemprompt = $("systemprompt").value;
@@ -579,18 +689,24 @@ $("send").addEventListener("click", async () => {
 
   const cur = { prompt, steps: [], live: true };
   const started = Date.now();
+  let lastOutput = Date.now();
   const tick = () => {
     const n = cur.steps.filter((s) => s.type === "call").length, k = cur.steps.filter((s) => s.type === "tool_call").length;
-    setStatus(`Running… ${Math.floor((Date.now() - started) / 1000)} s (timeout ${effTimeout} s)`
-      + (n ? ` – model call ${n}, ${k} tool ${k === 1 ? "call" : "calls"}` : ""));
+    setStatus(`Running… ${fmtDuration(Date.now() - started, false)} (timeout ${fmtDuration(effTimeout * 1000, false)})`
+      + (n ? ` – model call ${n}, ${k} tool ${k === 1 ? "call" : "calls"}` : "")
+      + (live && Date.now() - lastOutput > 20000 ? ` – no output for ${fmtDuration(Date.now() - lastOutput, false)} `
+        + "(the model may be writing a long tool call)" : ""));
   };
   let raf = 0;
   const onEvent = (ev) => {
+    if (ev.type === "ping") return;   // keep-alive from the proxy
+    lastOutput = Date.now();
     applyEvent(cur.steps, ev);
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLive(cur); tick(); });
   };
   tick();
-  const timer = setInterval(tick, 1000);
+  const timer = setInterval(tick, 250);
+  renderSummary(null);
   const dotTimer = setInterval(() => document.querySelectorAll("#answer .dots").forEach((d) => { d.textContent = dots(); }), 400);
   abort = new AbortController();
   $("send").disabled = true;
@@ -601,13 +717,14 @@ $("send").addEventListener("click", async () => {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     Object.assign(cur, { live: false, data });
     const hasSteps = cur.steps.length > 0;
-    const kept = { prompt, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined };
+    const kept = { prompt, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined,
+      original: original || prompt, continueFrom };
+    lostTurn = LOST_CODES.includes(data.code) ? kept : null;
     if (!session) { lastSingle = kept; store.set("lastAnswer", kept); renderView(); }
     else if (ok) {
       turns.push(kept);
       saveTurns();
-      $("prompt").value = "";
-      saveForm();
+      if (promptOverride === undefined) { $("prompt").value = ""; saveForm(); }
       renderView();
     } else renderView(cur);
   };
@@ -620,11 +737,12 @@ $("send").addEventListener("click", async () => {
     }
     showRaw(r.data);
     finish(r.data, r.ok);
-    setStatus(`HTTP ${r.status} in ${r.ms} ms` + (dropped > 0 ? ` – ${dropped} oldest exchanges not sent (size limit)` : ""), !r.ok);
+    setStatus(`HTTP ${r.status} in ${fmtDuration(r.ms)}` + (dropped > 0 ? ` – ${dropped} oldest exchanges not sent (size limit)` : ""), !r.ok);
   } catch (e) {
     const stopped = e.name === "AbortError";
-    finish({ error: stopped ? "Stopped." : String(e), code: stopped ? "stopped" : undefined }, false);
-    setStatus(stopped ? `Stopped after ${Math.round((Date.now() - started) / 1000)} s.` : String(e), true);
+    // fetch reports a broken connection as TypeError ("Load failed", "Failed to fetch", "NetworkError …")
+    finish({ error: stopped ? "Stopped." : String(e), code: stopped ? "stopped" : e instanceof TypeError ? "connection_lost" : undefined }, false);
+    setStatus(stopped ? `Stopped after ${fmtDuration(Date.now() - started)}.` : String(e), true);
   } finally {
     clearInterval(timer);
     clearInterval(dotTimer);
@@ -632,7 +750,7 @@ $("send").addEventListener("click", async () => {
     $("send").disabled = false;
     $("stop").disabled = true;
   }
-});
+}
 restoreForm();
 showTimeoutInfo();
 loadTimeoutInfo();

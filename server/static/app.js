@@ -155,6 +155,8 @@ function openEditor(k) {
   $("f-maxwrite").value = r.max_write_bytes ?? "";
   $("f-maxdownload").value = r.max_download_bytes ?? "";
   renderToolChecks(r.tools);
+  $("f-runcode").checked = !!r.run_code;
+  $("f-runcode-off").hidden = !!state.config.config.runner_enabled;
   $("edit-danger").hidden = !k;
   $("edit-error").textContent = "";
   $("dir-picker").hidden = true;
@@ -180,6 +182,7 @@ function collectForm() {
       max_read_bytes: numOrNull($("f-maxread").value),
       max_write_bytes: numOrNull($("f-maxwrite").value),
       max_download_bytes: numOrNull($("f-maxdownload").value),
+      run_code: $("f-runcode").checked,
     },
   };
 }

@@ -73,6 +73,9 @@
         <legend>Tools <label class="check inline"><input type="checkbox" id="f-alltools"> all tools (incl. future ones)</label></legend>
         <div id="f-tools" class="tools"></div>
         <p class="muted small">Write tools only work with mode “read &amp; write” (and if the server is not in read-only mode).</p>
+        <label class="check"><input type="checkbox" id="f-runcode"> Allow running code (<code>run_js</code>: JavaScript in an
+          isolated sandbox, on a copy of the files, without network) – never included in “all tools”</label>
+        <p id="f-runcode-off" class="muted small" hidden>The code runner is not configured on this server (RUNNER_URL / RUNNER_TOKEN).</p>
       </fieldset>
       <div class="cols">
         <label>Extra excluded names (one per line, wildcards allowed)<textarea id="f-excludes" rows="3" placeholder="*.key&#10;secrets"></textarea></label>

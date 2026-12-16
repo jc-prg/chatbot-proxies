@@ -44,6 +44,7 @@ def default_rights() -> dict:
         "max_read_bytes": None,     # None = server limit
         "max_write_bytes": None,
         "max_download_bytes": None,
+        "run_code": False,          # code tools (run_js) – never included by "all tools"
     }
 
 
@@ -95,6 +96,8 @@ def normalize_rights(raw: Any) -> dict:
         r[f] = _str_list(r[f], f)
     for f in ("max_read_bytes", "max_write_bytes", "max_download_bytes"):
         r[f] = _limit(r[f], f)
+    if not isinstance(r["run_code"], bool):
+        raise RightsError("'run_code' must be true or false")
     return r
 
 
@@ -124,6 +127,8 @@ class KeyContext:
             if listed is not None and name not in listed:
                 continue
             if BY_NAME[name].writes and not self.can_write:
+                continue
+            if BY_NAME[name].category == "code" and not (self.rights.get("run_code") and self.settings.runner_enabled):
                 continue
             out.append(name)
         return out
