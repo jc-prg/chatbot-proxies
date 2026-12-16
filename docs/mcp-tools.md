@@ -12,7 +12,7 @@ reports "not found").
 | `list_dir` | | `path` (default `.`), `recursive` | `{path, entries:[{path, type, size, modified}], truncated}` |
 | `file_info` | | `path` | `{path, type, size, modified}` |
 | `read_file` | | `path`, `encoding` (`utf-8`/`base64`), `offset`, `max_bytes` | metadata block + raw content block |
-| `write_file` | ✓ | `path`, `content`, `encoding`, `overwrite` | `{path, size, written}` – parent must exist; atomic |
+| `write_file` | ✓ | `path`, `content`, `encoding`, `overwrite` | `{path, size, written}` – missing parent directories are created; a path ending in `/` is rejected; atomic |
 | `copy_file` | ✓ | `source`, `destination`, `overwrite` | `{source, destination, size}` |
 | `rename_file` | ✓ | `source`, `destination`, `overwrite` | rename or move a file |
 | `delete_file` | ✓ | `path` | files only |

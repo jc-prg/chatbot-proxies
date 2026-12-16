@@ -67,11 +67,26 @@ def test_write_limits_and_targets(kc, res):
     with pytest.raises(Denied):
         fs.write_file(kc, res, "huge.txt", "x" * 2000)
     with pytest.raises(NotFound):
-        fs.write_file(kc, res, "nodir/x.txt", "x")
+        fs.copy_file(kc, res, "hello.txt", "nodir/x.txt")
     with pytest.raises(NotFound):
         fs.write_file(kc, res, ".env", "x", overwrite=True)
     with pytest.raises(Invalid):
         fs.write_file(kc, res, "sub", "x", overwrite=True)
+
+
+def test_write_file_creates_parents_and_rejects_dir_paths(kc, res, workspace):
+    fs.write_file(kc, res, "new/deep/x.txt", "x")
+    assert (workspace / "new" / "deep" / "x.txt").read_text() == "x"
+    fs.write_file(kc, res, "new/y.txt", "y")
+    for bad in ("Fuchs/", "new/", "new/deep\\"):
+        with pytest.raises(Invalid):
+            fs.write_file(kc, res, bad, ".")
+    assert not (workspace / "Fuchs").exists()
+    with pytest.raises(Invalid):
+        fs.write_file(kc, res, "hello.txt/x.txt", "x")     # hello.txt is a file
+    with pytest.raises(NotFound):
+        fs.write_file(kc, res, "new/.env/x.txt", "x")      # excluded component
+    assert not (workspace / "new" / ".env").exists()
 
 
 def test_dirs(kc, res, workspace):

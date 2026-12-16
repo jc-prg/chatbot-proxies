@@ -47,7 +47,8 @@ TOOLS: list[ToolSpec] = [
                                  "description": "Maximum bytes to read (capped by the server limit)."}},
                   ["path"])),
     ToolSpec("write_file", "files", True,
-             "Write a file. The parent directory must exist. Fails if the file exists unless overwrite is true.",
+             "Write a file. Missing parent directories are created. The path must name a file (not end with '/'). "
+             "Fails if the file exists unless overwrite is true.",
              _obj({"path": _PATH,
                    "content": {"type": "string", "description": "File content (text, or base64 if encoding is base64)."},
                    "encoding": {"type": "string", "enum": ["utf-8", "base64"], "default": "utf-8"},

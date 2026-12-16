@@ -58,13 +58,24 @@ def _dir(res: Resolver, rel: str) -> Path:
     return p
 
 
-def _new_target(res: Resolver, rel: str, overwrite: bool, kind: str = "file") -> Path:
-    """Destination for a write: parent must exist; existing target only if overwrite (and same kind)."""
+def _new_target(res: Resolver, rel: str, overwrite: bool, kind: str = "file", make_parents: bool = False) -> Path:
+    """Destination for a write: parent must exist (or is created with make_parents); existing target only if
+    overwrite (and same kind)."""
+    if kind == "file" and isinstance(rel, str) and rel.strip().endswith(("/", "\\")):
+        raise Invalid(f"path ends with '/' and names a directory, not a file: {rel} – give a file name "
+                      "(e.g. 'dir/index.html'); missing directories are created by write_file or create_dir")
     p = res.resolve(rel)
     if p == res.root:
         raise Invalid("the workspace root cannot be a target")
     if not p.parent.is_dir():
-        raise NotFound(f"parent directory does not exist: {res.rel(p.parent) if p.parent != res.root else '.'}")
+        parent = res.rel(p.parent) if p.parent != res.root else "."
+        if not make_parents:
+            raise NotFound(f"parent directory does not exist: {parent}")
+        # every component was already checked by resolve() (excludes, no '..', symlinks)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError):
+            raise Invalid(f"a component of the parent path is a file, not a directory: {parent}")
     if os.path.lexists(p):
         if kind == "dir" or not overwrite:
             raise Invalid(f"already exists: {rel}" + ("" if kind == "dir" else " (set overwrite=true to replace)"))
@@ -168,7 +179,7 @@ def write_file(kc: KeyContext, res: Resolver, path: str, content: str, encoding:
     cap = kc.limit("max_write_bytes")
     if len(data) > cap:
         raise Denied(f"content is larger than the write limit of {cap} bytes")
-    target = _new_target(res, path, overwrite)
+    target = _new_target(res, path, overwrite, make_parents=True)
     _atomic_write(target, data)
     return Result({"path": res.rel(target), "size": len(data), "written": True}, len(data))
 
