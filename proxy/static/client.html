@@ -6,22 +6,59 @@
 <title>Ollama MCP Proxy – Test client</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e3e6eb; --accent:#2f5bd3; --err:#c0392b; --ok:#1e8e3e;
-    --warn-bg:#fff6d6; --warn-line:#e6b800; --warn-text:#6b5000;
+    --section:#eef1f6; --warn-bg:#fff6d6; --warn-line:#e6b800; --warn-text:#6b5000;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
   @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5;
-    --warn-bg:#3b3212; --warn-line:#b8930a; --warn-text:#f4d77a; } }
+    --section:#272c35; --warn-bg:#3b3212; --warn-line:#b8930a; --warn-text:#f4d77a; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); }
   main { max-width: 1800px; margin: 0 auto; padding: 20px; display: grid; gap: 16px;
-    grid-template-columns: minmax(320px, 0.9fr) 1fr 1fr; align-items: start; }
-  @media (max-width: 1300px) { main { grid-template-columns: 1fr 1fr; } #rawCard { grid-column: 1 / -1; } }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    grid-template-columns: minmax(320px, 0.9fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 1300px) { main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } #rawCard { grid-column: 1 / -1; } }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
   h1 { font-size: 18px; margin: 20px auto 0; max-width: 1800px; padding: 0 20px; }
   h2.col { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
   label { display: block; color: var(--muted); margin-bottom: 10px; }
   input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 6px 8px;
     border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+  input:not([type=checkbox]), select, button { height: 34px; }
+  select { padding-right: 28px; text-overflow: ellipsis; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  #form fieldset { border: 0; margin: 20px 0 0; padding: 0; min-width: 0; }
+  #form fieldset:first-child { margin-top: 0; }
+  #form legend { float: left; width: 100%; padding: 6px 10px; margin-bottom: 10px; border-radius: 6px; background: var(--section);
+    font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  #form legend + * { clear: both; }
+  #form legend { cursor: pointer; user-select: none; display: flex; align-items: baseline; gap: 8px; }
+  #form legend::before { content: "▾"; display: inline-block; width: 10px; font-size: 14px; line-height: 1; }
+  #form fieldset.collapsed > legend::before { content: "▸"; }
+  #form fieldset.collapsed > :not(legend) { display: none; }
+  #form fieldset.collapsed > legend { margin-bottom: 0; }
+  #form legend:hover { color: var(--text); }
+  #form .sec-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none;
+    letter-spacing: 0; font-weight: 400; }
+  #form fieldset:not(.collapsed) .sec-sum { display: none; }
+  #form label:not(.check) { margin: 12px 0 5px; font-size: 13px; color: var(--text); font-weight: 500; }
+  #form legend + label:not(.check) { margin-top: 0; }
+  #form input:not([type=checkbox]), #form select, #form textarea { margin: 0; }
+  #form .info { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px;
+    border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font: italic 600 10px Georgia, serif;
+    cursor: help; position: relative; vertical-align: 1px; }
+  #form .info:hover, #form .info:focus { color: var(--accent); border-color: var(--accent); outline: none; }
+  #form .info:hover::after, #form .info:focus::after { content: attr(data-tip); position: absolute; left: -8px; top: 22px; z-index: 10;
+    width: 340px; max-width: 80vw; padding: 8px 10px; border-radius: 6px; background: var(--text); color: var(--card);
+    font: 400 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  #form .opt { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 4px; }
+  #form .inline { display: flex; gap: 8px; }
+  #form .inline > input, #form .inline > select { flex: 1; min-width: 0; }
+  #form .inline > button { flex: 0 0 auto; }
+  #form .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #form .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 12px 0 0; }
+  #form legend + .checks, #form legend + .check { margin-top: 0; }
+  #form .hint { margin-top: 4px; }
+  #form .buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  #form .buttons.send { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
   textarea { resize: vertical; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   .row label { flex: 1; min-width: 140px; }
@@ -38,6 +75,21 @@
   .ok { color: var(--ok); } .bad { color: var(--err); }
   td.clip { max-width: 0; width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
     font-family: ui-monospace, Menlo, monospace; }
+  .json { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--bg); padding: 10px;
+    border-radius: 6px; overflow-x: auto; line-height: 1.5; max-width: 100%; }
+  .json .jl, .json summary { white-space: nowrap; }
+  .json .jk { padding-left: 16px; border-left: 1px dotted var(--line); margin-left: 4px; }
+  .json details > summary { cursor: pointer; list-style: none; }
+  .json details > summary::-webkit-details-marker { display: none; }
+  .json details > summary::before { content: "▸"; color: var(--muted); display: inline-block; width: 12px; margin-left: -12px; }
+  .json details[open] > summary::before { content: "▾"; }
+  .json details[open] > summary .jc { display: none; }
+  .json details:not([open]) > summary .jo { display: none; }
+  .json .jc { color: var(--muted); }
+  .json .jkey { color: #8a3ab9; } .json .jstr { color: #1e7b34; } .json .jnum { color: #2f5bd3; } .json .jlit { color: #b4531a; }
+  .json .jl.long { display: flex; white-space: pre; }
+  .json .jstr.clip { cursor: pointer; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .json .jstr.clip.open { white-space: pre-wrap; word-break: break-word; }
   td.clip.open { white-space: pre-wrap; word-break: break-word; overflow: visible; }
   .summary { margin: 4px 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
   .summary:empty { display: none; }
@@ -86,38 +138,77 @@
 <body>
 <h1>Ollama MCP Proxy – Test client</h1>
 <main>
-  <section class="card">
-    <div class="row">
-      <label>Proxy API key <input id="key" type="password" autocomplete="off"></label>
-      <button id="health">Health (deep)</button>
+  <section class="card" id="form">
+    <fieldset data-section="connection">
+      <legend tabindex="0" role="button" aria-expanded="true">Connection<span class="sec-sum"></span></legend>
+      <label for="key">Proxy API key <span class="info" tabindex="0" data-tip="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab." aria-label="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab.">i</span></label>
+      <div class="inline"><input id="key" type="password" autocomplete="off"><button id="health">Health (deep)</button></div>
+      <label for="mcpKey">MCP access key <span class="info" tabindex="0" data-tip="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated." aria-label="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated.">i</span> <span class="opt">optional – overrides the server default</span></label>
+      <input id="mcpKey" type="password" autocomplete="off">
+    </fieldset>
+
+    <fieldset data-section="model">
+      <legend tabindex="0" role="button" aria-expanded="true">Model<span class="sec-sum"></span></legend>
+      <label for="model">Model</label>
+      <div class="inline"><select id="model"></select><button id="loadModels">Load models</button></div>
+      <label for="temperature">Temperature</label>
+      <select id="temperature">
+        <option value="">model default (usually 0.6–0.8)</option>
+        <option value="0">0 – deterministic: JSON, extraction, classification</option>
+        <option value="0.1">0.1 – code, tests, bug fixing, tool use</option>
+        <option value="0.2">0.2 – facts, math, step-by-step reasoning</option>
+        <option value="0.3">0.3 – technical docs, summaries, translation</option>
+        <option value="0.5">0.5 – explanations, Q&amp;A, analysis</option>
+        <option value="0.7">0.7 – conversation, emails, general writing</option>
+        <option value="0.9">0.9 – brainstorming, varied phrasing</option>
+        <option value="1.1">1.1 – creative writing, stories, slogans</option>
+        <option value="1.4">1.4 – very free ideas (less coherent)</option>
+        <option value="2">2 – maximum randomness (experiments only)</option>
+      </select>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="think"> Think</label>
+        <label class="check"><input type="checkbox" id="json"> JSON mode</label>
+      </div>
+    </fieldset>
+
+    <fieldset data-section="prompt">
+      <legend tabindex="0" role="button" aria-expanded="true">Prompt<span class="sec-sum"></span></legend>
+      <label for="systemprompt">System prompt <span class="opt">optional</span></label>
+      <textarea id="systemprompt" rows="3"></textarea>
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" rows="6">List the files in the workspace and summarize what you find.</textarea>
+    </fieldset>
+
+    <fieldset data-section="tools">
+      <legend tabindex="0" role="button" aria-expanded="true">Tools &amp; limits<span class="sec-sum"></span></legend>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="tools" checked> MCP tools</label>
+        <label class="check" title="Show thinking and tool calls while running"><input type="checkbox" id="stream" checked> Live steps</label>
+      </div>
+      <label for="toolNames">Only these tools <span class="opt">comma-separated, empty = all permitted</span></label>
+      <input id="toolNames" placeholder="list_dir, read_file">
+      <div class="grid2">
+        <div><label for="rounds">Max tool rounds</label><input id="rounds" type="number" min="1" max="8" placeholder="8 (default)">
+          <div id="roundsLabel" class="hint">default 8, range 1–8</div></div>
+        <div><label for="timeout">Timeout (s)</label><input id="timeout" type="number" min="30" max="900" placeholder="300 (default)">
+          <div id="timeoutLabel" class="hint">default 300 s, range 30–900 s</div></div>
+      </div>
+    </fieldset>
+
+    <fieldset data-section="session">
+      <legend tabindex="0" role="button" aria-expanded="true">Session<span class="sec-sum"></span></legend>
+      <label class="check" title="The model remembers earlier questions and answers"><input type="checkbox" id="keepSession" checked> Keep session</label>
+      <div id="sessionInfo" class="hint"></div>
+      <div class="buttons">
+        <button id="newSession" type="button">New session</button>
+        <button id="saveMd" type="button" title="Download all questions and answers, with the thinking, as a Markdown file">Save as Markdown</button>
+      </div>
+    </fieldset>
+
+    <div class="buttons send">
+      <button id="send" class="primary">Send</button><button id="stop" disabled>Stop</button>
+      <span class="hint">Ctrl/⌘ + Enter in the prompt also sends</span>
     </div>
-    <div class="row">
-      <label>Model <select id="model"></select></label>
-      <button id="loadModels">Load models</button>
-    </div>
-    <label>System prompt (optional) <textarea id="systemprompt" rows="3"></textarea></label>
-    <label>Prompt <textarea id="prompt" rows="6">List the files in the workspace and summarize what you find.</textarea></label>
-    <div class="row">
-      <label class="check"><input type="checkbox" id="tools" checked> MCP tools</label>
-      <label class="check"><input type="checkbox" id="json"> JSON mode</label>
-      <label class="check"><input type="checkbox" id="think"> Think</label>
-      <label class="check"><input type="checkbox" id="stream" checked> Live steps (show thinking and tool calls while running)</label>
-    </div>
-    <div class="row">
-      <label class="check"><input type="checkbox" id="keepSession" checked> Keep session (the model remembers earlier questions and answers)</label>
-      <button id="newSession" type="button">New session</button>
-      <span id="sessionInfo" class="hint"></span>
-    </div>
-    <div class="row">
-      <label>Only these tools (comma-separated, empty = all permitted) <input id="toolNames" placeholder="list_dir, read_file"></label>
-      <label>Max tool rounds <input id="rounds" type="number" min="1" placeholder="server default"></label>
-    </div>
-    <div class="row">
-      <label>MCP access key (optional, overrides server default) <input id="mcpKey" type="password" autocomplete="off"></label>
-      <label><span id="timeoutLabel">Timeout (s) – default 300, range 30–900</span>
-        <input id="timeout" type="number" min="30" max="900" placeholder="300 (default)"></label>
-    </div>
-    <button id="send" class="primary">Send</button> <button id="stop" disabled>Stop</button> <span class="hint">Ctrl/⌘ + Enter in the prompt also sends</span>
     <div id="status" class="status"></div>
     <div id="summary" class="summary"></div>
   </section>
@@ -128,7 +219,7 @@
   <section class="card" id="rawCard">
     <h2 class="col">Raw response</h2>
     <div id="toolTrace"></div>
-    <pre id="out">–</pre>
+    <div id="out" class="json">–</div>
   </section>
 </main>
 <script>
@@ -138,7 +229,7 @@ $("key").value = sessionStorage.getItem("proxyKey") || "";
 $("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
 
 // ---- Form state survives a reload (sessionStorage: this tab only, cleared when the tab is closed).
-const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "stream", "toolNames", "rounds", "mcpKey", "timeout", "model"];
+const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "stream", "toolNames", "rounds", "mcpKey", "timeout", "model", "temperature"];
 const store = {
   get(name, fallback) { try { return JSON.parse(sessionStorage.getItem(name)) ?? fallback; } catch { return fallback; } },
   set(name, value) { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* storage full */ } },
@@ -168,16 +259,87 @@ for (const id of FIELDS) { $(id).addEventListener("input", saveForm); $(id).addE
 
 // Raw response column, also restored after a reload.
 function showRaw(data) {
-  $("out").textContent = data ? JSON.stringify(data, null, 2) : "–";
+  if (data) $("out").innerHTML = jsonHtml(data); else $("out").textContent = "–";
   renderTrace(data && (data.information || data._information));
   renderSummary(data && (data.information || data._information));
   store.set("lastRaw", data || null);
 }
 
+// Raw JSON as a tree: objects and arrays collapse/expand (levels below the second start collapsed),
+// strings longer than one line are cut to one line and expand on click.
+const JSON_OPEN_DEPTH = 2, JSON_LONG = 100;
+function jsonHtml(v, key, last = true, depth = 0) {
+  const k = key === undefined ? "" : `<span class="jkey">${esc(JSON.stringify(key))}</span>: `;
+  const comma = last ? "" : ",";
+  if (v !== null && typeof v === "object") {
+    const arr = Array.isArray(v), entries = arr ? v.map((x, i) => [i, x]) : Object.entries(v);
+    const [o, c] = arr ? ["[", "]"] : ["{", "}"];
+    if (!entries.length) return `<div class="jl">${k}${o}${c}${comma}</div>`;
+    const n = entries.length, what = arr ? (n === 1 ? "item" : "items") : (n === 1 ? "key" : "keys");
+    return `<details${depth < JSON_OPEN_DEPTH ? " open" : ""}><summary>${k}${o}<span class="jc">…${c}${comma} <i>${n} ${what}</i></span></summary>`
+      + '<div class="jk">' + entries.map(([ek, ev], i) => jsonHtml(ev, arr ? undefined : ek, i === n - 1, depth + 1)).join("")
+      + `</div><div class="jl">${c}${comma}</div></details>`;
+  }
+  if (typeof v === "string") {
+    const one = JSON.stringify(v);
+    if (one.length > JSON_LONG || v.includes("\n")) {
+      return `<div class="jl long">${k}<span class="jstr clip" title="Click to expand (${v.length} chars)" data-full="${esc('"' + v + '"')}">${esc(one)}</span>${comma}</div>`;
+    }
+    return `<div class="jl">${k}<span class="jstr">${esc(one)}</span>${comma}</div>`;
+  }
+  const cls = typeof v === "number" ? "jnum" : "jlit";
+  return `<div class="jl">${k}<span class="${cls}">${esc(String(v))}</span>${comma}</div>`;
+}
+$("out").addEventListener("click", (e) => {
+  const el = e.target.closest(".jstr.clip");
+  if (!el || window.getSelection().toString()) return;   // selecting text does not toggle
+  const open = el.classList.toggle("open");
+  if (!el.dataset.short) el.dataset.short = el.textContent;
+  el.textContent = open ? el.dataset.full : el.dataset.short;
+  el.title = open ? "Click to collapse" : `Click to expand (${el.dataset.full.length - 2} chars)`;
+});
+
+// Collapsible form sections; the open/closed state survives reloads. A collapsed section shows a short summary.
+const SECTION_SUMMARY = {
+  connection: () => [$("key").value ? "API key set" : "no API key", $("mcpKey").value.trim() ? "own MCP key" : ""],
+  model: () => [$("model").value || "server default model", "temperature " + ($("temperature").value || "default"),
+    $("think").checked ? "think" : "", $("json").checked ? "JSON" : ""],
+  prompt: () => [($("systemprompt").value.trim() ? "system prompt · " : "") + $("prompt").value.trim().replace(/\s+/g, " ")],
+  tools: () => [!$("tools").checked ? "no tools" : $("toolNames").value.trim() || "all permitted tools",
+    $("stream").checked ? "live steps" : "", $("rounds").value ? $("rounds").value + " rounds" : "",
+    $("timeout").value ? "timeout " + $("timeout").value + " s" : ""],
+  session: () => [$("keepSession").checked ? $("sessionInfo").textContent : "off"],
+};
+const collapsedSections = new Set(store.get("collapsedSections", []));
+function updateSectionSummaries() {
+  document.querySelectorAll("#form fieldset.collapsed").forEach((fs) => {
+    const f = SECTION_SUMMARY[fs.dataset.section];
+    fs.querySelector(".sec-sum").textContent = f ? f().filter(Boolean).join(" · ") : "";
+  });
+}
+function setSection(fs, collapsed) {
+  fs.classList.toggle("collapsed", collapsed);
+  fs.querySelector("legend").setAttribute("aria-expanded", String(!collapsed));
+  if (collapsed) collapsedSections.add(fs.dataset.section); else collapsedSections.delete(fs.dataset.section);
+  updateSectionSummaries();
+}
+document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => {
+  const lg = fs.querySelector("legend");
+  const toggle = () => { setSection(fs, !fs.classList.contains("collapsed")); store.set("collapsedSections", [...collapsedSections]); };
+  lg.addEventListener("click", toggle);
+  lg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+});
+$("form").addEventListener("input", updateSectionSummaries);
+$("form").addEventListener("change", updateSectionSummaries);
+
 // Timeout default and range: fallback values, replaced by the server's when /health accepts the key.
-const timeoutCfg = { def: 300, min: 30, max: 900 };
+const timeoutCfg = { def: 300, min: 30, max: 900, rounds: 8 };
 function showTimeoutInfo() {
-  $("timeoutLabel").textContent = `Timeout (s) – default ${timeoutCfg.def}, range ${timeoutCfg.min}–${timeoutCfg.max}`;
+  $("timeoutLabel").textContent = `default ${timeoutCfg.def} s, range ${timeoutCfg.min}–${timeoutCfg.max} s`;
+  // the proxy caps max_tool_rounds at its own setting, which is also the default
+  $("roundsLabel").textContent = `default ${timeoutCfg.rounds}, range 1–${timeoutCfg.rounds}`;
+  $("rounds").placeholder = `${timeoutCfg.rounds} (default)`;
+  $("rounds").max = timeoutCfg.rounds;
   $("timeout").placeholder = `${timeoutCfg.def} (default)`;
   $("timeout").min = timeoutCfg.min;
   $("timeout").max = timeoutCfg.max;
@@ -189,6 +351,7 @@ async function loadTimeoutInfo() {
     if (res.ok && Number.isFinite(data.default_timeout) && Array.isArray(data.timeout_range)) {
       [timeoutCfg.min, timeoutCfg.max] = data.timeout_range;
       timeoutCfg.def = data.default_timeout;
+      if (Number.isInteger(data.max_tool_rounds)) timeoutCfg.rounds = data.max_tool_rounds;
       showTimeoutInfo();
     }
   } catch { /* keep fallback values */ }
@@ -597,6 +760,8 @@ function updateSessionInfo() {
   $("sessionInfo").textContent = !on ? "off – every request stands alone"
     : n ? `${n} earlier ${n === 1 ? "exchange" : "exchanges"} in this session` : "new session";
   $("newSession").disabled = !n;
+  $("saveMd").disabled = !exportTurns().length;
+  updateSectionSummaries();
 }
 
 $("newSession").addEventListener("click", () => {
@@ -605,6 +770,66 @@ $("newSession").addEventListener("click", () => {
   showRaw(null);
   renderView();
   setStatus("New session started.");
+});
+
+// ---- Export: the shown turns (session, or the last answer without one) as one Markdown file.
+const quote = (text) => text.trim().split("\n").map((l) => (l ? "> " + l : ">")).join("\n");
+const stripMarker = (text) => text.replace(/[*_`]*REQUEST_NOT_FINISHED[^\n]*/g, "").trim();
+
+function turnMarkdown(t, n) {
+  const out = [`## ${n}. Question`, "", t.prompt.trim(), ""];
+  const data = t.data || {}, info = data.information || {};
+  const answer = typeof data.answer === "string" ? data.answer : null;
+  const steps = t.steps || [];
+  const lastCall = Math.max(0, ...steps.map((s) => s.call || 0));
+  if (steps.length) {
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      if (s.type === "thinking" && s.text.trim()) out.push(`### Thinking (model call ${s.call})`, "", quote(s.text), "");
+      else if (s.type === "content" && s.text.trim()) {
+        if (s.call === lastCall && answer !== null && stripMarker(s.text) === answer.trim()) continue;
+        out.push(`### Interim text (model call ${s.call})`, "", s.text.trim(), "");
+      } else if (s.type === "tool_call") {
+        const group = [s];
+        while (i + 1 < steps.length && steps[i + 1].type === "tool_call") group.push(steps[++i]);
+        out.push(`### Tool ${group.length > 1 ? `calls (${group.length})` : "call"} (model call ${s.call})`, "");
+        group.forEach((g) => out.push(`- \`${g.name}\` \`${JSON.stringify(g.args)}\` – `
+          + (g.result ? (g.result.ok ? "ok" : "error: " + g.result.excerpt.split("\n")[0]) : "no result")));
+        out.push("");
+      } else if (s.type === "note") out.push(`*${s.text}*`, "");
+    }
+  } else if (info.thinking) out.push("### Thinking", "", quote(info.thinking), "");
+  out.push(`### Answer`, "");
+  if (answer !== null) out.push(answer.trim() || "*(empty answer)*");
+  else if (data.error) out.push(`**Error:** ${data.error}` + (data.code ? ` (${data.code})` : ""));
+  else { const rest = { ...data }; delete rest.information; out.push("```json", JSON.stringify(rest, null, 2), "```"); }
+  if (info.request_not_finished) out.push("", `> **Warning – request not finished:** ${info.unfinished_reason || "the model reported open parts"}`);
+  out.push("");
+  return out.join("\n");
+}
+
+function exportTurns() {
+  return $("keepSession").checked ? turns : lastSingle ? [lastSingle] : [];
+}
+
+$("saveMd").addEventListener("click", () => {
+  const list = exportTurns();
+  if (!list.length) return setStatus("Nothing to save yet.", true);
+  const now = new Date(), pad = (v) => String(v).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const head = [`# Chat ${stamp} ${time}`, "", `- Model: ${$("model").value || "server default"}`,
+    `- Temperature: ${$("temperature").value || "model default"}`,
+    `- Exchanges: ${list.length}`, "", "---", ""];
+  const md = head.join("\n") + list.map((t, i) => turnMarkdown(t, i + 1)).join("\n---\n\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+  a.download = `chat-${stamp}-${time.replace(/:/g, "")}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setStatus(`Saved ${list.length} ${list.length === 1 ? "exchange" : "exchanges"} as ${a.download}.`);
 });
 
 $("keepSession").addEventListener("change", () => {
@@ -679,6 +904,7 @@ async function send(promptOverride, continueFrom, original) {
   }
   const dropped = session ? turns.length - (body.history ? body.history.length / 2 : 0) : 0;
   if ($("model").value) body.model = $("model").value;
+  if ($("temperature").value !== "") body.temperature = Number($("temperature").value);
   if ($("systemprompt").value.trim()) body.systemprompt = $("systemprompt").value;
   const names = $("toolNames").value.split(",").map((s) => s.trim()).filter(Boolean);
   body.tools = $("tools").checked ? (names.length ? names : true) : false;
@@ -752,6 +978,7 @@ async function send(promptOverride, continueFrom, original) {
   }
 }
 restoreForm();
+document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => setSection(fs, collapsedSections.has(fs.dataset.section)));
 showTimeoutInfo();
 loadTimeoutInfo();
 showRaw(store.get("lastRaw", null));

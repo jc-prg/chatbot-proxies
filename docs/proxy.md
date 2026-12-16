@@ -80,7 +80,17 @@ session – with the unfinished exchange as `history`). Below the Send button a 
 duration, tokens (in/out/total) and tokens/s. Times are shown as `S.mmm s`, `MM:SS.mmm` or `HH:MM:SS.mmm`
 (hours and minutes only when not 0); the running timer and the timeout use whole seconds. With "Keep session"
 (default on) the page stores the exchanges in the browser's `sessionStorage`, sends them as `history`, and shows the
-whole conversation; "New session" clears it. Failed requests are not added; the oldest exchanges are left out when
+whole conversation; "New session" clears it. The "Temperature" dropdown offers values from 0 to 2, each labelled with the
+kind of task it suits (e.g. 0.1 for code and tool use, 0.7 for general writing, 1.1 for creative writing); "model
+default" sends no `temperature`. The form is split into sections (Connection, Model, Prompt, Tools & limits,
+Session) that collapse and expand on a click on their header; a collapsed section shows a one-line summary of its
+values, and the open/closed state is kept across reloads. An (i) icon next to each key field explains on mouse-over where the key comes from
+and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
+from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
+(levels below the second start collapsed), and strings longer than one line are cut to one line and expand on click.
+"Save as Markdown" downloads the shown exchanges (the whole session, or
+the last answer without one) as `chat-<date>-<time>.md`: each question with its thinking (as quotes), interim texts,
+tool calls (name, arguments, ok/error – no results) and the answer, including the not-finished warning. Failed requests are not added; the oldest exchanges are left out when
 the limits would be exceeded. All form fields (incl. the keys and the chosen model), the last raw response and the
 conversation are kept in `sessionStorage` across reloads of the tab; closing the tab clears them. With a key
 present, the model list is loaded automatically on page load.
