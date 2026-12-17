@@ -130,7 +130,9 @@ present, the model list is loaded automatically on page load.
    prompt in `<n8n_systemprompt>` (closing tag defused) + reminder.
 2. Open an MCP session with the access key, list the permitted tools, convert them to Ollama function tools.
 3. Call `/api/chat` with `tools`. If the reply contains `tool_calls`, run each via MCP and append
-   `{"role": "tool", "tool_name", "content"}` (truncated to `MAX_TOOL_RESULT_CHARS`); repeat.
+   `{"role": "tool", "tool_name", "content"}`; a result that is pure JSON is written compactly (no indentation),
+   then cut to `MAX_TOOL_RESULT_CHARS` with a note giving the full length (`information.tool_calls[]` and the
+   `tool_result` event then have `truncated: true` and the full length; the test client marks such a step); repeat.
 4. After `max_tool_rounds` rounds, one last call **without** tools and with a "budget used up" note.
 5. With `json: true`: tool rounds run without Ollama's JSON mode; if the final text is not JSON, one more call in
    JSON mode (without tools) asks for the answer as JSON.

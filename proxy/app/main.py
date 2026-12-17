@@ -516,16 +516,21 @@ class Runner:
                     if img:
                         shown.append(img)
                 else:
-                    result, ok = await mcp.call(name, args)
+                    result, ok = await mcp.call(name, args, truncate=False)
+                result, full_chars, truncated = prepare_result(result, self.cfg.max_tool_result_chars)
                 entry = {"name": name, "args": _short_args(args), "ok": ok,
                          "duration_ms": round((time.monotonic() - started) * 1000)}
+                if truncated:
+                    entry.update(truncated=True, chars=full_chars)
                 if not ok:
                     entry["error"] = result[:300]
                 trace.append(entry)
                 if emit:
-                    await emit({"type": "tool_result", "call": len(metas), "name": name, "ok": ok,
-                                "duration_ms": entry["duration_ms"], "chars": len(result),
-                                "excerpt": result[:STEP_EXCERPT_CHARS]})
+                    ev = {"type": "tool_result", "call": len(metas), "name": name, "ok": ok,
+                          "duration_ms": entry["duration_ms"], "chars": len(result), "excerpt": result[:STEP_EXCERPT_CHARS]}
+                    if truncated:
+                        ev.update(truncated=True, full_chars=full_chars)
+                    await emit(ev)
                 log.info("tool %s ok=%s %dms", name, ok, entry["duration_ms"])
                 messages.append({"role": "tool", "tool_name": name, "content": result})
                 if name == "load_skill" and ok and skill_state:
@@ -551,6 +556,22 @@ class Runner:
             metas.append(meta)
             text = str(meta["message"].get("content") or "").strip()
         return text, metas, trace, rounds
+
+
+def prepare_result(text: str, limit: int) -> tuple[str, int, bool]:
+    """A tool result for the model: JSON written compactly (same data, often a third shorter than indented JSON),
+    then cut to the limit with a note saying how much is missing. Returns (text, full length, truncated)."""
+    stripped = text.strip()
+    if stripped[:1] in ("{", "[") and len(stripped) > 200:
+        try:
+            text = json.dumps(json.loads(stripped), ensure_ascii=False, separators=(",", ":"))
+        except ValueError:
+            pass
+    full = len(text)
+    if full <= limit:
+        return text, full, False
+    return (text[:limit] + f"\n…[truncated: the first {limit} of {full} characters are shown; the rest was cut off "
+                           "by the proxy. Ask for less data if the tool allows it.]"), full, True
 
 
 def _short_args(args: dict) -> dict:

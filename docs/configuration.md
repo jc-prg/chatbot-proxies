@@ -60,7 +60,7 @@ Inside the container: `WORKSPACE_PATH=/workspace`, `DB_PATH=/data/mcp.sqlite3` (
 | `MCP_ACCESS_KEY` | – | MCP key the proxy uses unless a request sends `mcp_key` |
 | `TOOLS_DEFAULT` | `false` | Use tools when a request does not contain `tools` |
 | `MAX_TOOL_ROUNDS` | 8 | Upper bound for tool rounds per request (a request can only lower it) |
-| `MAX_TOOL_RESULT_CHARS` | 20000 | Tool output passed to the model is truncated to this length |
+| `MAX_TOOL_RESULT_CHARS` | 100000 | Tool output passed to the model is truncated to this length (after writing JSON results compactly); the model is told how much was cut. About 3–4 characters per token: keep it well below the model's context |
 | `MCP_TIMEOUT` | 120 | HTTP timeout for MCP calls (s) |
 | `MARK_UNFINISHED` | `true` | Ask the model to report unfinished requests (`REQUEST_NOT_FINISHED` line, see `docs/proxy.md`); a request can override it with `mark_unfinished` |
 | `UNFINISHED_PROMPT_FILE` | `unfinished_prompt.md` | Wording of that instruction |

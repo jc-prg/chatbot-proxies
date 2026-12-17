@@ -51,7 +51,7 @@ class Config:
     mcp_access_key: str = ""
     tools_default: bool = False
     max_tool_rounds: int = 8
-    max_tool_result_chars: int = 20000
+    max_tool_result_chars: int = 100_000
     mcp_timeout: int = 120
     file_max_bytes: int = 20_000_000      # /file downloads
     upload_max_bytes: int = 5_000_000     # /upload (the MCP key's write limit applies too)
@@ -86,7 +86,7 @@ class Config:
             mcp_access_key=os.environ.get("MCP_ACCESS_KEY", "").strip(),
             tools_default=_bool("TOOLS_DEFAULT", False),
             max_tool_rounds=max(1, _int("MAX_TOOL_ROUNDS", 8)),
-            max_tool_result_chars=_int("MAX_TOOL_RESULT_CHARS", 20000),
+            max_tool_result_chars=_int("MAX_TOOL_RESULT_CHARS", 100_000),
             mcp_timeout=_int("MCP_TIMEOUT", 120),
             file_max_bytes=_int("PROXY_FILE_MAX_BYTES", 20_000_000),
             upload_max_bytes=_int("PROXY_UPLOAD_MAX_BYTES", 5_000_000),

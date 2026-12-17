@@ -652,7 +652,8 @@ function applyEvent(steps, ev) {
   else if (ev.type === "tool_call") steps.push({ type: "tool_call", call: ev.call, name: ev.name, args: ev.args });
   else if (ev.type === "tool_result") {
     const t = [...steps].reverse().find((s) => s.type === "tool_call" && s.name === ev.name && !s.result);
-    if (t) t.result = { ok: ev.ok, duration_ms: ev.duration_ms, chars: ev.chars, excerpt: ev.excerpt };
+    if (t) t.result = { ok: ev.ok, duration_ms: ev.duration_ms, chars: ev.chars, excerpt: ev.excerpt,
+      truncated: !!ev.truncated, full_chars: ev.full_chars };
   } else if (ev.type === "note") steps.push({ type: "note", text: ev.text });
   else if (ev.type === "start" && ev.skills) steps.push({ type: "skills", skills: ev.skills, warnings: ev.skill_warnings || [] });
 }
@@ -666,7 +667,9 @@ function toolItemHtml(g, live) {
   return '<div class="tool-item"><code>' + esc(g.name) + "</code> <code>" + esc(JSON.stringify(g.args)) + "</code> "
     + (!r ? (live ? '<span class="hint">running</span>' + dotsHtml() : '<span class="hint">no result</span>')
       : `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "ok" : "error"}</span> <span class="hint">${fmtDuration(r.duration_ms)} · ${r.chars} chars`
-        + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown` : "") + "</span><pre>" + esc(r.excerpt) + "</pre>"
+        + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown here` : "") + "</span>"
+        + (r.truncated ? ` <span class="bad" title="MAX_TOOL_RESULT_CHARS of the proxy">cut for the model – full result: ${r.full_chars} characters</span>` : "")
+        + "<pre>" + esc(r.excerpt) + "</pre>"
         + (g.name === "view_image" && r.ok && g.args && typeof g.args.path === "string" ? wsPreviewHtml(g.args.path, "wsimg thumb") : ""))
     + "</div>";
 }

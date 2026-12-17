@@ -548,3 +548,26 @@ def test_view_image_limit(cfg, vision, bridge):
 def test_models_report_vision(client, vision):
     m = client.get("/models", headers=H).json()["models"][0]
     assert m["vision"] is True and m["tools"] is True
+
+
+# ---------------------------------------------------------------------------- tool result size
+
+def test_prepare_result_compacts_json_and_reports_truncation():
+    from app.main import prepare_result
+    pretty = json.dumps({"columns": [{"title": "Inbox", "cards": [{"text": "ä" * 50}] * 10}]}, indent=2)
+    text, full, cut = prepare_result(pretty, 10_000)
+    assert not cut and json.loads(text) == json.loads(pretty) and len(text) < len(pretty) and "\n" not in text
+    text, full, cut = prepare_result(pretty, 100)
+    assert cut and text.startswith('{"columns"') and f"the first 100 of {full} characters" in text
+    assert prepare_result("not json " * 50, 1000)[0] == "not json " * 50
+    meta_and_content = '{"path": "a.txt", "content_follows": "content"}\nhello'
+    assert prepare_result(meta_and_content * 10, 10_000)[0] == meta_and_content * 10
+
+
+def test_truncated_tool_result_is_reported(cfg, ollama, bridge):
+    cfg.max_tool_result_chars = 10
+    ollama.replies = [tool_call("read_file", path="a.txt"), {"role": "assistant", "content": "ok"}]
+    data = TestClient(build_app(cfg, bridge=bridge)).post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    call = data["information"]["tool_calls"][0]
+    assert call["truncated"] is True and call["chars"] == len("result of read_file(a.txt)")
+    assert "the first 10 of 26 characters" in ollama.requests[1]["messages"][-1]["content"]
