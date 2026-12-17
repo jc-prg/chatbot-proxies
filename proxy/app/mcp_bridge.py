@@ -50,15 +50,15 @@ class McpTools:
     def ollama_tools(self, names: Optional[list[str]] = None) -> list[dict]:
         return [to_ollama_tool(t) for n, t in self.tools.items() if names is None or n in names]
 
-    async def call(self, name: str, args: dict) -> tuple[str, bool]:
-        """Runs one tool. Returns (text for the model, ok)."""
+    async def call(self, name: str, args: dict, truncate: bool = True) -> tuple[str, bool]:
+        """Runs one tool. Returns (text for the model, ok); with truncate=False the full text (for the proxy)."""
         try:
             result = await self.session.call_tool(name, args)
         except Exception as e:  # noqa: BLE001
             raise ProxyError(502, "mcp_error", f"MCP tool call {name} failed: {_describe(e)}")
         parts = [c.text for c in result.content if getattr(c, "type", None) == "text"]
         text = "\n".join(parts) or "(no output)"
-        if len(text) > self.max_result_chars:
+        if truncate and len(text) > self.max_result_chars:
             text = text[:self.max_result_chars] + f"\n…[truncated after {self.max_result_chars} characters]"
         return text, not result.isError
 

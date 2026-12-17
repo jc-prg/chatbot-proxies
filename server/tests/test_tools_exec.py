@@ -123,3 +123,40 @@ def test_symlinks_are_not_copied(runner, project, workspace):
     kc, res = ctx(runner.settings)
     tools_exec.run_js(kc, res, "game/test.js")
     assert "link.txt" not in runner.snapshots[-1]
+
+
+def test_run_python_and_language_check(runner, project):
+    (project / "report.py").write_text("print(1)\n")
+    kc, res = ctx(runner.settings)
+    out = tools_exec.run_python(kc, res, "game/report.py").data
+    req = runner.requests[-1]
+    assert req["lang"] == "python" and req["script"] == "report.py" and req["script_base"] == "run"
+    assert req["workspace"] is None and req["network"] == "none"
+    assert out["exit_code"] == 0 and out["files_copied"] == 4
+    with pytest.raises(Invalid):
+        tools_exec.run_python(kc, res, "game/test.js")
+    with pytest.raises(Invalid):
+        tools_exec.run_js(kc, res, "game/report.py")
+
+
+def test_grants_are_sent_to_the_runner(runner, project):
+    kc, res = ctx(runner.settings, mode="read_write", subdir="game", run_workspace=True, run_internet=True)
+    out = tools_exec.run_js(kc, res, "test.js", root="lib").data
+    req = runner.requests[-1]
+    assert req["script_base"] == "workspace" and req["script"] == "test.js"
+    assert req["workspace"]["subdir"] == "game" and req["workspace"]["writable"] is True
+    assert ".env" in req["workspace"]["excludes"] and ".claude" in req["workspace"]["excludes"]
+    assert req["network"] == "internet" and runner.snapshots[-1] == []          # nothing copied
+    assert out["workspace"] == "/workspace" and "note_root" in out
+    kc2, _ = ctx(runner.settings, run_workspace=True, run_local_network=True, run_internet=True)
+    assert tools_exec.workspace_grant(kc2)["writable"] is False                  # read-only key
+    assert tools_exec.network_grant(kc2) == "all"
+    assert "read-only at /workspace" in tools_exec.grants_note(kc2)
+    assert "no network access" in tools_exec.grants_note(make_kc(runner.settings, run_code=True))
+
+
+def test_grant_rights_validation():
+    from app.keys import RightsError, normalize_rights
+    assert normalize_rights({})["run_internet"] is False
+    with pytest.raises(RightsError):
+        normalize_rights({"run_workspace": "yes"})

@@ -22,13 +22,34 @@
 - **Prompt injection**: tool output can contain instructions. The guard/tool prompts tell the model to treat it as
   data, but the real protection is the key's rights – give LLM-facing keys the least rights possible (read-only,
   subdir, tool list, URL allow list).
+- **Skills**: opt-in per key (`skills`, never part of "all tools"). Skill folders (`.claude`, `.skills`) are always
+  hidden from the file tools, so a model cannot plant or alter skills (persistent prompt injection) even with a
+  write key; only the read-only skill tools can read them, and only the container names themselves are exempt from
+  the excludes. Skill text is still instructions for the model: whoever can write skill folders on the host
+  controls part of the prompt. Keys with a `subdir` also see the skills at the workspace root – use a skill list
+  if that is not wanted. Skill scripts run only in the `code-runner` sandbox and need `run_code` as well.
 - **Containers** run as a non-root user (`RUN_UID`/`RUN_GID`).
-- **Code execution (`run_js`)**: opt-in per key (`run_code`, never part of "all tools") and only with a configured
-  runner. Scripts run in the separate `js-runner` container, which has no workspace and no database mount – only
-  `data/runs`, where `mcp-server` puts a copy of the visible files (excluded names such as `.env`/`.git` and symlinks
-  are not copied). Inside, Node's permission model limits file access to the run's own copy and blocks child
-  processes, workers, native add-ons and WASI; the environment contains no secrets. The container sits on an
-  internal Docker network (no internet, no host access), runs with a read-only root file system, no capabilities,
-  `no-new-privileges` and memory/CPU/process limits; runs are killed at their timeout and the copy is deleted.
-  Residual risk: a script can reach `mcp-server` on that network, whose endpoints still require a key or the admin
-  token.
+- **Code execution (`run_js`, `run_python`, skill scripts)**: opt-in per key (`run_code`, never part of "all
+  tools") and only with a configured runner. Scripts run in the separate `code-runner` container (no database, no
+  secrets except `RUNNER_TOKEN`), each run in its own sandbox built by `runner/sandbox.py`:
+  - new mount, PID, IPC and UTS namespaces; the script sees only its own run directory (other runs and the
+    workspace mount `/ws` are hidden by empty tmpfs mounts), a fresh `/tmp`, the read-only container file system and
+    a `/proc` with only its own processes;
+  - it runs as `RUN_UID`/`RUN_GID` with no capabilities (`no-new-privileges`); Node additionally runs with its
+    permission model;
+  - without a network grant it has its own empty network namespace; with `run_local_network` / `run_internet` it
+    shares the container's network and iptables rules on a marker group decide what it may reach (private / public
+    addresses), always rejecting the stack's own networks, its published ports (`RUNNER_BLOCK_PORTS`) and other
+    local services in the container;
+  - with `run_workspace` the key root is bind-mounted at `/workspace` (read-only unless the key is in `read_write`
+    mode), with excluded names masked by empty mounts. Such writes bypass the MCP tools: no per-file access log, no
+    `MAX_WRITE_BYTES`, no atomic writes. Excluded files created *after* the run started are not masked.
+  - the timeout kills the whole sandbox (the PID namespace dies with its first process).
+
+  To build sandboxes and rules, the runner process runs as root in its container with `SYS_ADMIN`, `NET_ADMIN`,
+  `SETUID`, `SETGID`, `DAC_READ_SEARCH` and `KILL` (Docker's default seccomp profile stays on; it blocks
+  `pivot_root`, which is why the sandbox uses `unshare` + mounts instead of bubblewrap). Residual risks: a kernel
+  exploit from inside a sandbox would reach a container with these capabilities and the workspace mounted
+  read-write; the runner container is reachable from `mcp-server` only via the internal `runner` network, and its
+  API needs the token. Give network and workspace grants only to keys whose prompts you trust as much as the code
+  they may write.

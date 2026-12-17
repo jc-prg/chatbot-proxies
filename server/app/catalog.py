@@ -11,10 +11,11 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
-    category: str          # "files", "directories", "web" or "code" (code tools need the key right run_code)
+    category: str          # "files", "directories", "web", "skills" or "code" (code tools need the right run_code)
     writes: bool           # needs read_write mode
     description: str
     schema: dict
+    skill: bool = False    # needs the key right skills
 
 
 def _obj(props: dict, required: list[str]) -> dict:
@@ -85,24 +86,82 @@ TOOLS: list[ToolSpec] = [
              _obj({"url": _URL, "path": _PATH, "overwrite": _OVERWRITE}, ["url", "path"])),
 ]
 
-TOOLS.append(
+def _run_schema(kind: str, suffixes: str, example: str) -> dict:
+    return _obj({"path": {"type": "string", "description": f"The {suffixes} file to run, relative to the "
+                                                          f"workspace root, e.g. '{example}'."},
+                 "root": {"type": "string", "description": "Directory copied into the sandbox; must contain the "
+                                                           "script. Default: the script's directory. Set it to "
+                                                           f"the project directory if the {kind} needs files from "
+                                                           "parent directories. Ignored when your key runs "
+                                                           "scripts live in the workspace."},
+                 "args": {"type": "array", "items": {"type": "string", "maxLength": 1000}, "maxItems": 20,
+                          "description": "Command line arguments for the script."},
+                 "timeout": {"type": "integer", "minimum": 1, "maximum": 600,
+                             "description": "Seconds before the script is stopped (capped by the server)."}},
+                ["path"])
+
+
+_RUN_COMMON = ("The script runs in an isolated sandbox. By default it works on a temporary copy of 'root' (default: "
+               "the script's directory), can read only that copy, has no network access, and files it writes are "
+               "discarded, so use write_file to change workspace files. The note at the end of this description says "
+               "what your key allows. Exit code 0 usually means success (e.g. all tests passed).")
+
+TOOLS += [
     ToolSpec("run_js", "code", False,
-             "Run a JavaScript file with Node.js in an isolated sandbox, e.g. a test script, and get its exit code, "
-             "stdout and stderr. The script works on a temporary copy of 'root' (default: the script's directory) "
-             "and can read only that copy; it has no network access and cannot start other programs. Files it "
-             "writes are discarded afterwards, so use write_file to change workspace files. Exit code 0 usually "
-             "means success (e.g. all tests passed).",
-             _obj({"path": {"type": "string", "description": "The .js/.cjs/.mjs file to run, relative to the "
-                                                             "workspace root, e.g. 'game/test.js'."},
-                   "root": {"type": "string", "description": "Directory copied into the sandbox; must contain the "
-                                                             "script. Default: the script's directory. Set it to "
-                                                             "the project directory if the script requires files "
-                                                             "from parent directories."},
+             "Run a JavaScript file with Node.js, e.g. a test script, and get its exit code, stdout and stderr. "
+             + _RUN_COMMON,
+             _run_schema("script", ".js/.cjs/.mjs", "game/test.js")),
+    ToolSpec("run_python", "code", False,
+             "Run a Python 3 file, e.g. a test or data script, and get its exit code, stdout and stderr. The "
+             "standard library and numpy, pandas, pyyaml, regex, python-dateutil and beautifulsoup4 are available; "
+             "packages cannot be installed. " + _RUN_COMMON,
+             _run_schema("script", ".py", "tools/report.py")),
+]
+
+_SKILL = {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Skill name as returned by list_skills, e.g. 'pdf-report'."}
+
+TOOLS += [
+    ToolSpec("list_skills", "skills", False,
+             "List the skills available to you: reusable instructions for specific kinds of tasks, each with a "
+             "name and a description of when to use it. Call load_skill before a task that matches a skill's "
+             "description.",
+             _obj({}, []), skill=True),
+    ToolSpec("load_skill", "skills", False,
+             "Load a skill: returns its instructions (SKILL.md) and the list of its supporting files. Follow the "
+             "instructions for the task; read supporting files with read_skill_file only when the instructions "
+             "refer to them.",
+             _obj({"name": _SKILL}, ["name"]), skill=True),
+    ToolSpec("read_skill_file", "skills", False,
+             "Read a supporting file of a skill (path relative to the skill folder, e.g. 'reference/format.md'). "
+             "Skill files are read-only and cannot be accessed with the regular file tools.",
+             _obj({"name": _SKILL,
+                   "path": {"type": "string", "description": "Path relative to the skill folder."},
+                   "encoding": {"type": "string", "enum": ["utf-8", "base64"], "default": "utf-8"},
+                   "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Byte offset."},
+                   "max_bytes": {"type": "integer", "minimum": 1,
+                                 "description": "Maximum bytes to read (capped by the server limit)."}},
+                  ["name", "path"]), skill=True),
+    ToolSpec("run_skill_script", "code", False,
+             "Run a script of a skill (JavaScript with Node.js or Python 3) in the isolated sandbox and get its exit "
+             "code, stdout and stderr. The skill folder is copied to 'skill/' in the sandbox and the script runs in "
+             "its own directory. By default, with workspace_root, that workspace directory is copied to "
+             "'workspace/' next to the skill folder, the script has no network access, and files it writes are "
+             "discarded; use write_file to change workspace files. The note at the end of this description says "
+             "what your key allows.",
+             _obj({"name": _SKILL,
+                   "path": {"type": "string", "description": "The .js/.cjs/.mjs or .py file relative to the skill "
+                                                             "folder, e.g. 'scripts/convert.py'."},
                    "args": {"type": "array", "items": {"type": "string", "maxLength": 1000}, "maxItems": 20,
                             "description": "Command line arguments for the script."},
+                   "workspace_root": {"type": "string", "description": "Optional workspace directory (relative "
+                                                                       "to the workspace root) to copy into the "
+                                                                       "sandbox as 'workspace/'. Ignored when "
+                                                                       "your key mounts the workspace live."},
                    "timeout": {"type": "integer", "minimum": 1, "maximum": 600,
                                "description": "Seconds before the script is stopped (capped by the server)."}},
-                  ["path"])))
+                  ["name", "path"]), skill=True),
+]
 
 BY_NAME: dict[str, ToolSpec] = {t.name: t for t in TOOLS}
 TOOL_NAMES: list[str] = [t.name for t in TOOLS]

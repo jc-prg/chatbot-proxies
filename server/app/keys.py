@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -12,8 +13,10 @@ from typing import Any, Optional
 from .catalog import BY_NAME, TOOL_NAMES
 from .config import MODES, READ_ONLY, READ_WRITE, Settings
 from .db import Database
+from .paths import ALWAYS_EXCLUDED
 
 KEY_PREFIX = "mcpk_"
+SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 DISPLAY_PREFIX_LEN = len(KEY_PREFIX) + 6
 
 
@@ -45,6 +48,11 @@ def default_rights() -> dict:
         "max_write_bytes": None,
         "max_download_bytes": None,
         "run_code": False,          # code tools (run_js) – never included by "all tools"
+        "skills": False,            # False | True (all skills) | [skill names] – never included by "all tools"
+        # grants for scripts of the code tools (only with run_code)
+        "run_workspace": False,     # key root mounted live at /workspace (read-write only in read_write mode)
+        "run_local_network": False, # private address ranges (LAN, Docker host) – never the MCP stack itself
+        "run_internet": False,      # public addresses
     }
 
 
@@ -96,9 +104,24 @@ def normalize_rights(raw: Any) -> dict:
         r[f] = _str_list(r[f], f)
     for f in ("max_read_bytes", "max_write_bytes", "max_download_bytes"):
         r[f] = _limit(r[f], f)
-    if not isinstance(r["run_code"], bool):
-        raise RightsError("'run_code' must be true or false")
+    for f in ("run_code", "run_workspace", "run_local_network", "run_internet"):
+        if not isinstance(r[f], bool):
+            raise RightsError(f"'{f}' must be true or false")
+    r["skills"] = _skills_right(r["skills"])
     return r
+
+
+def _skills_right(value: Any) -> bool | list[str]:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    names = _str_list(value, "skills")
+    bad = [n for n in names if not SKILL_NAME_RE.fullmatch(n)]
+    if bad:
+        raise RightsError(f"invalid skill names (lowercase letters, digits, '-', '_'): {', '.join(bad)}")
+    out = list(dict.fromkeys(names))
+    return out if out else False
 
 
 @dataclass
@@ -130,8 +153,18 @@ class KeyContext:
                 continue
             if BY_NAME[name].category == "code" and not (self.rights.get("run_code") and self.settings.runner_enabled):
                 continue
+            if BY_NAME[name].skill and not self.skills_enabled:
+                continue
             out.append(name)
         return out
+
+    @property
+    def skills_enabled(self) -> bool:
+        return bool(self.rights.get("skills"))
+
+    def skill_allowed(self, name: str) -> bool:
+        right = self.rights.get("skills")
+        return right is True or (isinstance(right, list) and name in right)
 
     def is_allowed(self, tool: str) -> bool:
         return tool in self.allowed_tools()
@@ -144,7 +177,8 @@ class KeyContext:
 
     @property
     def excludes(self) -> list[str]:
-        return list(self.settings.exclude_names) + list(self.rights.get("extra_excludes") or [])
+        own = list(self.settings.exclude_names) + list(self.rights.get("extra_excludes") or [])
+        return own + [n for n in ALWAYS_EXCLUDED if n not in own]
 
 
 def authenticate(db: Database, settings: Settings, presented: str) -> tuple[Optional[KeyContext], str]:

@@ -83,7 +83,12 @@ async function loadKeys() {
       el("td", {}, el("code", {}, k.prefix + "…")),
       el("td", {}, k.rights.mode === "read_write" ? "read & write" : "read-only"),
       el("td", {}, k.rights.subdir ? el("code", {}, k.rights.subdir) : el("span", { class: "muted" }, "(all)")),
-      el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`),
+      el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`,
+        k.rights.skills ? el("div", { class: "muted small" },
+          k.rights.skills === true ? "+ all skills" : `+ ${k.rights.skills.length} skill(s)`) : null,
+        k.rights.run_code ? el("div", { class: "muted small" }, "+ code" + [
+          k.rights.run_workspace ? "live workspace" : "", k.rights.run_local_network ? "local network" : "",
+          k.rights.run_internet ? "internet" : ""].filter(Boolean).map((g) => " · " + g).join("")) : null),
       el("td", {}, status, k.expires_at ? el("div", { class: "muted small" }, "until " + fmtTime(k.expires_at)) : null),
       el("td", {}, fmtTime(k.last_used_at)),
       el("td", {}, `${k.calls_24h} / `, el("span", { class: k.failures_24h ? "error" : "" }, k.failures_24h)),
@@ -133,6 +138,13 @@ function renderToolChecks(selected) {
   syncAllTools();
 }
 
+// the script grants only matter with "Allow running code"
+function syncGrants() {
+  const on = $("f-runcode").checked;
+  $("f-grants").classList.toggle("off", !on);
+  $("f-grants").querySelectorAll("input").forEach((i) => { i.disabled = !on; });
+}
+
 function syncAllTools() {
   const all = $("f-alltools").checked;
   $("f-tools").querySelectorAll("input").forEach((i) => { i.disabled = all; if (all) i.checked = true; });
@@ -156,7 +168,18 @@ function openEditor(k) {
   $("f-maxdownload").value = r.max_download_bytes ?? "";
   renderToolChecks(r.tools);
   $("f-runcode").checked = !!r.run_code;
+  $("f-runws").checked = !!r.run_workspace;
+  $("f-runlocal").checked = !!r.run_local_network;
+  $("f-runinet").checked = !!r.run_internet;
+  syncGrants();
   $("f-runcode-off").hidden = !!state.config.config.runner_enabled;
+  const sk = r.skills;
+  $("f-skills-mode").value = sk === true ? "all" : Array.isArray(sk) && sk.length ? "list" : "off";
+  state.skillNames = Array.isArray(sk) ? sk : [];
+  state.skillsFound = [];
+  state.skillWarnings = [];
+  renderSkills();
+  if (k) loadKeySkills(k.id);
   $("edit-danger").hidden = !k;
   $("edit-error").textContent = "";
   $("dir-picker").hidden = true;
@@ -183,6 +206,10 @@ function collectForm() {
       max_write_bytes: numOrNull($("f-maxwrite").value),
       max_download_bytes: numOrNull($("f-maxdownload").value),
       run_code: $("f-runcode").checked,
+      run_workspace: $("f-runws").checked,
+      run_local_network: $("f-runlocal").checked,
+      run_internet: $("f-runinet").checked,
+      skills: collectSkills(),
     },
   };
 }
@@ -218,6 +245,60 @@ async function deleteKey() {
   await api("DELETE", `/api/keys/${state.editing.id}`);
   await loadKeys();
   show("keys");
+}
+
+// ---------------------------------------------------------------- skills
+
+async function loadKeySkills(id) {
+  try {
+    const res = await api("GET", `/api/keys/${id}/skills`);
+    if (!state.editing || state.editing.id !== id) return;
+    state.skillsFound = res.skills;
+    state.skillWarnings = res.warnings;
+  } catch (e) {
+    state.skillWarnings = ["Could not load the skills: " + e.message];
+  }
+  renderSkills();
+}
+
+function renderSkills() {
+  const mode = $("f-skills-mode").value;
+  const found = state.skillsFound || [];
+  const foundNames = found.map((s) => s.name);
+  $("f-skills-names-wrap").hidden = mode !== "list";
+  $("f-skills-names").value = (state.skillNames || []).filter((n) => !foundNames.includes(n)).join("\n");
+  const box = $("f-skills-found");
+  box.replaceChildren();
+  if (state.editing) {
+    box.append(el("h4", {}, found.length ? `Skills found for this key (${found.length})` : "No skills found for this key"));
+  } else {
+    box.append(el("h4", {}, "Save the key to see the skills found for its subdirectory"));
+  }
+  for (const s of found) {
+    const checked = mode === "all" || (mode === "list" && (state.skillNames || []).includes(s.name));
+    box.append(el("label", { title: `${s.description}\n\n${s.location}` },
+      el("input", { type: "checkbox", value: s.name, checked, disabled: mode !== "list",
+        onchange: (ev) => {
+          const names = new Set(state.skillNames || []);
+          ev.target.checked ? names.add(s.name) : names.delete(s.name);
+          state.skillNames = [...names];
+        } }),
+      s.name, el("span", { class: "muted small" }, s.origin === "key" ? "key folder" : "workspace")));
+  }
+  const warns = state.editing ? (state.skillWarnings || []) : [];
+  $("f-skills-warn").hidden = !warns.length;
+  $("f-skills-warn").replaceChildren(el("strong", {}, "⚠ Skill warnings"),
+    el("ul", {}, warns.map((w) => el("li", {}, w))));
+}
+
+function collectSkills() {
+  const mode = $("f-skills-mode").value;
+  if (mode === "off") return false;
+  if (mode === "all") return true;
+  const names = [...$("f-skills-found").querySelectorAll("input:checked")].map((i) => i.value)
+    .concat(lines($("f-skills-names").value));
+  if (!names.length) throw new Error("Select at least one skill or choose “off”.");
+  return [...new Set(names)];
 }
 
 // ---------------------------------------------------------------- subdir picker
@@ -305,6 +386,11 @@ $("edit-cancel").addEventListener("click", () => show("keys"));
 $("edit-rotate").addEventListener("click", rotateKey);
 $("edit-delete").addEventListener("click", deleteKey);
 $("f-alltools").addEventListener("change", syncAllTools);
+$("f-runcode").addEventListener("change", syncGrants);
+$("f-skills-mode").addEventListener("change", () => {
+  state.skillNames = [...new Set((state.skillNames || []).concat(lines($("f-skills-names").value)))];
+  renderSkills();
+});
 $("pick-subdir").addEventListener("click", () => { $("dir-picker").hidden = false; loadDirs($("f-subdir").value.trim()); });
 $("dir-up").addEventListener("click", () => loadDirs(state.dirPath.split("/").slice(0, -1).join("/")));
 $("dir-choose").addEventListener("click", () => { $("f-subdir").value = state.dirPath; $("dir-picker").hidden = true; });

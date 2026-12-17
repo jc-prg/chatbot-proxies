@@ -20,8 +20,8 @@ def client(cfg, bridge):
     return TestClient(build_app(cfg, bridge=bridge))
 
 
-def tool_call(name, **args):
-    return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+def tool_call(tool, **args):
+    return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": tool, "arguments": args}}]}
 
 
 def test_auth_and_validation(client):
@@ -256,3 +256,100 @@ def test_jsonfix():
 def test_system_prompt_order():
     s = build_system_prompt("GUARD", "task", "TOOLS")
     assert s.index("GUARD") < s.index("TOOLS") < s.index("<n8n_systemprompt>") < s.index("Reminder")
+
+
+# ---------------------------------------------------------------- skills
+
+SKILLS = {"skills": [{"name": "pdf", "description": "Make PDF reports.", "origin": "key",
+                      "allowed_tools": ["read_file", "Bash(git:*)"]},
+                     {"name": "notes", "description": "Write meeting notes.", "origin": "workspace"},
+                     {"name": "odd", "description": "Odd one.", "origin": "key", "allowed_tools": ["Read"]}],
+          "warnings": ["skill 'pdf' exists more than once: using sub/.claude/skills/pdf, ignoring .skills/pdf"]}
+SKILL_KEY_TOOLS = ("list_dir", "read_file", "write_file", "list_skills", "load_skill", "read_skill_file")
+
+
+@pytest.fixture
+def skill_client(cfg):
+    bridge = FakeBridge(SKILL_KEY_TOOLS, SKILLS)
+    return TestClient(build_app(cfg, bridge=bridge)), bridge
+
+
+def offered(payload):
+    return [t["function"]["name"] for t in payload.get("tools") or []]
+
+
+def test_skill_index_in_system_prompt(skill_client, ollama):
+    client, bridge = skill_client
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    system = ollama.requests[0]["messages"][0]["content"]
+    assert "Skills:" in system and "- pdf: Make PDF reports." in system and "- notes: Write meeting notes." in system
+    assert system.index("Tool use:") < system.index("<available_skills>") < system.index("Reminder")
+    assert offered(ollama.requests[0]) == ["list_dir", "read_file", "write_file", "load_skill", "read_skill_file"]
+    assert data["information"]["skills"] == {"offered": ["pdf", "notes", "odd"], "loaded": [],
+                                             "warnings": SKILLS["warnings"]}
+
+
+def test_skills_off_and_validation(skill_client, ollama):
+    client, bridge = skill_client
+    data = client.post("/run", json={"prompt": "x", "tools": True, "skills": False}, headers=H).json()
+    assert "<available_skills>" not in ollama.requests[0]["messages"][0]["content"]
+    assert offered(ollama.requests[0]) == ["list_dir", "read_file", "write_file"]
+    assert "skills" not in data["information"] and ("list_skills", {}) not in bridge.calls
+    for body, code in (({"skills": "pdf"}, "invalid_skills"), ({"skills": []}, "invalid_skills"),
+                       ({"skills": ["Bad"]}, "invalid_skills"), ({"skills": ["pdf"], "tools": False}, "skills_need_tools"),
+                       ({"skills": ["nope"], "tools": True}, "skill_not_available")):
+        r = client.post("/run", json={"prompt": "x", **body}, headers=H)
+        assert r.status_code == 400 and r.json()["code"] == code, body
+
+
+def test_skill_list_is_needed_on_the_key(client):
+    r = client.post("/run", json={"prompt": "x", "tools": True, "skills": ["pdf"]}, headers=H)
+    assert r.status_code == 400 and r.json()["code"] == "skill_not_available"
+
+
+def test_skill_subset_and_tool_list(skill_client, ollama):
+    client, bridge = skill_client
+    ollama.replies = [tool_call("load_skill", name="notes"), {"role": "assistant", "content": "ok"}]
+    data = client.post("/run", json={"prompt": "x", "tools": ["list_dir"], "skills": ["pdf"]}, headers=H).json()
+    system = ollama.requests[0]["messages"][0]["content"]
+    assert "- pdf:" in system and "- notes:" not in system
+    assert offered(ollama.requests[0]) == ["list_dir", "load_skill", "read_skill_file"]
+    assert ("load_skill", {"name": "notes"}) not in bridge.calls                 # refused by the proxy
+    assert data["information"]["tool_calls"][0]["ok"] is False
+    assert data["information"]["skills"]["warnings"] == SKILLS["warnings"]
+
+
+def test_allowed_tools_narrow_the_offer(skill_client, ollama):
+    client, bridge = skill_client
+    ollama.replies = [tool_call("load_skill", name="pdf"), tool_call("write_file", path="x"),
+                      {"role": "assistant", "content": "done"}]
+    events = stream(client, {"prompt": "x", "tools": True})
+    assert events[0]["skills"] == ["notes", "odd", "pdf"] and events[0]["skill_warnings"] == SKILLS["warnings"]
+    assert offered(ollama.requests[1]) == ["read_file", "load_skill", "read_skill_file"]
+    assert ("write_file", {"path": "x"}) not in bridge.calls
+    assert any(e["type"] == "note" and "limits the tools" in e["text"] for e in events)
+    info = events[-1]["data"]["information"]["skills"]
+    assert info["loaded"] == ["pdf"]
+
+
+def test_allowed_tools_without_known_names_do_not_restrict(skill_client, ollama):
+    client, bridge = skill_client
+    ollama.replies = [tool_call("load_skill", name="odd"), {"role": "assistant", "content": "done"}]
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    assert offered(ollama.requests[1]) == offered(ollama.requests[0])
+    assert any("names no available MCP tool" in w for w in data["information"]["skills"]["warnings"])
+
+
+def test_warning_when_skills_requested_but_key_has_none(client, cfg, ollama):
+    data = client.post("/run", json={"prompt": "x", "tools": True, "skills": True}, headers=H).json()
+    info = data["information"]["skills"]
+    assert info["offered"] == [] and "no skills right" in info["warnings"][0]
+    events = stream(client, {"prompt": "x", "tools": True, "skills": True})
+    assert events[0]["skills"] == [] and "no skills right" in events[0]["skill_warnings"][0]
+    # without an explicit 'skills' field (e.g. n8n) nothing is reported
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    assert "skills" not in data["information"]
+    # a key with the right but without any skill folders
+    empty = TestClient(build_app(cfg, bridge=FakeBridge(SKILL_KEY_TOOLS, {"skills": []})))
+    data = empty.post("/run", json={"prompt": "x", "tools": True, "skills": True}, headers=H).json()
+    assert "no skills were found" in data["information"]["skills"]["warnings"][0]

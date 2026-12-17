@@ -10,7 +10,7 @@ READ_ONLY = "read_only"
 READ_WRITE = "read_write"
 MODES = (READ_ONLY, READ_WRITE)
 
-DEFAULT_EXCLUDES = ".env,.env.*,.git,.claude,.ssh,.DS_Store"
+DEFAULT_EXCLUDES = ".env,.env.*,.git,.claude,.skills,.ssh,.DS_Store"
 
 
 def _int(name: str, default: int) -> int:

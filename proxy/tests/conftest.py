@@ -93,24 +93,33 @@ class FakeTool:
 
 
 class FakeMcpTools:
-    def __init__(self, names, calls):
+    def __init__(self, names, calls, skills=None):
         self.tools = {n: FakeTool(n) for n in names}
         self.calls = calls
+        self.skills = skills or {"skills": []}
 
     def ollama_tools(self, names=None):
         from app.mcp_bridge import to_ollama_tool
         return [to_ollama_tool(t) for n, t in self.tools.items() if names is None or n in names]
 
-    async def call(self, name, args):
+    async def call(self, name, args, truncate=True):
         self.calls.append((name, args))
+        if name == "list_skills":
+            return json.dumps(self.skills), True
+        if name == "load_skill":
+            sk = next((s for s in self.skills["skills"] if s["name"] == args.get("name")), None)
+            if sk is None:
+                return "unknown skill", False
+            return json.dumps({**sk, "files": [], "content_follows": "content"}) + "\n" + f"Instructions of {sk['name']}", True
         if name == "read_file" and args.get("path") == "missing.txt":
             return '{"error": "not found"}', False
         return f"result of {name}({args.get('path', '')})", True
 
 
 class FakeBridge:
-    def __init__(self, names=("list_dir", "read_file")):
+    def __init__(self, names=("list_dir", "read_file"), skills=None):
         self.names = list(names)
+        self.skills = skills
         self.calls: list = []
         self.keys: list = []
 
@@ -119,7 +128,7 @@ class FakeBridge:
         if not access_key:
             raise ProxyError(400, "mcp_key_missing", "no key")
         self.keys.append(access_key)
-        yield FakeMcpTools(self.names, self.calls)
+        yield FakeMcpTools(self.names, self.calls, self.skills)
 
     async def health(self, access_key):
         return {"ok": True}

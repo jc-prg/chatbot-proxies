@@ -21,6 +21,7 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `max_tool_rounds` | no | Lower the round limit (`MAX_TOOL_ROUNDS` is the maximum) |
 | `mark_unfinished` | no | Ask the model to report an unfinished request (default `MARK_UNFINISHED`, `true`) |
 | `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
+| `skills` | no | Only with tools: `true` (default) = all skills the MCP key permits, `false` = no skills, or a list of skill names (see "Skills" below) |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
 Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
@@ -44,7 +45,7 @@ stream starts. Events:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `start` | `model`, `timeout`, `tools`, `history_messages` | Request accepted |
+| `start` | `model`, `timeout`, `tools`, `history_messages`, with active skills also `skills` (names) and `skill_warnings` | Request accepted (with tools: after the MCP session is open) |
 | `call` | `call`, `tools_offered`, `json` | An Ollama call starts (one per tool round, plus nudges) |
 | `thinking` / `content` | `call`, `text` | Next piece of thinking / answer text of that call |
 | `tool_call` | `call`, `name`, `args` | The model calls a tool (long arguments shortened) |
@@ -57,10 +58,11 @@ stream starts. Events:
 If the client disconnects, the run is cancelled and its Ollama slot freed. Ollama is called with streaming in this
 mode only; without `stream` nothing changes.
 
-New error codes: `invalid_stream`, `invalid_history`, `history_too_long` (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
+New error codes: `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
+with `tools: false`), `skill_not_available` (a requested skill is not permitted for the MCP key, or the key has no skills) (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
 `mcp_key_missing` (400), `mcp_unauthorized` / `mcp_unreachable` / `mcp_error` (502).
 
-Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout` and `timeout_range`; `?deep=1` also checks Ollama **and** the MCP
+Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
 connection), `GET /models` (now with `tools: true/false` = model supports tool calling), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): with "Live steps" (default on) it uses `stream` and shows a
 timeline per answer (model calls, thinking, interim text, tool calls with result excerpts; thinking and tool calls
@@ -68,7 +70,7 @@ are collapsed (the title of a model call's first section names the call, e.g. "m
 consecutive tool calls form one group "Tool calls (n)", parts still being written show animated dots; the thinking
 being written is expanded and follows its newest text, and collapses when the next step starts; live updates patch the page in place, so sections can be opened
 while text streams in; the timeline stays open for the
-latest answer, and the last call's text is only left out when it is identical to the answer shown below); "Stop" aborts the
+latest answer, and the last call's text is only left out when it is identical to the answer shown below); while the model writes text in its newest step (most likely the answer), that text is shown below the steps section and the section collapses automatically – unless the user has clicked a section title (steps, thinking, tool calls) of the running request; if tool calls follow, the text moves back as interim text and an automatically collapsed section opens again; a finished answer keeps the section's last state; "Stop" aborts the
 request (in stream mode this also cancels it on the server). Three columns – request form, the answer rendered as Markdown
 (built-in renderer that escapes all HTML and only links http(s) URLs; JSON answers are shown pretty-printed,
 `information.thinking` as a collapsible block), and the raw JSON response with tool trace table (long arguments
@@ -82,7 +84,7 @@ duration, tokens (in/out/total) and tokens/s. Times are shown as `S.mmm s`, `MM:
 (default on) the page stores the exchanges in the browser's `sessionStorage`, sends them as `history`, and shows the
 whole conversation; "New session" clears it. The "Temperature" dropdown offers values from 0 to 2, each labelled with the
 kind of task it suits (e.g. 0.1 for code and tool use, 0.7 for general writing, 1.1 for creative writing); "model
-default" sends no `temperature`. The form is split into sections (Connection, Model, Prompt, Tools & limits,
+default" sends no `temperature`. The form is split into sections (Connection, Model, Tools & limits, Prompt,
 Session) that collapse and expand on a click on their header; a collapsed section shows a one-line summary of its
 values, and the open/closed state is kept across reloads. An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
@@ -97,7 +99,8 @@ present, the model list is loaded automatically on page load.
 
 ## Tool loop
 
-1. System prompt = guard (`guard_prompt.md`) + tool rules (`tools_prompt.md`, only with tools) + completion report
+1. System prompt = guard (`guard_prompt.md`) + tool rules (`tools_prompt.md`, only with tools) + skill rules and
+   index (`skills_prompt.md`, only with active skills) + completion report
    rule (`unfinished_prompt.md`, only with `mark_unfinished`) + the workflow
    prompt in `<n8n_systemprompt>` (closing tag defused) + reminder.
 2. Open an MCP session with the access key, list the permitted tools, convert them to Ollama function tools.
@@ -109,6 +112,26 @@ present, the model list is loaded automatically on page load.
 
 Tool failures (denied, not found, …) are passed to the model as tool results, so it can adapt. Every tool call is
 logged by the MCP server under the proxy's key.
+
+## Skills
+
+If the MCP key has the `skills` right (see [mcp-tools.md](mcp-tools.md#skills)) and the request does not send
+`skills: false`, the proxy calls `list_skills` once, keeps the requested skills (all, or the `skills` list) and adds
+`skills_prompt.md` plus an index `<available_skills>` (`- name: description` per line) after the tool rules – like
+Claude Code, the model sees only the descriptions and loads a skill with `load_skill` when the task matches.
+
+- The model is offered `load_skill`, `read_skill_file` and (with `run_code`) `run_skill_script`, also when `tools` is
+  a list; `list_skills` is not offered (the index is in the prompt). Without active skills no skill tool is offered.
+  Calls for a skill outside the request's list are refused by the proxy.
+- `allowed-tools`: after a successful `load_skill` whose `allowed_tools` names available MCP tools, the following
+  rounds offer only those tools (union over all loaded skills) plus the skill tools; a `note` event reports it.
+  Names that are no MCP tool (e.g. Claude Code's `Read` or `Bash(git:*)`) are ignored; if none is left, nothing is
+  restricted and a warning is added.
+- If the request sends `skills` explicitly (`true`) but the MCP key has no skills right, or no skill is found, the request runs without skills and `information.skills` / the `start` event carry a warning (shown in the test client); without the field (e.g. n8n) this stays silent.
+- `information.skills = {offered, loaded, warnings}` when skills were active; warnings include skill names that
+  exist in more than one folder (the most specific one is used). The test client shows the warnings in a yellow
+  box and the offered skills in the timeline; a `load_skill` call is shown as its own highlighted step "LOAD SKILL <name>" (never grouped with other tool calls, counted in the steps summary; without live steps the answer starts with "Load skill: <names>" from `information.skills.loaded`), and the Markdown export has a "LOAD SKILL" heading per loaded skill plus the warnings. Its "Tools &
+  limits" section has a "Skills" checkbox and an "Only these skills" field.
 
 ## n8n
 

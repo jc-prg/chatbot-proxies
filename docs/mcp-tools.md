@@ -23,29 +23,95 @@ reports "not found").
 | `fetch_url_markdown` | | `url` | metadata `{url, status, title, truncated}` + Markdown block (trafilatura, markdownify fallback) |
 | `download_file` | ✓ | `url`, `path`, `overwrite` | `{url, path, size, content_type, status}`; HTTP ≥ 400 or over the size limit → error, nothing written |
 
-## Code (`run_js`)
+## Code (`run_js`, `run_python`)
 
 | Tool | Args | Result |
 |---|---|---|
-| `run_js` | `path` (.js/.cjs/.mjs), `root` (default: the script's directory), `args` (≤ 20 strings), `timeout` (s) | `{path, root, files_copied, exit_code, timed_out, signal, duration_ms, node, stdout, stderr, output_truncated?, note?}` |
+| `run_js` | `path` (.js/.cjs/.mjs), `root` (default: the script's directory), `args` (≤ 20 strings), `timeout` (s) | `{path, root, files_copied, exit_code, timed_out, signal, duration_ms, runtime, stdout, stderr, output_truncated?, note?}` |
+| `run_python` | `path` (.py), `root`, `args`, `timeout` | same; with the workspace grant `{path, workspace: "/workspace", files_copied: 0, …}` |
 
-Runs a JavaScript file with Node.js (e.g. tests) in the `js-runner` container. Only offered when the runner is
-configured (`RUNNER_TOKEN`) **and** the key has the right `run_code` – "all tools" never includes it. How it works:
+Runs a script (e.g. tests) with Node.js 24 or Python 3.12 in the `code-runner` container. Python has the standard
+library plus numpy, pandas, pyyaml, regex, python-dateutil and beautifulsoup4 (build arg `PY_PACKAGES` in
+`runner/Dockerfile`); nothing can be installed at run time. The tools are only offered when the runner is configured
+(`RUNNER_TOKEN`) **and** the key has the right `run_code` – "all tools" never includes them.
 
-1. The visible files under `root` are copied – through the `Resolver`, so excluded names, symlinks and paths
-   outside the key root are left out – into a fresh run directory `data/runs/<run id>` (limits `RUN_MAX_FILES`,
-   `RUN_MAX_BYTES`).
-2. The runner starts `node --permission --allow-fs-read=<run dir> --allow-fs-write=<run dir> <script>` with a
-   minimal environment, cwd = the script's directory, `--max-old-space-size=RUN_MAX_MEMORY_MB`, and kills it after
-   `timeout` (default `RUN_TIMEOUT`, max `RUN_MAX_TIMEOUT`).
-3. The run directory is deleted. Files the script wrote are discarded; the workspace is never changed by `run_js`.
+Every run gets its own sandbox (see [security.md](security.md)): new mount/PID/IPC/UTS namespaces, the user
+`RUN_UID`/`RUN_GID` without capabilities, only its own run directory, a fresh `/tmp` (`RUN_TMP_MB`); Node also runs
+with its permission model (file access only to the run directory, `/tmp` and – if granted – `/workspace`; no child
+processes). Limits: timeout (default `RUN_TIMEOUT`, max `RUN_MAX_TIMEOUT`; the whole sandbox is killed),
+`RUN_MAX_MEMORY_MB` (Node heap), `RUN_PY_MAX_MEMORY_MB` (Python address space), the container's memory/CPU/process
+limits.
+
+**Default (no grants)**: the visible files under `root` are copied – through the `Resolver`, so excluded names,
+symlinks and paths outside the key root are left out – into a fresh run directory `data/runs/<run id>` (limits
+`RUN_MAX_FILES`, `RUN_MAX_BYTES`); the script runs on that copy (cwd = its directory) in an empty network namespace;
+the copy is deleted afterwards, so the workspace is never changed.
+
+**Grants** (key rights, only with `run_code`; they apply to `run_js`, `run_python` and `run_skill_script`):
+
+| Right | Effect |
+|---|---|
+| `run_workspace` | The key root is mounted **live** at `/workspace` (env `MCP_WORKSPACE`): read-only, or read-write if the key's effective mode is `read_write`. Excluded names (`EXCLUDE_NAMES`, `extra_excludes`, `.claude`, `.skills`) are masked (empty). `run_js`/`run_python` then run the script directly in `/workspace` (no copy, `root` ignored); skill scripts still run from their copied skill folder and find the workspace at `/workspace` (`workspace_root` ignored). Writes of scripts are not in the access log (only the run is) and are not limited by `MAX_WRITE_BYTES`. |
+| `run_local_network` | Private addresses (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) – e.g. LAN services and the Docker host (`host.docker.internal`, Ollama). |
+| `run_internet` | Public addresses. |
+
+Never reachable, whatever the grants: the stack's own networks (mcp-server, the runner) and the stack's published
+ports (`RUNNER_BLOCK_PORTS`: MCP, admin and proxy port) on private addresses, and other local services in the runner
+container. DNS works with any network grant. The tool descriptions in `tools/list` end with a note that tells the
+model what its key allows.
 
 Output: the first 4 000 and last 12 000 characters of stdout and stderr each. A non-zero exit code is a normal
 result (e.g. failing tests), not a tool error. Script output is never logged; the access log has path, args,
 duration and output size. The tool's own status is an error only if it could not run (runner busy/unreachable,
-root too large, not a script).
+root too large, not a script, network rules unavailable).
 
-Tools with long text (`read_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
+## Skills
+
+Claude-Code-style skills: a folder with a `SKILL.md` (plus optional supporting files and scripts) in one of
+
+| Precedence | Location |
+|---|---|
+| 1 | `<key root>/.claude/skills/<folder>/SKILL.md` |
+| 2 | `<key root>/.skills/<folder>/SKILL.md` |
+| 3 | `<workspace root>/.claude/skills/<folder>/SKILL.md` (only for keys with a `subdir`) |
+| 4 | `<workspace root>/.skills/<folder>/SKILL.md` (only for keys with a `subdir`) |
+
+The most specific skill with a name wins; the others are ignored and reported as warnings ("exists more than once",
+in `list_skills`, the admin frontend and the proxy). `SKILL.md` starts with YAML frontmatter:
+
+```markdown
+---
+name: pdf-report            # optional, default = folder name; 1-64 of a-z 0-9 - _
+description: Create a PDF report from CSV data. Use when asked for a report.   # required, ≤ 1024 chars
+allowed-tools: read_file, write_file     # optional, list or comma-separated
+---
+# Instructions …
+```
+
+Example: [`examples/skills/csv-insights`](../examples/skills/csv-insights/SKILL.md) (Python analysis + JavaScript report; copy it to `<workspace>/.claude/skills/` to use it). Other frontmatter fields are ignored. Skills with invalid frontmatter, no description, a bad name or a `SKILL.md`
+over 256 KB are skipped (warning). At most 200 skills. `allowed-tools` is applied by the proxy (see
+[proxy.md](proxy.md)); other MCP clients get it in `list_skills`/`load_skill`.
+
+Skills are **read-only**: `.claude` and `.skills` are always hidden from the file tools (whatever `EXCLUDE_NAMES`
+says), so a model cannot read them with `read_file` or change them with `write_file`. Only the skill tools read
+them, through `Resolver.for_skills` (excludes such as `.env`/`.git` and the symlink rules still apply inside skill
+folders; symlinked containers and skill folders are ignored). The tools need the key right `skills`
+(see [access-keys-and-rights.md](access-keys-and-rights.md)); they are never part of "all tools".
+
+| Tool | Args | Result |
+|---|---|---|
+| `list_skills` | – | `{skills: [{name, description, origin ("key"/"workspace"), allowed_tools?}], warnings?}` |
+| `load_skill` | `name` | metadata `{name, description, origin, allowed_tools?, files, truncated?}` + SKILL.md body (without frontmatter; cut at `MAX_READ_BYTES`) |
+| `read_skill_file` | `name`, `path` (relative to the skill folder), `encoding`, `offset`, `max_bytes` | like `read_file`, plus `skill` |
+| `run_skill_script` | `name`, `path` (.js/.cjs/.mjs or .py in the skill), `args`, `workspace_root`, `timeout` | like `run_js`, plus `skill`, `workspace_root?` / `workspace?` |
+
+`run_skill_script` additionally needs `run_code` and the runner. The run directory contains the skill folder as
+`skill/` and, with `workspace_root`, that directory of the key as `workspace/` (copied like `run_js` does); the script
+runs as `skill/<path>` with cwd = its directory. The key's grants apply (with `run_workspace` the key root is at
+`/workspace` instead of the `workspace/` copy). A key restricted to a skill list cannot see or load other skills
+("unknown skill").
+
+Tools with long text (`read_file`, `load_skill`, `read_skill_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
 (with `"content_follows"`), then the unescaped text – easier for LLMs to read.
 
 Errors are returned as MCP tool results with `isError: true` and a short message (no absolute host paths).

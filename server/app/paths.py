@@ -2,7 +2,8 @@
 
 Rules:
 - paths are relative to the key root (workspace + the key's subdir); absolute paths, '..' and NUL are refused
-- every path component is checked against the exclude patterns (fnmatch, case-insensitive); excluded paths
+- every path component is checked against the exclude patterns (fnmatch, case-insensitive; for skill folders only
+  the container names .claude/skills and .skills are exempt, see for_skills); excluded paths
   are reported as "not found" so their existence is not revealed
 - symlinks are refused unless FOLLOW_SYMLINKS is on; then the target must stay inside the key root and must
   not be excluded either
@@ -35,6 +36,11 @@ class Invalid(ToolError):
 
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 TMP_PREFIX = ".mcp-tmp-"   # temporary files of atomic writes, hidden from listings
+# skill folders, in precedence order inside one root; only the skill tools may enter them (see skills.py)
+SKILL_CONTAINERS = (".claude/skills", ".skills")
+# names that are hidden from the regular tools whatever EXCLUDE_NAMES says, so skills cannot be read or changed
+# through the file tools
+ALWAYS_EXCLUDED = (".claude", ".skills")
 
 
 def is_excluded(name: str, patterns: list[str]) -> bool:
@@ -60,12 +66,15 @@ def split_rel(rel: str) -> list[str]:
 class Resolver:
     """Resolves tool paths inside one key root."""
 
-    def __init__(self, workspace: Path, subdir: str, excludes: list[str], follow_symlinks: bool = False):
+    def __init__(self, workspace: Path, subdir: str, excludes: list[str], follow_symlinks: bool = False,
+                 _exempt: tuple[int, int] = (0, 0)):
         self.workspace = Path(os.path.realpath(workspace))
         self.excludes = excludes
         self.follow_symlinks = follow_symlinks
         sub_parts = split_rel(subdir or "")
-        for p in sub_parts:
+        for i, p in enumerate(sub_parts):
+            if _exempt[0] <= i < _exempt[1]:
+                continue        # the skill container components (.claude, skills / .skills), see for_skills()
             if is_excluded(p, excludes):
                 raise Denied("the key's subdirectory is excluded")
         root = self.workspace.joinpath(*sub_parts)
@@ -73,6 +82,23 @@ class Resolver:
         if real_root != root or not root.is_dir():
             raise Denied("the key's subdirectory does not exist or is not a plain directory")
         self.root = root
+
+    @classmethod
+    def for_skills(cls, workspace: Path, base_subdir: str, container: str, excludes: list[str],
+                   follow_symlinks: bool = False, skill_dir: str = "") -> "Resolver":
+        """Resolver whose root is a skill container (<base>/.claude/skills or <base>/.skills) or, with
+        skill_dir, one skill folder in it. Only the container components are exempt from the exclude check;
+        the base, the skill folder and everything below it are checked as usual. Raises Denied if the root
+        does not exist or is not a plain directory."""
+        if container not in SKILL_CONTAINERS:
+            raise Invalid(f"not a skill container: {container}")
+        base = split_rel(base_subdir or "")
+        cont = container.split("/")
+        extra = split_rel(skill_dir or "")
+        if len(extra) > 1:
+            raise Invalid("a skill folder is a single directory name")
+        subdir = "/".join(base + cont + extra)
+        return cls(workspace, subdir, excludes, follow_symlinks, _exempt=(len(base), len(base) + len(cont)))
 
     def resolve(self, rel: str) -> Path:
         """Absolute, checked path for a relative tool path. The target need not exist."""

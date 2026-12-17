@@ -129,6 +129,9 @@
   .step.text { margin: 16px 0; }
   .call-info { color: var(--muted); font-size: 12px; }
   .step.note { color: var(--muted); font-style: italic; font-size: 12px; }
+  /* a loaded skill stands out from ordinary tool calls */
+  details.step.skill { border-left: 3px solid var(--accent, #2f5bd3); padding-left: 8px; }
+  details.step.skill > summary .lbl { color: var(--accent, #2f5bd3); font-weight: 700; }
   .turn { margin-bottom: 16px; } .turn:last-child { margin-bottom: 0; }
   .turn .q { background: var(--bg); border-left: 3px solid var(--accent); border-radius: 4px; padding: 6px 10px;
     margin-bottom: 8px; white-space: pre-wrap; font-weight: 500; }
@@ -171,14 +174,6 @@
       </div>
     </fieldset>
 
-    <fieldset data-section="prompt">
-      <legend tabindex="0" role="button" aria-expanded="true">Prompt<span class="sec-sum"></span></legend>
-      <label for="systemprompt">System prompt <span class="opt">optional</span></label>
-      <textarea id="systemprompt" rows="3"></textarea>
-      <label for="prompt">Prompt</label>
-      <textarea id="prompt" rows="6">List the files in the workspace and summarize what you find.</textarea>
-    </fieldset>
-
     <fieldset data-section="tools">
       <legend tabindex="0" role="button" aria-expanded="true">Tools &amp; limits<span class="sec-sum"></span></legend>
       <div class="checks">
@@ -187,12 +182,25 @@
       </div>
       <label for="toolNames">Only these tools <span class="opt">comma-separated, empty = all permitted</span></label>
       <input id="toolNames" placeholder="list_dir, read_file">
+      <div class="checks">
+        <label class="check" title="Offer the skills of the MCP key (only with MCP tools; the key needs the skills right)"><input type="checkbox" id="skills" checked> Skills</label>
+      </div>
+      <label for="skillNames">Only these skills <span class="opt">comma-separated, empty = all the MCP key permits</span></label>
+      <input id="skillNames" placeholder="pdf-report, meeting-notes">
       <div class="grid2">
         <div><label for="rounds">Max tool rounds</label><input id="rounds" type="number" min="1" max="8" placeholder="8 (default)">
           <div id="roundsLabel" class="hint">default 8, range 1–8</div></div>
         <div><label for="timeout">Timeout (s)</label><input id="timeout" type="number" min="30" max="900" placeholder="300 (default)">
           <div id="timeoutLabel" class="hint">default 300 s, range 30–900 s</div></div>
       </div>
+    </fieldset>
+
+    <fieldset data-section="prompt">
+      <legend tabindex="0" role="button" aria-expanded="true">Prompt<span class="sec-sum"></span></legend>
+      <label for="systemprompt">System prompt <span class="opt">optional</span></label>
+      <textarea id="systemprompt" rows="3"></textarea>
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" rows="6">List the files in the workspace and summarize what you find.</textarea>
     </fieldset>
 
     <fieldset data-section="session">
@@ -229,7 +237,7 @@ $("key").value = sessionStorage.getItem("proxyKey") || "";
 $("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
 
 // ---- Form state survives a reload (sessionStorage: this tab only, cleared when the tab is closed).
-const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "stream", "toolNames", "rounds", "mcpKey", "timeout", "model", "temperature"];
+const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "stream", "toolNames", "skills", "skillNames", "rounds", "mcpKey", "timeout", "model", "temperature"];
 const store = {
   get(name, fallback) { try { return JSON.parse(sessionStorage.getItem(name)) ?? fallback; } catch { return fallback; } },
   set(name, value) { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* storage full */ } },
@@ -306,6 +314,7 @@ const SECTION_SUMMARY = {
     $("think").checked ? "think" : "", $("json").checked ? "JSON" : ""],
   prompt: () => [($("systemprompt").value.trim() ? "system prompt · " : "") + $("prompt").value.trim().replace(/\s+/g, " ")],
   tools: () => [!$("tools").checked ? "no tools" : $("toolNames").value.trim() || "all permitted tools",
+    $("tools").checked ? (!$("skills").checked ? "no skills" : $("skillNames").value.trim() ? "skills: " + $("skillNames").value.trim() : "all skills") : "",
     $("stream").checked ? "live steps" : "", $("rounds").value ? $("rounds").value + " rounds" : "",
     $("timeout").value ? "timeout " + $("timeout").value + " s" : ""],
   session: () => [$("keepSession").checked ? $("sessionInfo").textContent : "off"],
@@ -552,7 +561,15 @@ function answerHtml(data, hasSteps, latest) {
     delete rest.information; delete rest._information;
     html += "<pre><code>" + esc(JSON.stringify(rest, null, 2)) + "</code></pre>";
   }
-  return html + unfinishedHtml(info, latest);
+  const loaded = !hasSteps && info && info.skills && info.skills.loaded && info.skills.loaded.length
+    ? '<p class="step note">Load skill: ' + info.skills.loaded.map((n) => "<code>" + esc(n) + "</code>").join(", ") + "</p>" : "";
+  return loaded + html + (hasSteps ? "" : skillWarningsHtml(info && info.skills && info.skills.warnings)) + unfinishedHtml(info, latest);
+}
+
+// Skill warnings (e.g. the same skill name in several folders) come with the start event and in information.skills.
+function skillWarningsHtml(warnings) {
+  if (!warnings || !warnings.length) return "";
+  return '<div class="warn"><b>⚠ Skill warnings</b><ul>' + warnings.map((w) => "<li>" + esc(w) + "</li>").join("") + "</ul></div>";
 }
 
 // ---- Steps of one request (stream mode): built from the NDJSON events of /run.
@@ -567,6 +584,7 @@ function applyEvent(steps, ev) {
     const t = [...steps].reverse().find((s) => s.type === "tool_call" && s.name === ev.name && !s.result);
     if (t) t.result = { ok: ev.ok, duration_ms: ev.duration_ms, chars: ev.chars, excerpt: ev.excerpt };
   } else if (ev.type === "note") steps.push({ type: "note", text: ev.text });
+  else if (ev.type === "start" && ev.skills) steps.push({ type: "skills", skills: ev.skills, warnings: ev.skill_warnings || [] });
 }
 
 // Animated "." / ".." / "..." for parts that are still being written (updated by a timer while a request runs).
@@ -585,6 +603,7 @@ function toolItemHtml(g, live) {
 // answer: the final answer text; the last call's text is left out only when it is exactly that answer (shown below).
 // Thinking and tool calls are collapsed; consecutive tool calls form one group "Tool calls (n)".
 function stepsHtml(steps, live, answer, open) {
+  if (writingAnswer(steps, live)) steps = steps.slice(0, -1);   // shown below the steps by turnInner
   const lastCall = Math.max(0, ...steps.map((s) => s.call || 0));
   const out = [];
   // "model call n · tools offered" is shown in the title of that call's first thinking or tool section
@@ -606,19 +625,30 @@ function stepsHtml(steps, live, answer, open) {
       if (!live && s.call === lastCall && typeof answer === "string"
         && s.text.replace(/[*_`]*REQUEST_NOT_FINISHED[^\n]*/g, "").trim() === answer.trim()) continue;
       out.push(`<div class="step text"><div class="md">${renderMarkdown(s.text)}</div>${ongoing ? '<span class="hint">writing</span>' + dotsHtml() : ""}</div>`);
+    } else if (s.type === "tool_call" && s.name === "load_skill") {
+      const r = s.result, name = (s.args && s.args.name) || "?";
+      out.push(`<details class="step skill"><summary><span class="lbl">Load skill</span> <code>${esc(name)}</code>${callInfo(s.call)} `
+        + (!r ? (live ? '<span class="hint">loading</span>' + dotsHtml() : '<span class="hint">no result</span>')
+          : r.ok ? `<span class="ok">loaded</span> <span class="hint">${fmtDuration(r.duration_ms)}</span>` : '<span class="bad">failed</span>')
+        + "</summary>" + toolItemHtml(s, live) + "</details>");
     } else if (s.type === "tool_call") {
       const group = [s];
-      while (i + 1 < steps.length && steps[i + 1].type === "tool_call") group.push(steps[++i]);
+      while (i + 1 < steps.length && steps[i + 1].type === "tool_call" && steps[i + 1].name !== "load_skill") group.push(steps[++i]);
       const running = live && group.some((g) => !g.result), failed = group.filter((g) => g.result && !g.result.ok).length;
       out.push(`<details class="step"><summary><span class="lbl">${group.length > 1 ? `Tool calls (${group.length})` : "Tool call"}</span> `
         + '<span class="tool-names">' + esc(group.map((g) => g.name).join(", ")) + "</span>" + callInfo(s.call) + (failed ? ` <span class="bad">${failed} failed</span>` : "") + (running ? dotsHtml() : "")
         + "</summary>" + group.map((g) => toolItemHtml(g, live)).join("") + "</details>");
     } else if (s.type === "note") {
       out.push('<div class="step note">' + esc(s.text) + "</div>");
+    } else if (s.type === "skills") {
+      out.push('<div class="step note">' + (s.skills.length ? "Skills offered: " + esc(s.skills.join(", ")) : "No skills available for this request") + "</div>"
+        + skillWarningsHtml(s.warnings));
     }
   }
   const nCalls = steps.filter((s) => s.type === "call").length, nTools = steps.filter((s) => s.type === "tool_call").length;
-  const summary = `Steps – ${nCalls} model ${nCalls === 1 ? "call" : "calls"}, ${nTools} tool ${nTools === 1 ? "call" : "calls"}`;
+  const nSkills = steps.filter((s) => s.type === "tool_call" && s.name === "load_skill" && s.result && s.result.ok).length;
+  const summary = `Steps – ${nCalls} model ${nCalls === 1 ? "call" : "calls"}, ${nTools} tool ${nTools === 1 ? "call" : "calls"}`
+    + (nSkills ? `, ${nSkills} ${nSkills === 1 ? "skill" : "skills"} loaded` : "");
   return `<details class="steps"${live || open ? " open" : ""}><summary>${summary}${live ? dotsHtml() : ""}</summary>${out.join("")}</details>`;
 }
 
@@ -626,11 +656,22 @@ function stepsHtml(steps, live, answer, open) {
 let lastSingle = (() => { const v = store.get("lastAnswer", null); return v && v.prompt !== undefined ? v : null; })();
 
 // open: steps expanded – the running and the latest finished turn; older turns start collapsed.
+// The model is writing text in the newest step of a running request: most likely the answer. It is shown below the
+// steps section (which then collapses, see renderLive); if tool calls follow, it moves back as interim text.
+function writingAnswer(steps, live) {
+  return !!(live && steps && steps.length && steps[steps.length - 1].type === "content");
+}
+
 function turnInner(t, open) {
   const hasSteps = !!(t.steps && t.steps.length);
+  const writing = writingAnswer(t.steps, t.live);
+  const only = writing && t.steps.length === 1;    // nothing but the answer: no steps section at all
   return '<div class="q">' + esc(t.prompt) + '</div><div class="a">'
-    + (hasSteps ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open) : "")
-    + (t.data ? answerHtml(t.data, hasSteps, open && !t.live) : t.live ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
+    + (hasSteps && !only ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open && t.stepsOpen !== false) : "")
+    + (writing ? `<div class="step text"><div class="md">${renderMarkdown(t.steps[t.steps.length - 1].text)}</div>`
+      + '<span class="hint">writing</span>' + dotsHtml() + "</div>" : "")
+    + (t.data ? answerHtml(t.data, hasSteps, open && !t.live)
+      : t.live && !writing ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
 }
 
 // Live updates patch the running turn in place (same elements, only changed text/attributes), so clicks on a
@@ -652,6 +693,13 @@ function morphChildren(from, to) {
   b.forEach((node, i) => { if (i < a.length) morph(a[i], node); else from.appendChild(node); });
   a.slice(b.length).forEach((node) => node.remove());
 }
+// A click on a section title of the running turn (steps, thinking, tool calls) is an interaction: from then on its
+// steps section is left as the user sets it (no automatic collapsing).
+let liveCur = null;
+$("answer").addEventListener("click", (e) => {
+  const summary = e.target.closest && e.target.closest("summary");
+  if (summary && liveCur && summary.closest("#liveTurn")) liveCur.touched = true;
+}, true);
 // opening the thinking that is being written jumps to its end (toggle does not bubble: capture)
 $("answer").addEventListener("toggle", (e) => {
   const pre = e.target.querySelector && e.target.querySelector(":scope > pre[data-follow]");
@@ -679,6 +727,15 @@ function renderLive(cur) {
   const next = document.createElement("div");
   next.innerHTML = turnInner(cur, true);
   morphChildren(el, next);
+  const det = el.querySelector("details.steps");
+  if (det && !cur.touched) {
+    if (writingAnswer(cur.steps, cur.live)) {
+      if (det.open) { det.open = false; cur.autoClosed = true; }
+    } else if (cur.autoClosed) {          // more steps followed the text: show them again
+      det.open = true;
+      cur.autoClosed = false;
+    }
+  }
   el.querySelectorAll("pre[data-follow]").forEach((pre) => { pre.scrollTop = pre.scrollHeight; });
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
@@ -732,6 +789,7 @@ function slim(data, hasSteps) {
     const keep = {};
     if (info.thinking && !hasSteps) keep.thinking = info.thinking;
     if (info.request_not_finished) Object.assign(keep, { request_not_finished: true, unfinished_reason: info.unfinished_reason });
+    if (info.skills) keep.skills = info.skills;
     if (Object.keys(keep).length) d.information = keep;
   }
   return d;
@@ -789,16 +847,24 @@ function turnMarkdown(t, n) {
       else if (s.type === "content" && s.text.trim()) {
         if (s.call === lastCall && answer !== null && stripMarker(s.text) === answer.trim()) continue;
         out.push(`### Interim text (model call ${s.call})`, "", s.text.trim(), "");
+      } else if (s.type === "tool_call" && s.name === "load_skill") {
+        out.push(`### LOAD SKILL: \`${(s.args && s.args.name) || "?"}\` (model call ${s.call}) – `
+          + (s.result ? (s.result.ok ? "loaded" : "failed: " + s.result.excerpt.split("\n")[0]) : "no result"), "");
       } else if (s.type === "tool_call") {
         const group = [s];
-        while (i + 1 < steps.length && steps[i + 1].type === "tool_call") group.push(steps[++i]);
+        while (i + 1 < steps.length && steps[i + 1].type === "tool_call" && steps[i + 1].name !== "load_skill") group.push(steps[++i]);
         out.push(`### Tool ${group.length > 1 ? `calls (${group.length})` : "call"} (model call ${s.call})`, "");
         group.forEach((g) => out.push(`- \`${g.name}\` \`${JSON.stringify(g.args)}\` – `
           + (g.result ? (g.result.ok ? "ok" : "error: " + g.result.excerpt.split("\n")[0]) : "no result")));
         out.push("");
       } else if (s.type === "note") out.push(`*${s.text}*`, "");
+      else if (s.type === "skills") out.push(`*Skills offered: ${s.skills.join(", ") || "none"}*`, "");
     }
   } else if (info.thinking) out.push("### Thinking", "", quote(info.thinking), "");
+  if (info.skills) {
+    if (info.skills.loaded && info.skills.loaded.length) out.push(`*Skills loaded: ${info.skills.loaded.join(", ")}*`, "");
+    (info.skills.warnings || []).forEach((w) => out.push(`> **Skill warning:** ${w}`, ""));
+  }
   out.push(`### Answer`, "");
   if (answer !== null) out.push(answer.trim() || "*(empty answer)*");
   else if (data.error) out.push(`**Error:** ${data.error}` + (data.code ? ` (${data.code})` : ""));
@@ -908,12 +974,17 @@ async function send(promptOverride, continueFrom, original) {
   if ($("systemprompt").value.trim()) body.systemprompt = $("systemprompt").value;
   const names = $("toolNames").value.split(",").map((s) => s.trim()).filter(Boolean);
   body.tools = $("tools").checked ? (names.length ? names : true) : false;
+  if ($("tools").checked) {
+    const skillNames = $("skillNames").value.split(",").map((s) => s.trim()).filter(Boolean);
+    body.skills = $("skills").checked ? (skillNames.length ? skillNames : true) : false;
+  }
   if ($("rounds").value) body.max_tool_rounds = Number($("rounds").value);
   if ($("mcpKey").value.trim()) body.mcp_key = $("mcpKey").value.trim();
   if ($("timeout").value) body.timeout = Number($("timeout").value);
   const effTimeout = body.timeout ? Math.max(timeoutCfg.min, Math.min(timeoutCfg.max, Math.trunc(body.timeout))) : timeoutCfg.def;
 
   const cur = { prompt, steps: [], live: true };
+  liveCur = cur;
   const started = Date.now();
   let lastOutput = Date.now();
   const tick = () => {
@@ -941,10 +1012,14 @@ async function send(promptOverride, continueFrom, original) {
   // a finished request: shown and kept (session: only if successful); a failed session turn is shown, not kept
   const finish = (data, ok) => {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    Object.assign(cur, { live: false, data });
+    // the steps section keeps the state it has now (collapsed automatically or set by the user)
+    const det = document.querySelector("#liveTurn details.steps");
+    const stepsOpen = det ? det.open : cur.autoClosed ? false : undefined;
+    liveCur = null;
+    Object.assign(cur, { live: false, data, stepsOpen });
     const hasSteps = cur.steps.length > 0;
     const kept = { prompt, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined,
-      original: original || prompt, continueFrom };
+      original: original || prompt, continueFrom, stepsOpen };
     lostTurn = LOST_CODES.includes(data.code) ? kept : null;
     if (!session) { lastSingle = kept; store.set("lastAnswer", kept); renderView(); }
     else if (ok) {

@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import tools_exec, tools_fs, tools_web
+from . import tools_exec, tools_fs, tools_skills, tools_web
 from .catalog import BY_NAME
 from .config import Settings
 from .db import Database
@@ -46,6 +46,11 @@ IMPLEMENTATIONS = {
     "fetch_url_markdown": tools_web.fetch_url_markdown,
     "download_file": tools_web.download_file,
     "run_js": tools_exec.run_js,
+    "run_python": tools_exec.run_python,
+    "list_skills": tools_skills.list_skills,
+    "load_skill": tools_skills.load_skill,
+    "read_skill_file": tools_skills.read_skill_file,
+    "run_skill_script": tools_skills.run_skill_script,
 }
 NEEDS_RESOLVER = {name for name in IMPLEMENTATIONS if name not in ("fetch_url", "fetch_url_markdown")}
 # long text fields that are returned as a separate, unescaped text block (easier for LLMs to read)
@@ -56,7 +61,8 @@ SECRET_ARGS = ("content",)
 SERVER_INSTRUCTIONS = (
     "File and web access to one workspace directory. All paths are relative to the workspace root. "
     "Some names are excluded and behave as if they did not exist. Only the listed tools are permitted "
-    "for your access key."
+    "for your access key. If list_skills is listed, skills (reusable task instructions) are available: list them "
+    "and load a matching skill with load_skill before working on such a task."
 )
 
 
@@ -136,8 +142,9 @@ class McpService:
         kc, ip = self._current()
         names = kc.allowed_tools()
         self.record(kc=kc, event="list_tools", status="ok", ip=ip)
-        return [types.Tool(name=n, description=BY_NAME[n].description, inputSchema=BY_NAME[n].schema)
-                for n in names]
+        note = tools_exec.grants_note(kc)
+        return [types.Tool(name=n, description=BY_NAME[n].description + (note if BY_NAME[n].category == "code" else ""),
+                           inputSchema=BY_NAME[n].schema) for n in names]
 
     async def _call_tool(self, name: str, arguments: dict | None) -> list[types.TextContent]:
         kc, ip = self._current()

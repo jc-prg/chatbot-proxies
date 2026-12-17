@@ -9,7 +9,7 @@ RUN pip install -r requirements.txt
 COPY app ./app
 COPY static ./static
 COPY tests ./tests
-COPY guard_prompt.md tools_prompt.md unfinished_prompt.md ./
+COPY guard_prompt.md tools_prompt.md unfinished_prompt.md skills_prompt.md ./
 
 USER 1000:1000
 EXPOSE 8098

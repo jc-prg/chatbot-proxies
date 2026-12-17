@@ -14,10 +14,11 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from . import skills
 from .catalog import TOOLS
 from .config import Settings
 from .db import Database
-from .keys import (RightsError, default_rights, display_prefix, generate_key, hash_key, normalize_rights)
+from .keys import (KeyContext, RightsError, default_rights, display_prefix, generate_key, hash_key, normalize_rights)
 from .paths import Resolver, ToolError, is_excluded, split_rel
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -102,8 +103,8 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
     async def get_config(request: Request) -> Response:
         return JSONResponse({
             "config": settings.public_dict(),
-            "tools": [{"name": t.name, "category": t.category, "writes": t.writes, "description": t.description}
-                      for t in TOOLS],
+            "tools": [{"name": t.name, "category": t.category, "writes": t.writes, "skill": t.skill,
+                       "description": t.description} for t in TOOLS],
             "default_rights": default_rights(),
         })
 
@@ -198,6 +199,21 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
                        and not is_excluded(n, settings.exclude_names))
         return JSONResponse({"path": "/".join(parts), "dirs": names})
 
+    async def key_skills(request: Request) -> Response:
+        """Skills found in the key's roots, whether the key may use them, name conflicts and invalid skills."""
+        row = key_or_404(request.path_params["id"])
+        kc = KeyContext(id=row["id"], name=row["name"], prefix=row["prefix"], rights=row["rights"],
+                        settings=settings)
+        idx = skills.discover(kc)
+        return JSONResponse({
+            "enabled": kc.skills_enabled,
+            "skills": [{**s.public(), "location": s.location, "allowed": kc.skill_allowed(s.name)}
+                       for s in idx.skills.values()],
+            "conflicts": idx.conflicts,
+            "invalid": idx.invalid,
+            "warnings": skills.warnings(idx),
+        })
+
     async def index(request: Request) -> Response:
         return FileResponse(STATIC_DIR / "index.html")
 
@@ -210,6 +226,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
         Route("/api/keys/{id:int}", api(update_key), methods=["PATCH"]),
         Route("/api/keys/{id:int}", api(delete_key), methods=["DELETE"]),
         Route("/api/keys/{id:int}/rotate", api(rotate_key), methods=["POST"]),
+        Route("/api/keys/{id:int}/skills", api(key_skills), methods=["GET"]),
         Route("/api/logs", api(logs)),
         Route("/api/dirs", api(dirs)),
         Route("/", index),
