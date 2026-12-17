@@ -22,6 +22,8 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `mark_unfinished` | no | Ask the model to report an unfinished request (default `MARK_UNFINISHED`, `true`) |
 | `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
 | `skills` | no | Only with tools: `true` (default) = all skills the MCP key permits, `false` = no skills, or a list of skill names (see "Skills" below) |
+| `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files as `[name](workspace:path)` links). Default `false` (n8n output unchanged) |
+| `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
 Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
@@ -58,11 +60,21 @@ stream starts. Events:
 If the client disconnects, the run is cancelled and its Ollama slot freed. Ollama is called with streaming in this
 mode only; without `stream` nothing changes.
 
-New error codes: `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
+New error codes: `invalid_attachments`, `attachments_need_tools` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
 with `tools: false`), `skill_not_available` (a requested skill is not permitted for the MCP key, or the key has no skills) (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
 `mcp_key_missing` (400), `mcp_unauthorized` / `mcp_unreachable` / `mcp_error` (502).
 
-Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
+File endpoints for the test client (proxy key as for `/run`; MCP key in the header `X-MCP-Key`, else
+`MCP_ACCESS_KEY`). They reach the workspace only through the MCP tools, so the key's rights apply and every call is
+in the MCP access log:
+
+| Endpoint | Meaning |
+|---|---|
+| `GET /mcp/tools` | `{"tools": [...]}` – the tools the MCP key may use (the client offers uploads only with `write_file`) |
+| `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
+| `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
+
+Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
 connection), `GET /models` (now with `tools: true/false` = model supports tool calling), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): with "Live steps" (default on) it uses `stream` and shows a
 timeline per answer (model calls, thinking, interim text, tool calls with result excerpts; thinking and tool calls
@@ -86,7 +98,19 @@ whole conversation; "New session" clears it. The "Temperature" dropdown offers v
 kind of task it suits (e.g. 0.1 for code and tool use, 0.7 for general writing, 1.1 for creative writing); "model
 default" sends no `temperature`. The form is split into sections (Connection, Model, Tools & limits, Prompt,
 Session) that collapse and expand on a click on their header; a collapsed section shows a one-line summary of its
-values, and the open/closed state is kept across reloads. An (i) icon next to each key field explains on mouse-over where the key comes from
+values, and the open/closed state is kept across reloads. Images and files: the client sends `rich_output: true`. A ```` ```svg ```` block (or a fenced/unfenced block that starts
+with `<svg`) is shown as image (`<img>` with a data URL – no scripts, no external loads) with "Open" (the image alone
+in a new tab), "Download .svg" and a collapsible "Source"; a block that is still being written stays code. A
+`[label](workspace:path)` link becomes a download chip that fetches the file with `GET /file` (both keys) and saves
+it under its name; a linked `.svg` is also shown as a preview below the link (previews are reloaded after every
+request, as the model may have changed the file). "Attach files" in the Prompt section (or dropping files on the
+prompt) adds files, shown as removable chips with their size; on Send they are uploaded with `POST /upload` first
+(nothing is sent if an upload fails) and passed as `attachments`. The button is disabled, with the reason as tooltip
+and hint, unless `GET /mcp/tools` lists `write_file` for the MCP key (checked on page load and when a key changes),
+"MCP tools" is on and "Only these tools" (if set) contains `write_file`. The question in the chat shows the attached
+files as download chips; Retry/Proceed send the same uploaded files again, `history` names their paths, and the
+Markdown export lists them. Attached files that are not sent yet are not kept across reloads.
+An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
 from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
 (levels below the second start collapsed), and strings longer than one line are cut to one line and expand on click.
@@ -100,7 +124,8 @@ present, the model list is loaded automatically on page load.
 ## Tool loop
 
 1. System prompt = guard (`guard_prompt.md`) + tool rules (`tools_prompt.md`, only with tools) + skill rules and
-   index (`skills_prompt.md`, only with active skills) + completion report
+   index (`skills_prompt.md`, only with active skills) + chat output rules (`rich_output_prompt.md`, only with
+   `rich_output`) + completion report
    rule (`unfinished_prompt.md`, only with `mark_unfinished`) + the workflow
    prompt in `<n8n_systemprompt>` (closing tag defused) + reminder.
 2. Open an MCP session with the access key, list the permitted tools, convert them to Ollama function tools.

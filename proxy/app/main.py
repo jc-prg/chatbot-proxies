@@ -1,8 +1,9 @@
 """Ollama proxy for n8n with optional MCP tool use.
 
 Same API as ../proxy (POST /run, GET /health, /models, /models/check, GET / test client); new optional /run
-fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills. Always answers with JSON (with stream: NDJSON events,
-the last one carrying the normal JSON answer).
+fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills, rich_output, attachments. Always answers
+with JSON (with stream: NDJSON events, the last one carrying the normal JSON answer). For the test client also
+GET /mcp/tools, GET /file and POST /upload, which reach the workspace only through the MCP tools (files.py).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from . import files
 from .config import TIMEOUT_LIMIT, Config
 from .jsonfix import extract_json, format_answer
 from .mcp_bridge import McpBridge, McpTools, parse_arguments
@@ -66,14 +68,18 @@ def read_prompt(path, code: str) -> str:
 
 
 def build_system_prompt(guard: str, n8n_systemprompt: Optional[str], tools_section: Optional[str] = None,
-                        unfinished_section: Optional[str] = None, skills_section: Optional[str] = None) -> str:
-    """Guard first, then the tool rules (if tools are on), the skill index (if skills are active), the completion
-    report rule (if on), the workflow prompt fenced in, reminder at the end."""
+                        unfinished_section: Optional[str] = None, skills_section: Optional[str] = None,
+                        rich_output_section: Optional[str] = None) -> str:
+    """Guard first, then the tool rules (if tools are on), the skill index (if skills are active), the chat client
+    output rules (if rich_output), the completion report rule (if on), the workflow prompt fenced in, reminder at
+    the end."""
     parts = [guard]
     if tools_section:
         parts.append(tools_section)
     if skills_section:
         parts.append(skills_section)
+    if rich_output_section:
+        parts.append(rich_output_section)
     if unfinished_section:
         parts.append(unfinished_section)
     if n8n_systemprompt:
@@ -209,13 +215,19 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         skills = list(dict.fromkeys(skills))
     elif not isinstance(skills, bool):
         raise ProxyError(400, "invalid_skills", "'skills' must be true, false or a list of skill names")
+    attachments = files.parse_attachments(body.get("attachments"))
+    if attachments and tools is False:
+        raise ProxyError(400, "attachments_need_tools", "attachments need tools: set 'tools' to true or a list of tools")
+    prompt = prompt.strip()
+    if attachments:
+        prompt += "\n\n" + files.attachments_note(attachments)
     rounds = body.get("max_tool_rounds")
     if rounds is None:
         rounds = cfg.max_tool_rounds
     elif isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
         raise ProxyError(400, "invalid_max_tool_rounds", "'max_tool_rounds' must be a positive integer")
     return {
-        "prompt": prompt.strip(),
+        "prompt": prompt,
         "systemprompt": (sp.strip() or None) if sp else None,
         "model": model,
         "timeout": timeout,
@@ -229,6 +241,8 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         "max_tool_rounds": min(rounds, cfg.max_tool_rounds),
         "history": parse_history(body.get("history")),
         "stream": _bool_field(body, "stream"),
+        "rich_output": _bool_field(body, "rich_output"),
+        "attachments": attachments,
         "mark_unfinished": cfg.mark_unfinished if body.get("mark_unfinished") is None
         else _bool_field(body, "mark_unfinished"),
     }
@@ -251,10 +265,13 @@ class Runner:
                               if r["mark_unfinished"] else None)
         skill_rules = (read_prompt(self.cfg.skills_prompt_file, "skills_prompt_missing")
                        if r["tools"] and r["skills"] else None)
+        rich_section = (read_prompt(self.cfg.rich_output_prompt_file, "rich_output_prompt_missing")
+                        if r["rich_output"] else None)
 
         def messages_for(skill_state: Optional[SkillState]) -> list[dict]:
             section = skills_section(skill_rules, skill_state.offered) if skill_state and skill_state.offered else None
-            system = build_system_prompt(guard, r["systemprompt"], tools_section, unfinished_section, section)
+            system = build_system_prompt(guard, r["systemprompt"], tools_section, unfinished_section, section,
+                                         rich_section)
             return [{"role": "system", "content": system}, *r["history"], {"role": "user", "content": r["prompt"]}]
 
         async def start(skill_state: Optional[SkillState] = None) -> None:
@@ -284,6 +301,8 @@ class Runner:
             info = build_information(metas, r["model"], round((time.monotonic() - t0) * 1000))
             if r["history"]:
                 info["history_messages"] = len(r["history"])
+            if r["attachments"]:
+                info["attachments"] = [a["path"] for a in r["attachments"]]
             if r["mark_unfinished"]:
                 text, reason = split_unfinished(text)
                 info["request_not_finished"] = reason is not None
@@ -560,7 +579,8 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                         mcp_url=cfg.mcp_url, mcp_key_configured=bool(cfg.mcp_access_key),
                         skills_prompt=cfg.skills_prompt_file.is_file(),
                         tools_default=cfg.tools_default, max_tool_rounds=cfg.max_tool_rounds,
-                        default_timeout=cfg.default_timeout(), timeout_range=list(TIMEOUT_LIMIT))
+                        default_timeout=cfg.default_timeout(), timeout_range=list(TIMEOUT_LIMIT),
+                        file_max_bytes=cfg.file_max_bytes, upload_max_bytes=cfg.upload_max_bytes)
             if request.query_params.get("deep") == "1":
                 fresh = request.query_params.get("fresh") == "1"
                 data["ollama"] = await ollama.health(fresh)
@@ -595,6 +615,60 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         ollama.model_checks[model] = result
         return JSONResponse({"id": model, **result})
 
+    def mcp_key_of(request: Request) -> str:
+        key = request.headers.get("x-mcp-key", "").strip()
+        if len(key) > 200:
+            raise ProxyError(400, "invalid_mcp_key", "'X-MCP-Key' is too long")
+        return key or cfg.mcp_access_key
+
+    async def file_endpoint(request: Request, work) -> Response:
+        """Shared frame of /mcp/tools, /file and /upload: auth, MCP session, JSON errors."""
+        try:
+            if not authorized(request):
+                return unauthorized()
+            async with bridge.open(mcp_key_of(request)) as mcp:
+                return await work(mcp)
+        except ProxyError as e:
+            if e.status >= 500:
+                log.warning("%s failed: %s %s", request.url.path, e.code, e.message)
+            return err(e)
+        except Exception as e:  # noqa: BLE001
+            log.exception("unexpected error")
+            return err(ProxyError(500, "internal_error", str(e)))
+
+    async def mcp_tools(request: Request) -> Response:
+        async def work(mcp):
+            return JSONResponse({"tools": list(mcp.tools)})
+        return await file_endpoint(request, work)
+
+    async def get_file(request: Request) -> Response:
+        """A workspace file as download (read_file in chunks; the MCP server checks and logs every read)."""
+        async def work(mcp):
+            path = files.clean_path(request.query_params.get("path"))
+            data = await files.read_workspace_file(mcp, path, cfg.file_max_bytes)
+            return Response(data, media_type=files.media_type(path),
+                            headers={"Content-Disposition": files.content_disposition(path),
+                                     "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+                                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                                                                "img-src data:; sandbox"})
+        return await file_endpoint(request, work)
+
+    async def upload(request: Request) -> Response:
+        """Raw body → uploads/<time>-<name> in the workspace via write_file (needs a read_write MCP key)."""
+        async def work(mcp):
+            limit = cfg.upload_max_bytes
+            if int(request.headers.get("content-length") or 0) > limit:
+                raise ProxyError(413, "file_too_large", f"file is larger than the upload limit of {limit} bytes")
+            data = bytearray()
+            async for chunk in request.stream():
+                data += chunk
+                if len(data) > limit:
+                    raise ProxyError(413, "file_too_large", f"file is larger than the upload limit of {limit} bytes")
+            if not data:
+                raise ProxyError(400, "empty_file", "the uploaded file is empty")
+            return JSONResponse(await files.write_upload(mcp, request.query_params.get("name") or "file", bytes(data)))
+        return await file_endpoint(request, work)
+
     async def client(request: Request) -> Response:
         if cfg.client_file and cfg.client_file.is_file():
             return FileResponse(cfg.client_file, media_type="text/html; charset=utf-8")
@@ -609,10 +683,11 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
     middleware = []
     if cfg.cors_origins:
         middleware.append(Middleware(CORSMiddleware, allow_origins=cfg.cors_origins, allow_methods=["GET", "POST"],
-                                     allow_headers=["Content-Type", "X-API-Key", "Authorization"]))
+                                     allow_headers=["Content-Type", "X-API-Key", "X-MCP-Key", "Authorization"]))
     return Starlette(
         routes=[Route("/run", run, methods=["POST"]), Route("/health", health), Route("/models", models),
-                Route("/models/check", models_check),
+                Route("/models/check", models_check), Route("/mcp/tools", mcp_tools), Route("/file", get_file),
+                Route("/upload", upload, methods=["POST"]),
                 *[Route(p, client) for p in ("/", "/client", "/client.html")]],
         middleware=middleware, exception_handlers={404: not_found, 405: method_not_allowed})
 
@@ -630,6 +705,7 @@ def main() -> None:
         read_prompt(cfg.guard_prompt_file, "guard_prompt_missing")
         read_prompt(cfg.tools_prompt_file, "tools_prompt_missing")
         read_prompt(cfg.skills_prompt_file, "skills_prompt_missing")
+        read_prompt(cfg.rich_output_prompt_file, "rich_output_prompt_missing")
         if cfg.mark_unfinished:
             read_prompt(cfg.unfinished_prompt_file, "unfinished_prompt_missing")
     except ProxyError as e:

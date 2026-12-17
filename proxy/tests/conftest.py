@@ -93,10 +93,13 @@ class FakeTool:
 
 
 class FakeMcpTools:
-    def __init__(self, names, calls, skills=None):
+    CHUNK = 4   # bytes per read_file call, so downloads need several calls
+
+    def __init__(self, names, calls, skills=None, files=None):
         self.tools = {n: FakeTool(n) for n in names}
         self.calls = calls
         self.skills = skills or {"skills": []}
+        self.files = files if files is not None else {}
 
     def ollama_tools(self, names=None):
         from app.mcp_bridge import to_ollama_tool
@@ -113,6 +116,22 @@ class FakeMcpTools:
             return json.dumps({**sk, "files": [], "content_follows": "content"}) + "\n" + f"Instructions of {sk['name']}", True
         if name == "read_file" and args.get("path") == "missing.txt":
             return '{"error": "not found"}', False
+        if name == "read_file" and args.get("encoding") == "base64":
+            import base64
+            data = self.files.get(args["path"])
+            if data is None:
+                return f"not found: {args['path']}", False
+            off = args.get("offset", 0)
+            chunk = data[off:off + self.CHUNK]
+            meta = {"path": args["path"], "size": len(data), "offset": off, "length": len(chunk),
+                    "truncated": off + len(chunk) < len(data), "encoding": "base64", "content_follows": "content"}
+            return json.dumps(meta) + "\n" + base64.b64encode(chunk).decode(), True
+        if name == "write_file":
+            import base64
+            if args["path"] in self.files:
+                return f"already exists: {args['path']} (set overwrite=true to replace)", False
+            self.files[args["path"]] = base64.b64decode(args["content"])
+            return json.dumps({"path": args["path"], "size": len(self.files[args["path"]]), "written": True}), True
         return f"result of {name}({args.get('path', '')})", True
 
 
@@ -122,13 +141,14 @@ class FakeBridge:
         self.skills = skills
         self.calls: list = []
         self.keys: list = []
+        self.files: dict = {}
 
     @contextlib.asynccontextmanager
     async def open(self, access_key):
         if not access_key:
             raise ProxyError(400, "mcp_key_missing", "no key")
         self.keys.append(access_key)
-        yield FakeMcpTools(self.names, self.calls, self.skills)
+        yield FakeMcpTools(self.names, self.calls, self.skills, self.files)
 
     async def health(self, access_key):
         return {"ok": True}

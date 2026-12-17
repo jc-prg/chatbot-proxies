@@ -28,6 +28,13 @@
   the excludes. Skill text is still instructions for the model: whoever can write skill folders on the host
   controls part of the prompt. Keys with a `subdir` also see the skills at the workspace root – use a skill list
   if that is not wanted. Skill scripts run only in the `code-runner` sandbox and need `run_code` as well.
+- **Proxy file endpoints** (`/mcp/tools`, `/file`, `/upload`, used by the test client): they need the proxy key and
+  reach the workspace only through the MCP tools `read_file` / `write_file` with the MCP key of the request (or
+  `MCP_ACCESS_KEY`), so the key's rights, excludes and access log apply as for the model. Uploads go only to new
+  files in `uploads/` (sanitized name, never overwritten) and need a key that may use `write_file`. Downloads are
+  sent as `attachment` with `nosniff` and a sandbox CSP. The test client shows SVGs (from the answer or from the
+  workspace) only through `<img>`, which runs no scripts and loads no external resources; "Open" shows the image in
+  a new page as `<img>` too, never as a document of the proxy's origin.
 - **Containers** run as a non-root user (`RUN_UID`/`RUN_GID`).
 - **Code execution (`run_js`, `run_python`, skill scripts)**: opt-in per key (`run_code`, never part of "all
   tools") and only with a configured runner. Scripts run in the separate `code-runner` container (no database, no

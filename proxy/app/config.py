@@ -43,6 +43,7 @@ class Config:
     tools_prompt_file: Path = HERE / "tools_prompt.md"
     unfinished_prompt_file: Path = HERE / "unfinished_prompt.md"
     skills_prompt_file: Path = HERE / "skills_prompt.md"
+    rich_output_prompt_file: Path = HERE / "rich_output_prompt.md"
     mark_unfinished: bool = True
     client_file: Path | None = HERE / "static" / "client.html"
     cors_origins: list[str] = field(default_factory=list)
@@ -52,6 +53,8 @@ class Config:
     max_tool_rounds: int = 8
     max_tool_result_chars: int = 20000
     mcp_timeout: int = 120
+    file_max_bytes: int = 20_000_000      # /file downloads
+    upload_max_bytes: int = 5_000_000     # /upload (the MCP key's write limit applies too)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -73,6 +76,7 @@ class Config:
             tools_prompt_file=Path(os.environ.get("TOOLS_PROMPT_FILE") or HERE / "tools_prompt.md"),
             unfinished_prompt_file=Path(os.environ.get("UNFINISHED_PROMPT_FILE") or HERE / "unfinished_prompt.md"),
             skills_prompt_file=Path(os.environ.get("SKILLS_PROMPT_FILE") or HERE / "skills_prompt.md"),
+            rich_output_prompt_file=Path(os.environ.get("RICH_OUTPUT_PROMPT_FILE") or HERE / "rich_output_prompt.md"),
             mark_unfinished=_bool("MARK_UNFINISHED", True),
             client_file=(Path(client) if client else None) if client is not None else HERE / "static" / "client.html",
             cors_origins=_list("CORS_ORIGINS"),
@@ -82,6 +86,8 @@ class Config:
             max_tool_rounds=max(1, _int("MAX_TOOL_ROUNDS", 8)),
             max_tool_result_chars=_int("MAX_TOOL_RESULT_CHARS", 20000),
             mcp_timeout=_int("MCP_TIMEOUT", 120),
+            file_max_bytes=_int("PROXY_FILE_MAX_BYTES", 20_000_000),
+            upload_max_bytes=_int("PROXY_UPLOAD_MAX_BYTES", 5_000_000),
         )
 
     def default_timeout(self) -> int:

@@ -1,3 +1,5 @@
+import re
+
 import pytest
 import json
 
@@ -353,3 +355,97 @@ def test_warning_when_skills_requested_but_key_has_none(client, cfg, ollama):
     empty = TestClient(build_app(cfg, bridge=FakeBridge(SKILL_KEY_TOOLS, {"skills": []})))
     data = empty.post("/run", json={"prompt": "x", "tools": True, "skills": True}, headers=H).json()
     assert "no skills were found" in data["information"]["skills"]["warnings"][0]
+
+
+# ---------------------------------------------------------------------------- rich output and file transfer
+
+def test_rich_output_adds_prompt_section_only_when_asked(client, ollama):
+    client.post("/run", json={"prompt": "hi"}, headers=H)
+    client.post("/run", json={"prompt": "hi", "rich_output": True}, headers=H)
+    plain, rich = (r["messages"][0]["content"] for r in ollama.requests)
+    assert "```svg" not in plain and "workspace:" not in plain
+    assert "```svg" in rich and "(workspace:" in rich
+
+
+def test_mcp_tools_endpoint(client, bridge):
+    assert client.get("/mcp/tools").status_code == 401
+    r = client.get("/mcp/tools", headers={**H, "X-MCP-Key": "mcpk_other"})
+    assert r.json() == {"tools": ["list_dir", "read_file"]}
+    assert bridge.keys == ["mcpk_other"]
+    client.get("/mcp/tools", headers=H)
+    assert bridge.keys[-1] == "mcpk_default"
+
+
+def test_file_download_reads_in_chunks(client, bridge):
+    bridge.files["docs/report v1.md"] = b"# Report\nhello world\n"
+    assert client.get("/file?path=docs/report.md").status_code == 401
+    r = client.get("/file", params={"path": "docs/report v1.md"}, headers=H)
+    assert r.status_code == 200 and r.content == b"# Report\nhello world\n"
+    assert r.headers["content-type"].startswith("text/markdown")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert 'filename="report_v1.md"' in r.headers["content-disposition"]
+    assert "filename*=UTF-8''report%20v1.md" in r.headers["content-disposition"]
+    reads = [a for n, a in bridge.calls if n == "read_file"]
+    assert [a["offset"] for a in reads] == list(range(0, 21, 4))
+    assert all(a["encoding"] == "base64" for a in reads)
+
+
+@pytest.mark.parametrize("path,status,code", [("nope.txt", 404, "file_not_found"), ("../etc/passwd", 400, "invalid_path"),
+                                               ("/abs", 400, "invalid_path"), ("", 400, "invalid_path")])
+def test_file_download_errors(client, path, status, code):
+    r = client.get("/file", params={"path": path}, headers=H)
+    assert (r.status_code, r.json()["code"]) == (status, code)
+
+
+def test_file_download_size_limit(cfg, bridge):
+    cfg.file_max_bytes = 10
+    bridge.files["big.bin"] = b"x" * 11
+    r = TestClient(build_app(cfg, bridge=bridge)).get("/file?path=big.bin", headers=H)
+    assert (r.status_code, r.json()["code"]) == (413, "file_too_large")
+
+
+def test_upload_writes_into_uploads(cfg):
+    bridge = FakeBridge(names=("list_dir", "read_file", "write_file"))
+    client = TestClient(build_app(cfg, bridge=bridge))
+    assert client.post("/upload?name=a.txt", content=b"x").status_code == 401
+    r = client.post("/upload", params={"name": "../../My Data (1).csv"}, content=b"a,b\n1,2\n", headers=H)
+    data = r.json()
+    assert r.status_code == 200, data
+    assert re.fullmatch(r"uploads/\d{8}-\d{6}-My_Data_1_\.csv", data["path"])
+    assert data["size"] == 8 and bridge.files[data["path"]] == b"a,b\n1,2\n"
+    r = client.post("/upload?name=e.txt", content=b"", headers=H)
+    assert r.json()["code"] == "empty_file"
+    cfg.upload_max_bytes = 4
+    r = client.post("/upload?name=big.txt", content=b"12345", headers=H)
+    assert (r.status_code, r.json()["code"]) == (413, "file_too_large")
+
+
+def test_upload_needs_write_file(client):
+    r = client.post("/upload?name=a.txt", content=b"x", headers=H)
+    assert (r.status_code, r.json()["code"]) == (403, "upload_not_permitted")
+
+
+def test_attachments_are_named_in_the_prompt(client, ollama):
+    att = [{"path": "uploads/20261217-101010-data.csv", "name": "data.csv", "size": 8}]
+    r = client.post("/run", json={"prompt": "summarize", "tools": True, "attachments": att}, headers=H)
+    assert r.status_code == 200
+    assert r.json()["information"]["attachments"] == ["uploads/20261217-101010-data.csv"]
+    user = ollama.requests[0]["messages"][-1]["content"]
+    assert user.startswith("summarize\n\nAttached files")
+    assert "- uploads/20261217-101010-data.csv (data.csv, 8 bytes)" in user
+
+
+@pytest.mark.parametrize("att,code", [
+    ([{"path": "notes/a.txt"}], "invalid_attachments"),
+    ([{"path": "uploads/../secret"}], "invalid_attachments"),
+    ("uploads/a", "invalid_attachments"),
+    ([{"path": f"uploads/{i}"} for i in range(11)], "invalid_attachments"),
+])
+def test_attachment_validation(client, att, code):
+    r = client.post("/run", json={"prompt": "x", "tools": True, "attachments": att}, headers=H)
+    assert (r.status_code, r.json()["code"]) == (400, code)
+
+
+def test_attachments_need_tools(client):
+    r = client.post("/run", json={"prompt": "x", "tools": False, "attachments": [{"path": "uploads/a"}]}, headers=H)
+    assert r.json()["code"] == "attachments_need_tools"

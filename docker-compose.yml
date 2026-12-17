@@ -93,10 +93,13 @@ services:
       MAX_TOOL_RESULT_CHARS: ${MAX_TOOL_RESULT_CHARS:-20000}
       MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
       MARK_UNFINISHED: ${MARK_UNFINISHED:-true}
+      PROXY_FILE_MAX_BYTES: ${PROXY_FILE_MAX_BYTES:-20000000}
+      PROXY_UPLOAD_MAX_BYTES: ${PROXY_UPLOAD_MAX_BYTES:-5000000}
     # optional: mount your own prompts
     #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro
     #   - ./prompts/skills_prompt.md:/srv/skills_prompt.md:ro
+    #   - ./prompts/rich_output_prompt.md:/srv/rich_output_prompt.md:ro
     ports:
       - "${PROXY_BIND:-0.0.0.0}:${PROXY_PUBLISHED_PORT:-8098}:8098"
     extra_hosts:

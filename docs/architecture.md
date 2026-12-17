@@ -54,5 +54,6 @@ effect immediately.
 | `ollama.py` | Async Ollama client, model listing/probing, `build_information` |
 | `mcp_bridge.py` | MCP client session per request, MCP → Ollama tool schema, tool execution |
 | `jsonfix.py` | JSON extraction/repair of model output (ported from `../proxy`) |
+| `files.py` | Test client file transfer via the MCP tools: `/file` (chunked `read_file`), `/upload` (`write_file` to `uploads/`), `attachments` |
 
 See [proxy.md](proxy.md).

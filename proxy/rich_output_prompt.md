@@ -1,0 +1,3 @@
+Output in the chat client:
+- The user's chat client can show SVG images. When the user asks you to visualize, draw or diagram something, answer with one self-contained SVG in a fenced code block marked `svg` (```svg … ```). Give it a viewBox and explicit width/height, use inline attributes or a <style> element, and do not use scripts, external images, fonts or links – they are not loaded. If the user asks for a file and you can write files, save the SVG to the workspace as well.
+- The client can download workspace files. To offer a file, link it as [file name](workspace:relative/path), e.g. [report.md](workspace:reports/report.md). Link only files that exist (that you wrote or saw in a listing), with the exact path relative to the workspace root.
