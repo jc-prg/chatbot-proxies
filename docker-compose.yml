@@ -25,6 +25,7 @@ services:
       RUN_MAX_TIMEOUT: ${RUN_MAX_TIMEOUT:-120}
       RUN_MAX_FILES: ${RUN_MAX_FILES:-5000}
       RUN_MAX_BYTES: ${RUN_MAX_BYTES:-100000000}
+      UPSTREAM_TOOLS_TTL: ${UPSTREAM_TOOLS_TTL:-300}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
       - ./data:/data

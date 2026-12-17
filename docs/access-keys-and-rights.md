@@ -33,10 +33,11 @@ docker compose exec mcp-server python -m app.cli list-keys
 | `run_local_network` | `false` | Scripts may reach private addresses (LAN, Docker host) – never the MCP stack itself |
 | `run_internet` | `false` | Scripts may reach public addresses |
 | `skills` | `false` | Skills (see [mcp-tools.md](mcp-tools.md#skills)): `false` = off, `true` = all skills found for the key (also future ones), or a list of skill names. Never implied by `tools: null` |
+| `mcp_servers` | `[]` | Names of other MCP servers (see [mcp-tools.md](mcp-tools.md#other-mcp-servers)) whose tools the key may use. Never implied by `tools: null`; `mode`, `tools`, `subdir` and the limits do **not** apply to them – the server's stored credentials decide what is allowed |
 
 Allowed tools = in `tools` (or all) AND (not a write tool OR effective mode is `read_write`) AND (not a code tool
 OR (`run_code` AND the runner is configured)) AND (not a skill tool OR `skills` is not `false`).
-Rights changes take effect with the next request.
+Plus the tools of every enabled server in `mcp_servers`. Rights changes take effect with the next request.
 
 ## Admin API
 
@@ -54,5 +55,10 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 | `GET /api/logs` | Filters: `key_id` (or `none` = unauthenticated), `status` (`ok`/`denied`/`error`/`failed`), `tool`, `since`, `limit` (≤500), `offset` |
 | `GET /api/keys/{id}/skills` | Skills found for the key's roots: `{enabled, skills: [{name, description, origin, location, allowed, allowed_tools?}], conflicts: [{name, used, shadowed}], invalid: [{location, error}], warnings}` |
 | `GET /api/dirs?path=` | Subdirectories of a workspace path (for the subdir picker) |
+| `GET /api/mcp-servers` | Other MCP servers: `{servers: [{name, description, url, headers: [{name, set, env}], enabled, timeout, keys: [{id, name}], …}]}` – header values are never returned |
+| `POST /api/mcp-servers` | `{name, url, description?, headers?: [{name, value}], enabled?, timeout?}`; `name`: 1–30 of `a-z 0-9 -`, starting with a letter (409 if taken) |
+| `PATCH /api/mcp-servers/{name}` | Any field but `name`; `headers` replaces the list, a header with `value: null` keeps its stored value |
+| `DELETE /api/mcp-servers/{name}` | Delete; the server is removed from the `mcp_servers` right of all keys |
+| `POST /api/mcp-servers/{name}/test` | Connect and list the tools now: `{ok, server_info, duration_ms, tools: [{name, description, read_only, exposed_as}]}` or `{ok: false, error}` |
 
 `expires_at` / `since` accept a unix timestamp or an ISO date.

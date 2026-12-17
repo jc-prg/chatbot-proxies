@@ -11,6 +11,7 @@
   <h1>MCP Workspace <span class="muted">Admin</span></h1>
   <nav id="nav" hidden>
     <button data-view="keys" class="tab active">Access keys</button>
+    <button data-view="servers" class="tab">MCP servers</button>
     <button data-view="logs" class="tab">Logs</button>
     <button data-view="config" class="tab">Server config</button>
     <button id="logout" class="link">Log out</button>
@@ -101,6 +102,13 @@
         <div id="f-skills-found" class="tools"></div>
         <div id="f-skills-warn" class="card notice small" hidden></div>
       </fieldset>
+      <fieldset>
+        <legend>Other MCP servers</legend>
+        <p class="muted small">Tools of the selected servers are offered as <code>&lt;server&gt;__&lt;tool&gt;</code>. What is allowed
+          there is decided by the credentials stored for the server (tab “MCP servers”) – the mode, tool list and subdirectory of this
+          key do not apply. Never included in “all tools”.</p>
+        <div id="f-servers" class="tools"></div>
+      </fieldset>
       <div class="cols">
         <label>Extra excluded names (one per line, wildcards allowed)<textarea id="f-excludes" rows="3" placeholder="*.key&#10;secrets"></textarea></label>
         <label>URL host allow list (empty = all public hosts)<textarea id="f-urlallow" rows="3" placeholder="example.com&#10;*.wikipedia.org"></textarea></label>
@@ -121,6 +129,46 @@
           <button type="button" id="edit-rotate">Rotate key</button>
           <button type="button" id="edit-delete" class="danger">Delete key</button>
         </span>
+      </div>
+    </form>
+  </section>
+
+  <!-- upstream MCP servers -->
+  <section id="view-servers" hidden>
+    <div class="toolbar">
+      <h2>Other MCP servers</h2>
+      <button id="new-server" class="primary">New MCP server</button>
+    </div>
+    <p class="muted small">MCP servers (Streamable HTTP) whose tools this server passes on, as <code>&lt;server&gt;__&lt;tool&gt;</code>, to the
+      access keys you enable for them. The server and the credentials stored here decide what is allowed.</p>
+    <table class="grid">
+      <thead><tr><th>Name</th><th>URL</th><th>Headers</th><th>Status</th><th>Keys</th><th></th></tr></thead>
+      <tbody id="servers-body"></tbody>
+    </table>
+    <div id="server-test" class="card" hidden></div>
+  </section>
+
+  <!-- upstream server editor -->
+  <section id="view-server-edit" class="card" hidden>
+    <h2 id="s-title">New MCP server</h2>
+    <form id="server-form">
+      <div class="cols">
+        <label>Name (lowercase letters, digits, “-”; prefix of the tool names) <input id="s-name" required maxlength="30" pattern="[a-z][a-z0-9-]*" placeholder="kanban"></label>
+        <label>Timeout (s) <input id="s-timeout" type="number" min="1" max="600" value="60"></label>
+        <label class="check"><input type="checkbox" id="s-enabled" checked> Enabled</label>
+      </div>
+      <label>URL (Streamable HTTP endpoint) <input id="s-url" required placeholder="http://192.168.1.26:3000/api/mcp"></label>
+      <label>Description <input id="s-description" maxlength="500"></label>
+      <fieldset>
+        <legend>Headers <span class="muted small">e.g. <code>Authorization</code> = <code>Bearer &lt;access key&gt;</code>; values are stored in the
+          database and never shown again – write <code>${VARIABLE}</code> to read the value from the server's environment instead</span></legend>
+        <div id="s-headers"></div>
+        <button type="button" id="s-add-header">Add header</button>
+      </fieldset>
+      <p id="s-error" class="error"></p>
+      <div class="toolbar">
+        <span><button type="submit" class="primary">Save</button> <button type="button" id="s-cancel">Cancel</button></span>
+        <span id="s-danger" hidden><button type="button" id="s-delete" class="danger">Delete MCP server</button></span>
       </div>
     </form>
   </section>

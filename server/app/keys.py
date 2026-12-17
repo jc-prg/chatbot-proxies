@@ -17,6 +17,7 @@ from .paths import ALWAYS_EXCLUDED
 
 KEY_PREFIX = "mcpk_"
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+MCP_SERVER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,29}$")   # same as upstream.NAME_RE
 DISPLAY_PREFIX_LEN = len(KEY_PREFIX) + 6
 
 
@@ -53,6 +54,9 @@ def default_rights() -> dict:
         "run_workspace": False,     # key root mounted live at /workspace (read-write only in read_write mode)
         "run_local_network": False, # private address ranges (LAN, Docker host) – never the MCP stack itself
         "run_internet": False,      # public addresses
+        # upstream MCP servers (names, see upstream.py) whose tools the key may use – never included in "all
+        # tools"; the server's own credentials decide what is allowed there (mode, tools, subdir do not apply)
+        "mcp_servers": [],
     }
 
 
@@ -108,6 +112,11 @@ def normalize_rights(raw: Any) -> dict:
         if not isinstance(r[f], bool):
             raise RightsError(f"'{f}' must be true or false")
     r["skills"] = _skills_right(r["skills"])
+    servers = _str_list(r["mcp_servers"], "mcp_servers")
+    bad = [n for n in servers if not MCP_SERVER_NAME_RE.fullmatch(n)]
+    if bad:
+        raise RightsError(f"invalid MCP server names: {', '.join(bad)}")
+    r["mcp_servers"] = sorted(set(servers))
     return r
 
 

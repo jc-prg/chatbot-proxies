@@ -57,6 +57,8 @@ class Settings:
     run_max_timeout: int = 120
     run_max_files: int = 5000
     run_max_bytes: int = 100_000_000
+    # other MCP servers (admin-defined): how long their tool lists are cached
+    upstream_tools_ttl: int = 300
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -86,6 +88,7 @@ class Settings:
             run_max_timeout=_int("RUN_MAX_TIMEOUT", 120),
             run_max_files=_int("RUN_MAX_FILES", 5000),
             run_max_bytes=_int("RUN_MAX_BYTES", 100_000_000),
+            upstream_tools_ttl=_int("UPSTREAM_TOOLS_TTL", 300),
         )
 
     @property
@@ -109,5 +112,6 @@ class Settings:
             "runner_enabled": self.runner_enabled,
             "run_timeout": self.run_timeout,
             "run_max_timeout": self.run_max_timeout,
+            "upstream_tools_ttl": self.upstream_tools_ttl,
             "mcp_port": self.mcp_port,
         }

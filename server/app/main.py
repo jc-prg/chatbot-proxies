@@ -60,7 +60,7 @@ async def serve(settings: Settings) -> None:
     db = Database(settings.db_path)
     service = McpService(settings, db)
     mcp_app = build_mcp_app(service)
-    admin_app = build_admin_app(settings, db)
+    admin_app = build_admin_app(settings, db, upstreams=service.upstreams)
     servers = [
         uvicorn.Server(uvicorn.Config(mcp_app, host=settings.mcp_host, port=settings.mcp_port,
                                       log_level="warning", proxy_headers=False)),

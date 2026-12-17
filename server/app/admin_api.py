@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -14,7 +15,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import skills
+from . import skills, upstream
 from .catalog import TOOLS
 from .config import Settings
 from .db import Database
@@ -54,7 +55,16 @@ def _int_param(request: Request, name: str, default: Optional[int] = None) -> Op
         raise ApiError(400, f"'{name}' must be an integer")
 
 
-def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlette:
+def build_admin_app(settings: Settings, db: Database, lifespan=None,
+                    upstreams: Optional[upstream.Upstreams] = None) -> Starlette:
+    # shared with the MCP service, so changes here reset its cached tool lists
+    upstreams = upstreams or upstream.Upstreams(db, settings.upstream_tools_ttl)
+
+    def check_servers(rights: dict) -> None:
+        known = {s["name"] for s in db.list_mcp_servers()}
+        missing = [n for n in rights.get("mcp_servers") or [] if n not in known]
+        if missing:
+            raise ApiError(400, f"unknown MCP servers: {', '.join(missing)}")
 
     def check_subdir(subdir: str, extra_excludes: list[str]) -> None:
         try:
@@ -76,7 +86,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
                 return await handler(request)
             except ApiError as e:
                 return JSONResponse({"error": e.message}, status_code=e.status)
-            except RightsError as e:
+            except (RightsError, upstream.ServerError) as e:
                 return JSONResponse({"error": str(e)}, status_code=400)
         return wrapped
 
@@ -118,6 +128,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
             raise ApiError(400, "'name' is required")
         rights = normalize_rights(data.get("rights"))
         check_subdir(rights["subdir"], rights["extra_excludes"])
+        check_servers(rights)
         key = generate_key()
         key_id = db.insert_key(name=name, description=str(data.get("description") or ""),
                                prefix=display_prefix(key), key_hash=hash_key(key), rights=rights,
@@ -151,6 +162,8 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
                 raise ApiError(400, "'rights' must be an object")
             rights = normalize_rights({**current["rights"], **data["rights"]})
             check_subdir(rights["subdir"], rights["extra_excludes"])
+            if "mcp_servers" in data["rights"]:
+                check_servers(rights)
             fields["rights"] = rights
         db.update_key(key_id, **fields)
         return JSONResponse({"key": db.get_key(key_id)})
@@ -214,6 +227,57 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
             "warnings": skills.warnings(idx),
         })
 
+    # ------------------------------------------------------------------ upstream MCP servers
+
+    def server_or_404(name: str) -> dict:
+        row = db.get_mcp_server(name)
+        if row is None:
+            raise ApiError(404, "MCP server not found")
+        return row
+
+    def server_out(row: dict) -> dict:
+        keys = [{"id": k["id"], "name": k["name"]} for k in db.list_keys()
+                if row["name"] in (k["rights"].get("mcp_servers") or [])]
+        return {**upstream.public_server(row), "keys": keys}
+
+    async def list_servers(request: Request) -> Response:
+        return JSONResponse({"servers": [server_out(r) for r in db.list_mcp_servers()]})
+
+    async def create_server(request: Request) -> Response:
+        s = upstream.normalize_server(await body(request))
+        if db.get_mcp_server(s["name"]):
+            raise ApiError(409, f"an MCP server named '{s['name']}' already exists")
+        db.insert_mcp_server(s)
+        upstreams.invalidate(s["name"])
+        return JSONResponse({"server": server_out(server_or_404(s["name"]))}, status_code=201)
+
+    async def update_server(request: Request) -> Response:
+        current = server_or_404(request.path_params["name"])
+        s = upstream.normalize_server(await body(request), current)
+        db.update_mcp_server(s)
+        upstreams.invalidate(s["name"])
+        return JSONResponse({"server": server_out(server_or_404(s["name"]))})
+
+    async def delete_server(request: Request) -> Response:
+        name = request.path_params["name"]
+        if not db.delete_mcp_server(name):
+            raise ApiError(404, "MCP server not found")
+        upstreams.invalidate(name)
+        return JSONResponse({"deleted": True})
+
+    async def test_server(request: Request) -> Response:
+        """Connect now and list the tools (also refreshes the cache the MCP endpoint uses)."""
+        row = server_or_404(request.path_params["name"])
+        t0 = time.monotonic()
+        lst = await upstreams.listing(row, fresh=True)
+        ms = round((time.monotonic() - t0) * 1000)
+        if lst.error:
+            return JSONResponse({"ok": False, "error": lst.error, "duration_ms": ms})
+        exposed = [upstream.Upstreams.exposed(row["name"], t) for t in lst.tools]
+        return JSONResponse({"ok": True, "server_info": lst.server_info, "duration_ms": ms,
+                             "tools": [{**d, "exposed_as": e.name if e else None}
+                                       for d, e in zip(upstream.tool_summary(lst.tools), exposed)]})
+
     async def index(request: Request) -> Response:
         return FileResponse(STATIC_DIR / "index.html")
 
@@ -227,6 +291,11 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None) -> Starlett
         Route("/api/keys/{id:int}", api(delete_key), methods=["DELETE"]),
         Route("/api/keys/{id:int}/rotate", api(rotate_key), methods=["POST"]),
         Route("/api/keys/{id:int}/skills", api(key_skills), methods=["GET"]),
+        Route("/api/mcp-servers", api(list_servers), methods=["GET"]),
+        Route("/api/mcp-servers", api(create_server), methods=["POST"]),
+        Route("/api/mcp-servers/{name}", api(update_server), methods=["PATCH"]),
+        Route("/api/mcp-servers/{name}", api(delete_server), methods=["DELETE"]),
+        Route("/api/mcp-servers/{name}/test", api(test_server), methods=["POST"]),
         Route("/api/logs", api(logs)),
         Route("/api/dirs", api(dirs)),
         Route("/", index),

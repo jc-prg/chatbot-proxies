@@ -37,6 +37,17 @@ CREATE TABLE IF NOT EXISTS access_log (
     bytes       INTEGER,
     client_ip   TEXT
 );
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL,
+    headers     TEXT NOT NULL DEFAULT '{}',
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    timeout     INTEGER NOT NULL DEFAULT 60,
+    created_at  REAL NOT NULL,
+    updated_at  REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_log_key_ts ON access_log(key_id, ts);
 CREATE INDEX IF NOT EXISTS idx_log_ts ON access_log(ts);
 """
@@ -124,6 +135,45 @@ class Database:
 
     def delete_key(self, key_id: int) -> bool:
         return self._exec("DELETE FROM keys WHERE id = ?", (key_id,)).rowcount > 0
+
+    # ------------------------------------------------------------------ upstream MCP servers
+
+    @staticmethod
+    def _server_row(row: dict) -> dict:
+        row = dict(row)
+        row["enabled"] = bool(row["enabled"])
+        row["headers"] = json.loads(row["headers"] or "{}")
+        return row
+
+    def list_mcp_servers(self) -> list[dict]:
+        return [self._server_row(r) for r in self._all("SELECT * FROM mcp_servers ORDER BY name")]
+
+    def get_mcp_server(self, name: str) -> Optional[dict]:
+        rows = self._all("SELECT * FROM mcp_servers WHERE name = ?", (name,))
+        return self._server_row(rows[0]) if rows else None
+
+    def insert_mcp_server(self, s: dict) -> None:
+        now = time.time()
+        self._exec("INSERT INTO mcp_servers (name, description, url, headers, enabled, timeout, created_at, updated_at)"
+                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   (s["name"], s["description"], s["url"], json.dumps(s["headers"]), int(s["enabled"]),
+                    s["timeout"], now, now))
+
+    def update_mcp_server(self, s: dict) -> None:
+        self._exec("UPDATE mcp_servers SET description = ?, url = ?, headers = ?, enabled = ?, timeout = ?,"
+                   " updated_at = ? WHERE name = ?",
+                   (s["description"], s["url"], json.dumps(s["headers"]), int(s["enabled"]), s["timeout"],
+                    time.time(), s["name"]))
+
+    def delete_mcp_server(self, name: str) -> bool:
+        """Deletes the server and removes it from the 'mcp_servers' right of all keys."""
+        if self._exec("DELETE FROM mcp_servers WHERE name = ?", (name,)).rowcount == 0:
+            return False
+        for k in self.list_keys():
+            granted = k["rights"].get("mcp_servers") or []
+            if name in granted:
+                self.update_key(k["id"], rights={**k["rights"], "mcp_servers": [n for n in granted if n != name]})
+        return True
 
     # ------------------------------------------------------------------ access log
 

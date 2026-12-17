@@ -9,6 +9,7 @@
                        │
  other MCP clients ───▶ mcp-server (:8765/mcp) ──▶ /workspace (bind mount of WORKSPACE_DIR)
                        │                       ├─▶ internet (fetch / download)
+                       │                       ├─▶ other MCP servers (admin-defined, Streamable HTTP)
                        │                       └─▶ code-runner (:8790, internal network) ── one sandbox per run:
                        │                             data/runs/<id> copy, optional live key root, optional network
  browser ─────────────▶ mcp-server admin (:8766) ──▶ SQLite /data/mcp.sqlite3 (keys, access log)
@@ -33,6 +34,7 @@ Three containers (`docker-compose.yml`):
 | `catalog.py` | Single source of truth for tools: name, category, write flag, description, JSON schema |
 | `paths.py` | `Resolver`: the only way tools turn a relative path into a file system path (excludes, symlinks, containment); `Resolver.for_skills` for skill folders |
 | `tools_fs.py`, `tools_web.py`, `tools_exec.py`, `tools_skills.py` | Tool implementations (sync, run in worker threads); `tools_exec.py` copies the files for `run_js`/`run_python`, sends the key's grants and calls `code-runner`; `tools_skills.py` = skill tools |
+| `upstream.py` | Other MCP servers defined by the admin: definitions, cached tool lists, forwarded calls (tools `<server>__<tool>` for keys with `mcp_servers`) |
 | `skills.py` | Skill discovery in `.claude/skills` / `.skills` of the key root and workspace root, frontmatter parsing, precedence and conflicts |
 | `mcp_app.py` | MCP low-level server + `StreamableHTTPSessionManager` (stateless, JSON responses); ASGI auth wrapper; `_call_tool` = rights check → schema validation → execution → access log |
 | `admin_api.py` | Admin REST API and static frontend (`server/static/`) |

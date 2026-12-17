@@ -65,6 +65,29 @@ result (e.g. failing tests), not a tool error. Script output is never logged; th
 duration and output size. The tool's own status is an error only if it could not run (runner busy/unreachable,
 root too large, not a script, network rules unavailable).
 
+## Other MCP servers
+
+The admin can define other MCP servers (tab "MCP servers" in the admin frontend, or the admin API): a name, the
+Streamable HTTP URL and headers such as `Authorization: Bearer <access key>` – e.g. a Kanban server at
+`http://192.168.1.26:3000/api/mcp`. A key gets access to a server as a whole with the right `mcp_servers`; its tools
+then appear in `tools/list` as `<server>__<tool>` (e.g. `kanban__list_boards`), with the description prefixed by
+`[MCP server '<name>']`. Tool names longer than 64 characters in total are not offered.
+
+- **Rights**: what is allowed on the other server is decided by that server and the credentials stored for it.
+  The key's `mode`, `tools`, `subdir`, limits and `SERVER_MODE` do not apply; use different server entries (with
+  different credentials) for different rights.
+- **Calls** run through `_call_tool` like all tools: grant check, validation against the other server's input
+  schema, forwarded call (one stateless MCP session per call, the server's timeout), access log entry with the
+  prefixed tool name and arguments. Results (text, images, …) are passed on unchanged; an error result of the other
+  server is an error here too.
+- **Tool lists** are cached for `UPSTREAM_TOOLS_TTL` seconds. A server that cannot be reached does not break
+  `tools/list` (its tools are missing; the error is in the `list_tools` log entry); calling one of its tools reports
+  the error. Disabling a server hides its tools immediately.
+- **Transport**: Streamable HTTP only (servers that only speak stdio or the old SSE transport cannot be added).
+  Private addresses are allowed (the admin defines the URL); `ALLOW_PRIVATE_URLS` does not apply.
+- **Secrets**: header values are stored in the database (`/data`) and never shown again. A value `${VAR}` is read
+  from the mcp-server's environment at call time instead (add the variable to the `mcp-server` service).
+
 ## Skills
 
 Claude-Code-style skills: a folder with a `SKILL.md` (plus optional supporting files and scripts) in one of

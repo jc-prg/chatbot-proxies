@@ -17,6 +17,7 @@ docker compose run --rm --no-deps -e RUNNER_NET_TESTS=1 -v "$PWD/runner:/app" co
 - English everywhere (code, comments, docs, UI, log/error messages).
 - Every file system access of a tool goes through `server/app/paths.py` (`Resolver.resolve`); never build paths otherwise.
 - Every tool is declared in `server/app/catalog.py`, implemented in `tools_fs.py`/`tools_web.py`/`tools_exec.py`/`tools_skills.py`, and runs only via
-  `McpService._call_tool` (rights check, validation, access log). Never log file contents.
+  `McpService._call_tool` (rights check, validation, access log). Never log file contents. Only exception: tools of
+  admin-defined other MCP servers (`upstream.py`, named `<server>__<tool>`) – they also run only via `_call_tool`.
 - The proxy's `/run` API must stay compatible with `../proxy` (new fields only optional).
 - Update the matching file in `docs/` when behavior or configuration changes.

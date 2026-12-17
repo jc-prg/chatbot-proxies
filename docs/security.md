@@ -39,6 +39,13 @@
   `read_file` with the request's MCP key (rights, excludes and access log apply), checked by their magic bytes
   (PNG, JPEG, WebP) and limited in size and number. Text inside an image can carry instructions like any tool
   output; the proxy tells the model that it is data, but the key's rights remain the real protection.
+- **Other MCP servers** (admin-defined, right `mcp_servers`): calls are forwarded with the credentials stored for
+  the server, so every key with the grant acts with those rights – the key's mode, tool list, subdir and limits
+  do not restrict them. Grant them only where that is intended, and give the stored credentials the least rights
+  needed. Header values are stored in SQLite (`/data`, readable by whoever can read the data directory) and never
+  returned by the admin API; prefer `${VAR}` references to environment variables. Their tool results are untrusted
+  data like any tool output (prompt injection). Their URLs may point to private addresses (admin-defined; not
+  subject to the SSRF checks of the web tools).
 - **Containers** run as a non-root user (`RUN_UID`/`RUN_GID`).
 - **Code execution (`run_js`, `run_python`, skill scripts)**: opt-in per key (`run_code`, never part of "all
   tools") and only with a configured runner. Scripts run in the separate `code-runner` container (no database, no

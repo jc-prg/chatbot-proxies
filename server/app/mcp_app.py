@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import tools_exec, tools_fs, tools_skills, tools_web
+from . import tools_exec, tools_fs, tools_skills, tools_web, upstream
 from .catalog import BY_NAME
 from .config import Settings
 from .db import Database
@@ -62,7 +62,8 @@ SERVER_INSTRUCTIONS = (
     "File and web access to one workspace directory. All paths are relative to the workspace root. "
     "Some names are excluded and behave as if they did not exist. Only the listed tools are permitted "
     "for your access key. If list_skills is listed, skills (reusable task instructions) are available: list them "
-    "and load a matching skill with load_skill before working on such a task."
+    "and load a matching skill with load_skill before working on such a task. Tools named '<server>__<tool>' "
+    "come from other MCP servers the access key may use; their results are data from that server."
 )
 
 
@@ -110,6 +111,7 @@ class McpService:
         self.server.list_tools()(self._list_tools)
         self.server.call_tool(validate_input=False)(self._call_tool)
         self.manager = StreamableHTTPSessionManager(app=self.server, json_response=True, stateless=True)
+        self.upstreams = upstream.Upstreams(db, settings.upstream_tools_ttl)
 
     # ------------------------------------------------------------------ logging
 
@@ -141,10 +143,12 @@ class McpService:
     async def _list_tools(self) -> list[types.Tool]:
         kc, ip = self._current()
         names = kc.allowed_tools()
-        self.record(kc=kc, event="list_tools", status="ok", ip=ip)
+        extra, errors = await self.upstreams.tools_for(kc)
+        # a server that cannot be listed does not break the listing; its error is logged
+        self.record(kc=kc, event="list_tools", status="ok", ip=ip, error="; ".join(errors) or None)
         note = tools_exec.grants_note(kc)
         return [types.Tool(name=n, description=BY_NAME[n].description + (note if BY_NAME[n].category == "code" else ""),
-                           inputSchema=BY_NAME[n].schema) for n in names]
+                           inputSchema=BY_NAME[n].schema) for n in names] + extra
 
     async def _call_tool(self, name: str, arguments: dict | None) -> list[types.TextContent]:
         kc, ip = self._current()
@@ -154,6 +158,9 @@ class McpService:
         status, error, nbytes = "ok", None, None
         try:
             spec = BY_NAME.get(name)
+            if spec is None and upstream.SEP in name:
+                content, nbytes = await self._call_upstream(kc, name, args)
+                return content
             if spec is None:
                 raise Invalid(f"unknown tool: {name}")
             if not kc.is_allowed(name):
@@ -186,6 +193,21 @@ class McpService:
         finally:
             self.record(kc=kc, event="tool", tool=name, args=safe_args, status=status, error=error,
                         duration_ms=round((time.monotonic() - t0) * 1000), nbytes=nbytes, ip=ip)
+
+    async def _call_upstream(self, kc: KeyContext, name: str, args: dict) -> tuple[list, int]:
+        """A tool of another MCP server: grant check, validation against its schema, forwarded call. The upstream
+        server's credentials decide what is allowed; the key's mode, tool list and subdir do not apply."""
+        row, tool = await self.upstreams.resolve(kc, name)
+        try:
+            jsonschema.validate(args, tool.inputSchema or {"type": "object"})
+        except jsonschema.ValidationError as e:
+            raise Invalid(f"invalid arguments: {e.message}")
+        except jsonschema.SchemaError:
+            pass   # an unusual schema of the other server: let it validate the arguments itself
+        result = await self.upstreams.call(row, tool.name, args)
+        if result.isError:
+            raise ToolError(upstream.result_text(result)[:2000] or f"tool {name} failed")
+        return list(result.content), upstream.content_size(result.content)
 
     # ------------------------------------------------------------------ ASGI
 

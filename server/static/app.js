@@ -37,9 +37,10 @@ async function api(method, path, body) {
 // ---------------------------------------------------------------- views
 
 function show(view) {
-  for (const v of ["login", "keys", "edit", "logs", "config"]) $("view-" + v).hidden = v !== view;
+  for (const v of ["login", "keys", "edit", "servers", "server-edit", "logs", "config"]) $("view-" + v).hidden = v !== view;
   document.querySelectorAll("#nav .tab").forEach((b) =>
-    b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")));
+    b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")
+      || (view === "server-edit" && b.dataset.view === "servers")));
 }
 
 function logout() {
@@ -61,6 +62,7 @@ async function start() {
   toolSel.replaceChildren(el("option", { value: "" }, "Any tool"),
     ...state.config.tools.map((t) => el("option", { value: t.name }, t.name)));
   renderConfig();
+  await loadServers();
   await loadKeys();
   show("keys");
 }
@@ -86,6 +88,8 @@ async function loadKeys() {
       el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`,
         k.rights.skills ? el("div", { class: "muted small" },
           k.rights.skills === true ? "+ all skills" : `+ ${k.rights.skills.length} skill(s)`) : null,
+        (k.rights.mcp_servers || []).length ? el("div", { class: "muted small" },
+          "+ MCP: " + k.rights.mcp_servers.join(", ")) : null,
         k.rights.run_code ? el("div", { class: "muted small" }, "+ code" + [
           k.rights.run_workspace ? "live workspace" : "", k.rights.run_local_network ? "local network" : "",
           k.rights.run_internet ? "internet" : ""].filter(Boolean).map((g) => " · " + g).join("")) : null),
@@ -167,6 +171,7 @@ function openEditor(k) {
   $("f-maxwrite").value = r.max_write_bytes ?? "";
   $("f-maxdownload").value = r.max_download_bytes ?? "";
   renderToolChecks(r.tools);
+  renderServerChecks(r.mcp_servers || []);
   $("f-runcode").checked = !!r.run_code;
   $("f-runws").checked = !!r.run_workspace;
   $("f-runlocal").checked = !!r.run_local_network;
@@ -210,6 +215,7 @@ function collectForm() {
       run_local_network: $("f-runlocal").checked,
       run_internet: $("f-runinet").checked,
       skills: collectSkills(),
+      mcp_servers: [...$("f-servers").querySelectorAll("input:checked")].map((i) => i.value),
     },
   };
 }
@@ -316,6 +322,116 @@ async function loadDirs(path) {
   }
 }
 
+// ---------------------------------------------------------------- other MCP servers
+
+async function loadServers() {
+  state.servers = (await api("GET", "/api/mcp-servers")).servers;
+  const body = $("servers-body");
+  body.replaceChildren();
+  if (!state.servers.length) {
+    body.append(el("tr", {}, el("td", { colspan: 6, class: "muted" }, "No MCP servers yet. Add one with “New MCP server”.")));
+  }
+  for (const s of state.servers) {
+    body.append(el("tr", {},
+      el("td", {}, el("strong", {}, s.name), s.description ? el("div", { class: "muted small" }, s.description) : null),
+      el("td", {}, el("code", {}, s.url)),
+      el("td", {}, s.headers.length ? s.headers.map((h) => el("div", {}, el("code", {}, h.name),
+        el("span", { class: "muted small" }, h.env ? " (from environment)" : " (stored)"))) : el("span", { class: "muted" }, "–")),
+      el("td", {}, s.enabled ? el("span", { class: "badge ok" }, "enabled") : el("span", { class: "badge off" }, "disabled")),
+      el("td", {}, s.keys.length ? s.keys.map((k) => k.name).join(", ") : el("span", { class: "muted" }, "none")),
+      el("td", {},
+        el("button", { onclick: () => testServer(s) }, "Test"), " ",
+        el("button", { onclick: () => openServerEditor(s) }, "Edit"))));
+  }
+}
+
+function renderServerChecks(selected) {
+  const box = $("f-servers");
+  const servers = state.servers || [];
+  box.replaceChildren(...(servers.length ? servers.map((s) => el("label", { title: s.description || s.url },
+    el("input", { type: "checkbox", value: s.name, checked: selected.includes(s.name) }),
+    s.name, s.enabled ? null : el("span", { class: "w" }, "disabled")))
+    : [el("span", { class: "muted small" }, "No MCP servers defined (tab “MCP servers”).")]));
+  // granted servers that no longer exist are dropped on save
+}
+
+async function testServer(s) {
+  const box = $("server-test");
+  box.hidden = false;
+  box.replaceChildren(el("strong", {}, `Testing “${s.name}”…`));
+  try {
+    const res = await api("POST", `/api/mcp-servers/${encodeURIComponent(s.name)}/test`);
+    if (!res.ok) {
+      box.replaceChildren(el("strong", { class: "error" }, `“${s.name}”: ${res.error}`), el("div", { class: "muted small" }, `${res.duration_ms} ms`));
+      return;
+    }
+    const info = res.server_info ? `${res.server_info.name} ${res.server_info.version || ""}`.trim() : "";
+    box.replaceChildren(
+      el("strong", {}, `“${s.name}” works – ${res.tools.length} tool(s)`),
+      el("span", { class: "muted small" }, ` ${info ? "· " + info + " " : ""}· ${res.duration_ms} ms`),
+      el("ul", {}, res.tools.map((t) => el("li", {},
+        t.exposed_as ? el("code", {}, t.exposed_as) : el("span", { class: "error" }, `${t.name} (name too long – not offered)`),
+        t.read_only ? el("span", { class: "muted small" }, " read-only") : null,
+        t.description ? el("div", { class: "muted small" }, t.description) : null))));
+  } catch (e) {
+    box.replaceChildren(el("strong", { class: "error" }, e.message));
+  }
+}
+
+function headerRow(h) {
+  const row = el("div", { class: "header-row" },
+    el("input", { placeholder: "Authorization", value: h ? h.name : "", "data-role": "name" }),
+    el("input", { type: "password", autocomplete: "new-password", "data-role": "value",
+      placeholder: h ? (h.env ? "value from environment – type to replace" : "stored – type to replace") : "Bearer …" }),
+    el("button", { type: "button", onclick: () => row.remove() }, "Remove"));
+  return row;
+}
+
+function openServerEditor(s) {
+  state.editingServer = s || null;
+  $("s-title").textContent = s ? `Edit MCP server “${s.name}”` : "New MCP server";
+  $("s-name").value = s ? s.name : "";
+  $("s-name").readOnly = !!s;
+  $("s-url").value = s ? s.url : "";
+  $("s-description").value = s ? s.description : "";
+  $("s-timeout").value = s ? s.timeout : 60;
+  $("s-enabled").checked = s ? s.enabled : true;
+  $("s-headers").replaceChildren(...(s ? s.headers.map(headerRow) : [headerRow(null)]));
+  $("s-danger").hidden = !s;
+  $("s-error").textContent = "";
+  show("server-edit");
+}
+
+async function saveServer(ev) {
+  ev.preventDefault();
+  $("s-error").textContent = "";
+  // an empty value keeps the stored value (null); a row without a name is ignored
+  const headers = [...$("s-headers").querySelectorAll(".header-row")].map((r) => ({
+    name: r.querySelector('[data-role="name"]').value.trim(),
+    value: r.querySelector('[data-role="value"]').value || null,
+  })).filter((h) => h.name);
+  const data = { url: $("s-url").value.trim(), description: $("s-description").value.trim(),
+    timeout: Number($("s-timeout").value) || 60, enabled: $("s-enabled").checked, headers };
+  try {
+    if (state.editingServer) await api("PATCH", `/api/mcp-servers/${encodeURIComponent(state.editingServer.name)}`, data);
+    else await api("POST", "/api/mcp-servers", { name: $("s-name").value.trim(), ...data });
+    await loadServers();
+    show("servers");
+    testServer(state.servers.find((x) => x.name === (state.editingServer ? state.editingServer.name : $("s-name").value.trim())));
+  } catch (e) {
+    $("s-error").textContent = e.message;
+  }
+}
+
+async function deleteServer() {
+  const s = state.editingServer;
+  if (!confirm(`Delete MCP server “${s.name}”? It is removed from all keys (${s.keys.length}).`)) return;
+  await api("DELETE", `/api/mcp-servers/${encodeURIComponent(s.name)}`);
+  await loadServers();
+  await loadKeys();
+  show("servers");
+}
+
 // ---------------------------------------------------------------- logs
 
 function showLogsFor(keyId) {
@@ -379,7 +495,13 @@ document.querySelectorAll("#nav .tab").forEach((b) => b.addEventListener("click"
   show(b.dataset.view);
   if (b.dataset.view === "logs") { state.logOffset = 0; loadLogs(); }
   if (b.dataset.view === "keys") loadKeys();
+  if (b.dataset.view === "servers") { $("server-test").hidden = true; loadServers(); }
 }));
+$("new-server").addEventListener("click", () => openServerEditor(null));
+$("server-form").addEventListener("submit", saveServer);
+$("s-cancel").addEventListener("click", () => show("servers"));
+$("s-delete").addEventListener("click", deleteServer);
+$("s-add-header").addEventListener("click", () => $("s-headers").append(headerRow(null)));
 $("new-key").addEventListener("click", () => openEditor(null));
 $("edit-form").addEventListener("submit", saveKey);
 $("edit-cancel").addEventListener("click", () => show("keys"));
