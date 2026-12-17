@@ -96,8 +96,10 @@ duration, tokens (in/out/total) and tokens/s. Times are shown as `S.mmm s`, `MM:
 (default on) the page stores the exchanges in the browser's `sessionStorage`, sends them as `history`, and shows the
 whole conversation; "New session" clears it. The "Temperature" dropdown offers values from 0 to 2, each labelled with the
 kind of task it suits (e.g. 0.1 for code and tool use, 0.7 for general writing, 1.1 for creative writing); "model
-default" sends no `temperature`. The form is split into sections (Connection, Model, Tools & limits, Prompt,
-Session) that collapse and expand on a click on their header; a collapsed section shows a one-line summary of its
+default" sends no `temperature`. The form is split into sections (Connection, Model, Tools & limits, Prompt)
+that collapse and expand on a click on their header (Connection, Model and Tools & limits start collapsed); below them are the buttons Send, Stop (red) and New session,
+then – each separated by a line – "Keep session" with the session information, and the status and summary of the
+current request; a collapsed section shows a one-line summary of its
 values, and the open/closed state is kept across reloads. Images and files: the client sends `rich_output: true`. A ```` ```svg ```` block (or a fenced/unfenced block that starts
 with `<svg`) is shown as image (`<img>` with a data URL – no scripts, no external loads) with "Open" (the image alone
 in a new tab), "Download .svg" and a collapsible "Source"; a block that is still being written stays code. A
@@ -118,11 +120,14 @@ The proxy accepts a valid test session token (signature with `TEST_SESSION_SECRE
 `PROXY_API_KEY` on all endpoints and then always uses the token itself as MCP key – `mcp_key`, `X-MCP-Key` and
 `MCP_ACCESS_KEY` are ignored; the MCP server checks the token again and applies the rights of its key. `GET /health`
 reports `test_session: true/false`.
-An (i) icon next to each key field explains on mouse-over where the key comes from
+A pulse icon at the right of the "Connection" header runs the deep health check (`GET /health?deep=1`, without
+toggling the section): it pulses while checking, then turns green (proxy, Ollama and MCP fine) or red (see the raw
+response). An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
 from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
 (levels below the second start collapsed), and strings longer than one line are cut to one line and expand on click.
-"Save as Markdown" downloads the shown exchanges (the whole session, or
+The column headers "Answer (Markdown)" and "Raw response" look like the form's section headers. The download icon
+in the "Answer (Markdown)" header ("Save as Markdown"; disabled while there is nothing to save) downloads the shown exchanges (the whole session, or
 the last answer without one) as `chat-<date>-<time>.md`: each question with its thinking (as quotes), interim texts,
 tool calls (name, arguments, ok/error – no results) and the answer, including the not-finished warning. Failed requests are not added; the oldest exchanges are left out when
 the limits would be exceeded. All form fields (incl. the keys and the chosen model), the last raw response and the

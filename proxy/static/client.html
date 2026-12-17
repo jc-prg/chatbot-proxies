@@ -18,7 +18,10 @@
   @media (max-width: 1300px) { main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } #rawCard { grid-column: 1 / -1; } }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
   h1 { font-size: 18px; margin: 20px auto 0; max-width: 1800px; padding: 0 20px; }
-  h2.col { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
+  /* column headers look like the form's section headers */
+  h2.col { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 10px; border-radius: 6px;
+    background: var(--section); font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .04em; }
   .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
   label { display: block; color: var(--muted); margin-bottom: 10px; }
   input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 6px 8px;
@@ -31,7 +34,7 @@
   #form legend { float: left; width: 100%; padding: 6px 10px; margin-bottom: 10px; border-radius: 6px; background: var(--section);
     font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
   #form legend + * { clear: both; }
-  #form legend { cursor: pointer; user-select: none; display: flex; align-items: baseline; gap: 8px; }
+  #form legend { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
   #form legend::before { content: "▾"; display: inline-block; width: 10px; font-size: 14px; line-height: 1; }
   #form fieldset.collapsed > legend::before { content: "▸"; }
   #form fieldset.collapsed > :not(legend) { display: none; }
@@ -40,6 +43,16 @@
   #form .sec-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none;
     letter-spacing: 0; font-weight: 400; }
   #form fieldset:not(.collapsed) .sec-sum { display: none; }
+  /* icon button in a section header (health check): does not toggle the section */
+  .sec-icon { margin: -4px -4px -4px auto; height: 24px; width: 28px; padding: 0; display: inline-flex;
+    align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 6px; background: none;
+    color: var(--muted); cursor: pointer; flex: 0 0 auto; }
+  .sec-icon:not(:disabled):hover, .sec-icon:focus-visible { color: var(--accent); border-color: var(--line); background: var(--card); }
+  .sec-icon:disabled { opacity: .35; cursor: default; }
+  .sec-icon.ok { color: var(--ok); }
+  .sec-icon.fail { color: var(--err); }
+  .sec-icon.busy svg { animation: pulse 0.9s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
   #form label:not(.check) { margin: 12px 0 5px; font-size: 13px; color: var(--text); font-weight: 500; }
   #form legend + label:not(.check) { margin-top: 0; }
   #form input:not([type=checkbox]), #form select, #form textarea { margin: 0; }
@@ -60,6 +73,13 @@
   #form .hint { margin-top: 4px; }
   #form .buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
   #form .buttons.send { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #stop { color: var(--err); border-color: var(--err); }
+  #stop:disabled { opacity: .45; cursor: default; }
+  /* below the buttons: session line, then the information of the current request */
+  #form .session-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px;
+    border-top: 1px solid var(--line); }
+  #form .session-row label.check { margin: 0; }
+  #form .run-info { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
   textarea { resize: vertical; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   .row label { flex: 1; min-width: 140px; }
@@ -167,10 +187,10 @@
 <main>
   <section class="card" id="form">
     <fieldset data-section="connection">
-      <legend tabindex="0" role="button" aria-expanded="true">Connection<span class="sec-sum"></span></legend>
+      <legend tabindex="0" role="button" aria-expanded="true">Connection<span class="sec-sum"></span><button type="button" id="health" class="sec-icon" title="Health check (deep): proxy, Ollama and MCP connection" aria-label="Health check (deep): proxy, Ollama and MCP connection"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></legend>
       <div id="sessionBox" class="session-box" hidden></div>
       <label for="key">Proxy API key <span class="info" tabindex="0" data-tip="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab." aria-label="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab.">i</span></label>
-      <div class="inline"><input id="key" type="password" autocomplete="off"><button id="health">Health (deep)</button></div>
+      <input id="key" type="password" autocomplete="off">
       <label for="mcpKey">MCP access key <span class="info" tabindex="0" data-tip="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated." aria-label="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated.">i</span> <span class="opt">optional – overrides the server default</span></label>
       <input id="mcpKey" type="password" autocomplete="off">
     </fieldset>
@@ -234,25 +254,22 @@
       <div id="attachList" class="chips"></div>
     </fieldset>
 
-    <fieldset data-section="session">
-      <legend tabindex="0" role="button" aria-expanded="true">Session<span class="sec-sum"></span></legend>
-      <label class="check" title="The model remembers earlier questions and answers"><input type="checkbox" id="keepSession" checked> Keep session</label>
-      <div id="sessionInfo" class="hint"></div>
-      <div class="buttons">
-        <button id="newSession" type="button">New session</button>
-        <button id="saveMd" type="button" title="Download all questions and answers, with the thinking, as a Markdown file">Save as Markdown</button>
-      </div>
-    </fieldset>
-
     <div class="buttons send">
       <button id="send" class="primary">Send</button><button id="stop" disabled>Stop</button>
+      <button id="newSession" type="button" title="Forget the earlier questions and answers">New session</button>
       <span class="hint">Ctrl/⌘ + Enter in the prompt also sends</span>
     </div>
-    <div id="status" class="status"></div>
-    <div id="summary" class="summary"></div>
+    <div class="session-row">
+      <label class="check" title="The model remembers earlier questions and answers"><input type="checkbox" id="keepSession" checked> Keep session</label>
+      <span id="sessionInfo" class="hint"></span>
+    </div>
+    <div class="run-info">
+      <div id="status" class="status"></div>
+      <div id="summary" class="summary"></div>
+    </div>
   </section>
   <section class="card" id="answerCard">
-    <h2 class="col">Answer (Markdown)</h2>
+    <h2 class="col">Answer (Markdown)<button id="saveMd" type="button" class="sec-icon" title="Save as Markdown: all questions and answers, with the thinking" aria-label="Save as Markdown"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2>
     <div id="answer" class="md">–</div>
   </section>
   <section class="card" id="rawCard">
@@ -386,9 +403,9 @@ const SECTION_SUMMARY = {
     $("tools").checked ? (!$("skills").checked ? "no skills" : $("skillNames").value.trim() ? "skills: " + $("skillNames").value.trim() : "all skills") : "",
     $("stream").checked ? "live steps" : "", $("rounds").value ? $("rounds").value + " rounds" : "",
     $("timeout").value ? "timeout " + $("timeout").value + " s" : ""],
-  session: () => [$("keepSession").checked ? $("sessionInfo").textContent : "off"],
 };
-const collapsedSections = new Set(store.get("collapsedSections", []));
+// until the user opens or closes a section: only the prompt is open
+const collapsedSections = new Set(store.get("collapsedSections", ["connection", "model", "tools"]));
 function updateSectionSummaries() {
   document.querySelectorAll("#form fieldset.collapsed").forEach((fs) => {
     const f = SECTION_SUMMARY[fs.dataset.section];
@@ -1224,12 +1241,30 @@ async function loadModels() {
 }
 $("loadModels").addEventListener("click", loadModels);
 
-$("health").addEventListener("click", async () => {
+// health check icon in the "Connection" header: must not toggle the section
+$("health").addEventListener("keydown", (e) => e.stopPropagation());
+$("health").addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const icon = $("health");
+  if (icon.classList.contains("busy")) return;
+  icon.classList.remove("ok", "fail");
+  icon.classList.add("busy");
   setStatus("Checking…");
-  const { data, ms } = await call("GET", "/health?deep=1&fresh=1");
-  showRaw(data);
-  if (!$("keepSession").checked) { lastSingle = null; store.set("lastAnswer", null); renderView(); }
-  setStatus(`health in ${fmtDuration(ms)}`);
+  try {
+    const { res, data, ms } = await call("GET", "/health?deep=1&fresh=1");
+    showRaw(data);
+    if (!$("keepSession").checked) { lastSingle = null; store.set("lastAnswer", null); renderView(); }
+    const ok = res.ok && data.status === "ok" && !(data.ollama && data.ollama.ok === false)
+      && !(data.mcp && data.mcp.ok === false) && "ollama" in data;   // without a valid key there is no deep check
+    icon.classList.add(ok ? "ok" : "fail");
+    icon.title = (ok ? "Healthy" : "Problem found – see the raw response") + " · click to check again";
+    setStatus(`health in ${fmtDuration(ms)}` + (ok ? "" : " – problem found, see the raw response"), !ok);
+  } catch (err) {
+    icon.classList.add("fail");
+    setStatus(String(err), true);
+  } finally {
+    icon.classList.remove("busy");
+  }
 });
 
 let abort = null;
