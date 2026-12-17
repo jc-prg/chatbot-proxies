@@ -5,8 +5,34 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
 
 - **Sign in** with `ADMIN_TOKEN` (kept in `sessionStorage` for the tab).
 - **Access keys**: list with mode, subdir, tools (+ skills, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
-  Edit, Logs, Enable/Disable.
-- **New key / Edit**: name, description, expiry, mode, subdir (with a directory browser that hides excluded names),
+  Edit, Logs, Enable/Disable, *Test client*.
+- **Test client**: opens the proxy's test client (`proxy/static/client.html`) in a new tab with the rights of that key –
+  no proxy key or MCP key has to be entered, and the key's secret is never revealed. The admin API issues a test
+  session token (`POST /api/keys/{id}/test-session`, valid `TEST_SESSION_TTL`, at most until the key expires); it is
+  passed in the URL fragment (`#session=…&name=…&exp=…`, never sent to a server), moved into the tab's
+  `sessionStorage` and removed from the address bar. The client then shows a box "Test session for access key …"
+  with the expiry and "End test session", and its key fields are hidden. The proxy URL is `PROXY_PUBLIC_URL`, or
+  the admin frontend's host name with port `PROXY_PUBLISHED_PORT`. The button is disabled (reason as tooltip) for
+  disabled or expired keys and when `TEST_SESSION_SECRET` is not set.
+- **Key editor layout**: on the left a sticky overview that lists the sections with a live one-line summary of
+  their effective values (e.g. "read & write · /projects/alpha", "on · internet"; risky combinations such as
+  read & write on the whole workspace or network grants in orange, changed sections marked with a dot); a click
+  scrolls to the section and opens it. On the right collapsible sections (General, Workspace access, Tools, Running
+  code, Skills, Other MCP servers, Restrictions, Limits) whose header shows the same summary. Section view (kept in
+  `localStorage`): "Show one" (default) opens only the selected section (header or overview entry) and closes the
+  others, starting with General; "Expand all" / "Collapse all" open or close all, after which each section opens
+  and closes on its own and its state is remembered (Restrictions and Limits start collapsed). Tools
+  have a quick selection (all / read-only tools / none) and a warning when write tools are selected for a
+  read-only key; Limits show the server limits. Long explanations are in collapsible "About …" boxes. The actions
+  (Save, Cancel, "unsaved changes", Rotate, Delete) are below the overview. On wide screens the header, the title
+  row with the section view buttons and the left column stay in place and only the sections scroll (narrow screens
+  scroll the whole page); leaving the editor with
+  unsaved changes (Cancel, a tab, closing the page) asks first.
+- **New key / Edit**: name, description, expiry, mode, subdir (with a directory browser that hides excluded names; it can create a folder in the shown directory on
+  the first level of the workspace and one level below, and delete empty folders – "Delete" appears on hover and
+  asks first; key subdirectories cannot be deleted); if the entered subdirectory does not exist (or is excluded), a hint below
+  the field says so (saving would be refused), with "Create it now" when it is on level 1 or 2, and the overview
+  marks it "(missing!)",
   tool checkboxes grouped by category (or "all tools"), "Allow running code" with its script grants (live workspace,
   local network, internet; only active when running code is allowed), skills (off / all / selected: the
   skills found for the saved key's subdir and the workspace root are listed with checkboxes, names of skills that do

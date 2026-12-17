@@ -22,4 +22,10 @@ if ! grep -q '^RUNNER_TOKEN=.' .env; then
   printf '\n# run_js runner (added by init-env.sh)\nRUNNER_TOKEN=%s\n' "$(openssl rand -hex 24)" >> .env
   echo "Added RUNNER_TOKEN to .env."
 fi
+# older .env files: add a test session secret if there is none
+if ! grep -q '^TEST_SESSION_SECRET=.' .env; then
+  sed -i.bak '/^TEST_SESSION_SECRET=/d' .env && rm -f .env.bak
+  printf '\n# test sessions of the admin frontend (added by init-env.sh)\nTEST_SESSION_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+  echo "Added TEST_SESSION_SECRET to .env."
+fi
 mkdir -p data/runs workspace

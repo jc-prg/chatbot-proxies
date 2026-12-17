@@ -11,6 +11,7 @@
   @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5;
     --section:#272c35; --warn-bg:#3b3212; --warn-line:#b8930a; --warn-text:#f4d77a; } }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); }
   main { max-width: 1800px; margin: 0 auto; padding: 20px; display: grid; gap: 16px;
     grid-template-columns: minmax(320px, 0.9fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
@@ -113,6 +114,10 @@
   details.thinking { margin-bottom: 12px; color: var(--muted); } details.thinking summary { cursor: pointer; }
   details.thinking pre { margin-top: 6px; }
   .hint { color: var(--muted); font-size: 12px; }
+  .session-box { clear: both; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--accent); border-left-width: 4px;
+    border-radius: 6px; }
+  .session-box.expired { border-color: var(--err); }
+  .session-box button { margin-top: 8px; }
   details.steps { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
   details.steps > summary { cursor: pointer; color: var(--muted); }
   .step { margin: 8px 0; }
@@ -163,6 +168,7 @@
   <section class="card" id="form">
     <fieldset data-section="connection">
       <legend tabindex="0" role="button" aria-expanded="true">Connection<span class="sec-sum"></span></legend>
+      <div id="sessionBox" class="session-box" hidden></div>
       <label for="key">Proxy API key <span class="info" tabindex="0" data-tip="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab." aria-label="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab.">i</span></label>
       <div class="inline"><input id="key" type="password" autocomplete="off"><button id="health">Health (deep)</button></div>
       <label for="mcpKey">MCP access key <span class="info" tabindex="0" data-tip="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated." aria-label="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated.">i</span> <span class="opt">optional – overrides the server default</span></label>
@@ -258,6 +264,43 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+// ---- Test session opened from the admin frontend ("Test client" of an access key): #session=<token>&name=&exp=.
+// The token replaces the proxy key and the MCP key (the proxy always uses it with that key's rights). It is moved
+// from the URL into sessionStorage (this tab only) and removed from the address bar and history.
+const testSession = (() => {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("session")) {
+    sessionStorage.setItem("testSession", JSON.stringify(
+      { token: p.get("session"), name: p.get("name") || "", exp: Number(p.get("exp")) || 0 }));
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  try { return JSON.parse(sessionStorage.getItem("testSession")); } catch { return null; }
+})();
+function applyTestSession() {
+  if (!testSession) return;
+  $("key").value = testSession.token;
+  $("mcpKey").value = "";
+  // the key fields are not needed (the token replaces both): hidden until "End test session"
+  for (const id of ["key", "mcpKey"]) {
+    $(id).disabled = true;
+    $(id).hidden = true;
+    document.querySelector(`label[for="${id}"]`).hidden = true;
+  }
+  const expired = testSession.exp && testSession.exp * 1000 < Date.now();
+  const box = $("sessionBox");
+  box.hidden = false;
+  box.classList.toggle("expired", !!expired);
+  box.innerHTML = `<b>Test session</b> for access key <b>${esc(testSession.name || "?")}</b> – `
+    + (expired ? '<b style="color: var(--err)">expired</b>: open a new one from the admin frontend.'
+      : `valid until ${esc(new Date(testSession.exp * 1000).toLocaleString())}.`)
+    + '<div class="hint">Opened from the admin frontend: the key\'s rights apply, its calls are logged under it '
+    + '(marked “test session”). Rotating, disabling or deleting the key ends the session.</div>'
+    + '<button type="button" id="endSession">End test session</button>';
+  $("endSession").addEventListener("click", () => {
+    for (const k of ["testSession", "proxyKey", "formState", "chatTurns", "lastRaw"]) sessionStorage.removeItem(k);
+    location.reload();
+  });
+}
 $("key").value = sessionStorage.getItem("proxyKey") || "";
 $("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
 
@@ -334,7 +377,8 @@ $("out").addEventListener("click", (e) => {
 
 // Collapsible form sections; the open/closed state survives reloads. A collapsed section shows a short summary.
 const SECTION_SUMMARY = {
-  connection: () => [$("key").value ? "API key set" : "no API key", $("mcpKey").value.trim() ? "own MCP key" : ""],
+  connection: () => testSession ? ["test session: " + (testSession.name || "?")]
+    : [$("key").value ? "API key set" : "no API key", $("mcpKey").value.trim() ? "own MCP key" : ""],
   model: () => [$("model").value || "server default model", "temperature " + ($("temperature").value || "default"),
     $("think").checked ? "think" : "", $("json").checked ? "JSON" : ""],
   prompt: () => [($("systemprompt").value.trim() ? "system prompt · " : "") + $("prompt").value.trim().replace(/\s+/g, " ")],
@@ -1321,6 +1365,12 @@ async function send(promptOverride, continueFrom, original, attachments) {
   }
 }
 restoreForm();
+applyTestSession();
+if (testSession && testSession.exp * 1000 > Date.now()) {
+  const expiryTimer = setInterval(() => {
+    if (testSession.exp * 1000 < Date.now()) { clearInterval(expiryTimer); applyTestSession(); }
+  }, 30000);
+}
 document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => setSection(fs, collapsedSections.has(fs.dataset.section)));
 showTimeoutInfo();
 loadTimeoutInfo();

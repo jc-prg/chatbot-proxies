@@ -57,6 +57,7 @@ class Config:
     upload_max_bytes: int = 5_000_000     # /upload (the MCP key's write limit applies too)
     image_max_bytes: int = 10_000_000     # one image sent to a vision model (attachment or view_image)
     max_images: int = 4                   # images per /run request (attachments + view_image calls)
+    test_session_secret: str = ""         # shared with the MCP server: test sessions from its admin frontend
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -92,6 +93,7 @@ class Config:
             upload_max_bytes=_int("PROXY_UPLOAD_MAX_BYTES", 5_000_000),
             image_max_bytes=_int("PROXY_IMAGE_MAX_BYTES", 10_000_000),
             max_images=max(0, _int("PROXY_MAX_IMAGES", 4)),
+            test_session_secret=os.environ.get("TEST_SESSION_SECRET", "").strip(),
         )
 
     def default_timeout(self) -> int:

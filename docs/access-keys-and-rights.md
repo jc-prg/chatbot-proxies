@@ -50,11 +50,14 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 | `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?}` → `{key, secret}` |
 | `GET /api/keys/{id}` | One key |
 | `PATCH /api/keys/{id}` | Any of the fields above; `rights` is merged with the current rights |
-| `POST /api/keys/{id}/rotate` | New secret (old one stops working) → `{key, secret}` |
+| `POST /api/keys/{id}/rotate` | New secret (old one stops working; also ends its test sessions) → `{key, secret}` |
+| `POST /api/keys/{id}/test-session` | Test session for the proxy's test client → `{token, expires_at, key: {id, name}, proxy_url, proxy_port}`; 409 if the key is disabled/expired or `TEST_SESSION_SECRET` is not set. The token (`mcpt_<payload>.<HMAC>`, signed with `TEST_SESSION_SECRET`, payload: key id, expiry, fingerprint of the key's hash) is accepted by the MCP server as access key with that key's rights (log entries carry the key prefix plus "(test session)") and by the proxy instead of `PROXY_API_KEY`. Rotating, disabling, expiring or deleting the key ends it |
 | `DELETE /api/keys/{id}` | Delete (log entries are kept) |
 | `GET /api/logs` | Filters: `key_id` (or `none` = unauthenticated), `status` (`ok`/`denied`/`error`/`failed`), `tool`, `since`, `limit` (≤500), `offset` |
 | `GET /api/keys/{id}/skills` | Skills found for the key's roots: `{enabled, skills: [{name, description, origin, location, allowed, allowed_tools?}], conflicts: [{name, used, shadowed}], invalid: [{location, error}], warnings}` |
-| `GET /api/dirs?path=` | Subdirectories of a workspace path (for the subdir picker) |
+| `GET /api/dirs?path=` | Subdirectories of a workspace path (for the subdir picker) → `{path, dirs, entries: [{name, empty}], can_create}` (`empty`: no entries at all, hidden and excluded ones included; `can_create`: a new folder here would be on level 1 or 2) |
+| `POST /api/dirs` | `{"path": "a"}` or `{"path": "a/b"}`: creates an empty folder on the first level of the workspace or one level below (201). Names: no leading dot, none of `/ \ : * ? " < > \|`, max. 100 characters; excluded names are refused; 409 if it exists, 404 if the parent is missing |
+| `DELETE /api/dirs?path=` | Deletes an **empty** folder (any level; hidden/excluded entries count as content → 409). Refused (409) if it is the subdirectory of a key or contains one |
 | `GET /api/mcp-servers` | Other MCP servers: `{servers: [{name, description, url, headers: [{name, set, env}], enabled, timeout, keys: [{id, name}], …}]}` – header values are never returned |
 | `POST /api/mcp-servers` | `{name, url, description?, headers?: [{name, value}], enabled?, timeout?}`; `name`: 1–30 of `a-z 0-9 -`, starting with a letter (409 if taken) |
 | `PATCH /api/mcp-servers/{name}` | Any field but `name`; `headers` replaces the list, a header with `value: null` keeps its stored value |

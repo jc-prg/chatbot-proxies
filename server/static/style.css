@@ -72,3 +72,87 @@ table.kv td:first-child { color: var(--muted); }
 .header-row { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
 .header-row input { margin: 0; }
 #server-test ul { margin: 8px 0 0; padding-left: 20px; }
+
+/* ---- key editor */
+[hidden] { display: none !important; }
+.hint { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+.warn-text { color: var(--warn); }
+.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols-3 .span-2 { grid-column: span 2; }
+@media (max-width: 760px) { .cols-3 { grid-template-columns: minmax(0, 1fr); } .cols-3 .span-2 { grid-column: auto; } }
+label.check.flat { margin: 0 0 6px; }
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+button.link { padding: 0; }
+.editor-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .editor-grid { grid-template-columns: minmax(0, 1fr); } .editor-side { position: static !important; } }
+.editor-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
+.editor-nav { padding: 8px; margin: 0; }
+.editor-nav a { display: block; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.editor-nav a:hover { background: var(--bg); }
+.editor-nav a.active { background: var(--bg); box-shadow: inset 3px 0 0 var(--accent); }
+.editor-nav a .nav-title { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; gap: 6px; }
+.editor-nav a .nav-sum { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.editor-nav a.changed .nav-title::after { content: "●"; color: var(--accent); font-size: 10px; }
+.editor-nav .nav-sum.risk, .esec-sum.risk { color: var(--warn); }
+.esec { padding: 0; margin-bottom: 12px; scroll-margin-top: 12px; }
+.esec-head { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; cursor: pointer; user-select: none; }
+.esec-head h3 { margin: 0; font-size: 14px; white-space: nowrap; }
+.esec-head h3::before { content: "▾"; display: inline-block; width: 14px; color: var(--muted); transition: transform .15s; }
+.esec.collapsed .esec-head h3::before { transform: rotate(-90deg); }
+.esec-sum { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.esec-body { padding: 4px 16px 12px; border-top: 1px solid var(--line); }
+.esec.collapsed .esec-body { display: none; }
+.esec.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .6s; }
+.grants { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.grants .grant { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 6px; color: var(--text); cursor: pointer; }
+.grants .grant input { width: auto; margin: 2px 0 0; }
+.grants .grant .hint { display: block; margin: 2px 0 0; }
+.grants .grant:has(input:checked) { border-color: var(--accent); }
+details.help { margin-top: 8px; font-size: 12px; color: var(--muted); }
+details.help summary { cursor: pointer; }
+details.help p { margin: 6px 0 0; }
+/* actions below the overview (sticky left column) */
+.editor-actions { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin: 12px 0 0; }
+.editor-actions .actions-row { display: flex; gap: 8px; }
+.editor-actions .actions-row button { flex: 1; }
+.editor-actions .error { margin: 0; min-height: 0; }
+.editor-actions .error:empty { display: none; }
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; margin-left: -1px; font-size: 12px; padding: 4px 10px; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; }
+.segmented button.active { background: var(--accent); border-color: var(--accent); color: #fff; position: relative; }
+#edit-dirty { color: var(--accent); }
+
+/* one height for all single-line fields, also in Safari (native select / date inputs have their own metrics there) */
+input:not([type=checkbox]):not([type=radio]):not([type=file]), select {
+  height: 34px; line-height: 20px; padding-top: 6px; padding-bottom: 6px; -webkit-appearance: none; appearance: none;
+  margin: 0; }
+label input:not([type=checkbox]):not([type=radio]), label select { margin-top: 4px; }
+.picker input, .header-row input { margin: 0; }
+select { padding-right: 28px; text-overflow: ellipsis; background-repeat: no-repeat; background-position: right 9px center;
+  background-size: 10px 6px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E"); }
+input::-webkit-date-and-time-value { text-align: left; margin: 0; min-height: 20px; }
+input::-webkit-datetime-edit { padding: 0; }
+input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
+.picker button, .filters button { height: 34px; }
+
+/* key editor on wide screens: header, title row and left column stay in place, only the sections scroll */
+@media (min-width: 961px) {
+  body.editing { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  body.editing main { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+  body.editing #view-edit, body.editing #edit-form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  body.editing .editor-grid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  body.editing .editor-side { position: static; max-height: none; overflow-y: auto; padding-bottom: 16px; }
+  body.editing .editor-main { overflow-y: auto; min-height: 0; padding: 0 4px 16px 0; overscroll-behavior: contain; }
+}
+
+/* subdirectory picker: folder actions */
+.dirs li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dirs li .dir-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dirs li .dir-del { padding: 0 8px; height: 24px; font-size: 12px; visibility: hidden; }
+.dirs li:hover .dir-del, .dirs li .dir-del:focus { visibility: visible; }
+.dir-new { margin-top: 8px; }
+#dir-error:empty { display: none; }

@@ -99,6 +99,10 @@ class Database:
         rows = self._all(f"SELECT {', '.join(KEY_COLUMNS)} FROM keys WHERE id = ?", (key_id,))
         return self._key_row(rows[0] if rows else None)
 
+    def get_key_with_hash(self, key_id: int) -> Optional[dict]:
+        rows = self._all(f"SELECT {', '.join(KEY_COLUMNS)}, key_hash FROM keys WHERE id = ?", (key_id,))
+        return self._key_row(rows[0] if rows else None)
+
     def get_key_by_hash(self, key_hash: str) -> Optional[dict]:
         rows = self._all(f"SELECT {', '.join(KEY_COLUMNS)}, key_hash FROM keys WHERE key_hash = ?", (key_hash,))
         return self._key_row(rows[0] if rows else None)

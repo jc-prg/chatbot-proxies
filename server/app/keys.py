@@ -14,6 +14,7 @@ from .catalog import BY_NAME, TOOL_NAMES
 from .config import MODES, READ_ONLY, READ_WRITE, Settings
 from .db import Database
 from .paths import ALWAYS_EXCLUDED
+from . import test_sessions
 
 KEY_PREFIX = "mcpk_"
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -191,16 +192,29 @@ class KeyContext:
 
 
 def authenticate(db: Database, settings: Settings, presented: str) -> tuple[Optional[KeyContext], str]:
-    """Look up a presented key. Returns (context or None, reason)."""
-    if not presented or not presented.startswith(KEY_PREFIX):
-        return None, "missing_or_malformed_key"
-    digest = hash_key(presented)
-    row = db.get_key_by_hash(digest)
-    if row is None or not hmac.compare_digest(row["key_hash"], digest):
-        return None, "unknown_key"
+    """Look up a presented key or test session token. Returns (context or None, reason)."""
+    if presented.startswith(test_sessions.TOKEN_PREFIX):
+        payload, reason = test_sessions.verify(settings.test_session_secret, presented)
+        if payload is None:
+            return None, reason
+        row = db.get_key_with_hash(payload["k"])
+        if row is None:
+            return None, "unknown_key"
+        if not hmac.compare_digest(payload["f"], test_sessions.fingerprint(row["key_hash"])):
+            return None, "test_session_revoked"   # the key was rotated
+        test = True
+    else:
+        if not presented or not presented.startswith(KEY_PREFIX):
+            return None, "missing_or_malformed_key"
+        digest = hash_key(presented)
+        row = db.get_key_by_hash(digest)
+        if row is None or not hmac.compare_digest(row["key_hash"], digest):
+            return None, "unknown_key"
+        test = False
     if not row["enabled"]:
         return None, "key_disabled"
     if row["expires_at"] and row["expires_at"] < time.time():
         return None, "key_expired"
-    return KeyContext(id=row["id"], name=row["name"], prefix=row["prefix"], rights=row["rights"],
-                      settings=settings), "ok"
+    # calls of a test session are logged under the key, marked in the key column
+    prefix = row["prefix"] + (" (test session)" if test else "")
+    return KeyContext(id=row["id"], name=row["name"], prefix=prefix, rights=row["rights"], settings=settings), "ok"

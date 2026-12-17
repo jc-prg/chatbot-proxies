@@ -59,6 +59,11 @@ class Settings:
     run_max_bytes: int = 100_000_000
     # other MCP servers (admin-defined): how long their tool lists are cached
     upstream_tools_ttl: int = 300
+    # test sessions of the proxy's test client (shared signing secret with the proxy; empty = off)
+    test_session_secret: str = ""
+    test_session_ttl: int = 8 * 3600
+    proxy_public_url: str = ""          # where the admin frontend opens the test client; empty = same host
+    proxy_published_port: int = 8098
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -89,6 +94,10 @@ class Settings:
             run_max_files=_int("RUN_MAX_FILES", 5000),
             run_max_bytes=_int("RUN_MAX_BYTES", 100_000_000),
             upstream_tools_ttl=_int("UPSTREAM_TOOLS_TTL", 300),
+            test_session_secret=os.environ.get("TEST_SESSION_SECRET", "").strip(),
+            test_session_ttl=max(60, _int("TEST_SESSION_TTL", 8 * 3600)),
+            proxy_public_url=os.environ.get("PROXY_PUBLIC_URL", "").strip().rstrip("/"),
+            proxy_published_port=_int("PROXY_PUBLISHED_PORT", 8098),
         )
 
     @property
@@ -113,5 +122,7 @@ class Settings:
             "run_timeout": self.run_timeout,
             "run_max_timeout": self.run_max_timeout,
             "upstream_tools_ttl": self.upstream_tools_ttl,
+            "test_sessions_enabled": bool(self.test_session_secret),
+            "test_session_ttl": self.test_session_ttl,
             "mcp_port": self.mcp_port,
         }

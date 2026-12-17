@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import files
+from . import files, test_session
 from .config import TIMEOUT_LIMIT, Config
 from .jsonfix import extract_json, format_answer
 from .mcp_bridge import McpBridge, McpTools, parse_arguments
@@ -594,12 +594,23 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
     def err(e: ProxyError) -> JSONResponse:
         return JSONResponse({"error": e.message, "code": e.code}, status_code=e.status)
 
-    def authorized(request: Request) -> bool:
+    def presented(request: Request) -> str:
         key = request.headers.get("x-api-key", "")
         auth = request.headers.get("authorization", "")
         if not key and auth.lower().startswith("bearer "):
             key = auth[7:].strip()
-        return bool(cfg.api_key) and hmac.compare_digest(key.encode(), cfg.api_key.encode())
+        return key
+
+    def test_session_of(request: Request) -> Optional[str]:
+        """The test session token the request is authenticated with, if any (it is then also the MCP key)."""
+        key = presented(request)
+        return key if test_session.valid(cfg.test_session_secret, key) else None
+
+    def authorized(request: Request) -> bool:
+        key = presented(request)
+        if bool(cfg.api_key) and hmac.compare_digest(key.encode(), cfg.api_key.encode()):
+            return True
+        return test_session.valid(cfg.test_session_secret, key)
 
     def unauthorized() -> JSONResponse:
         return err(ProxyError(401, "unauthorized", "missing or invalid API key"))
@@ -616,6 +627,9 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
             except ValueError as e:
                 raise ProxyError(400, "invalid_json", f"invalid JSON: {e}")
             r = parse_run_request(cfg, body)
+            session = test_session_of(request)
+            if session:
+                r["mcp_key"] = session    # a test session always acts with its own key's rights
             if r["stream"]:
                 return stream_run(r)
             return JSONResponse(await runner.run_parsed(r))
@@ -677,11 +691,12 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                         tools_default=cfg.tools_default, max_tool_rounds=cfg.max_tool_rounds,
                         default_timeout=cfg.default_timeout(), timeout_range=list(TIMEOUT_LIMIT),
                         file_max_bytes=cfg.file_max_bytes, upload_max_bytes=cfg.upload_max_bytes,
-                        image_max_bytes=cfg.image_max_bytes, max_images=cfg.max_images)
+                        image_max_bytes=cfg.image_max_bytes, max_images=cfg.max_images,
+                        test_session=test_session_of(request) is not None)
             if request.query_params.get("deep") == "1":
                 fresh = request.query_params.get("fresh") == "1"
                 data["ollama"] = await ollama.health(fresh)
-                data["mcp"] = await bridge.health(cfg.mcp_access_key)
+                data["mcp"] = await bridge.health(test_session_of(request) or cfg.mcp_access_key)
         return JSONResponse(data)
 
     async def models(request: Request) -> Response:
@@ -713,6 +728,9 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         return JSONResponse({"id": model, **result})
 
     def mcp_key_of(request: Request) -> str:
+        session = test_session_of(request)
+        if session:
+            return session
         key = request.headers.get("x-mcp-key", "").strip()
         if len(key) > 200:
             raise ProxyError(400, "invalid_mcp_key", "'X-MCP-Key' is too long")

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hmac
+import logging
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -15,12 +18,17 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import skills, upstream
+from . import skills, test_sessions, upstream
 from .catalog import TOOLS
 from .config import Settings
 from .db import Database
 from .keys import (KeyContext, RightsError, default_rights, display_prefix, generate_key, hash_key, normalize_rights)
-from .paths import Resolver, ToolError, is_excluded, split_rel
+from .paths import ALWAYS_EXCLUDED, Resolver, ToolError, is_excluded, split_rel
+
+log = logging.getLogger("mcp.admin")
+# folder names the admin may create: no leading dot (hidden), no separators or control/special characters
+DIR_NAME_RE = re.compile(r'^[^\x00-\x1f/\\:*?"<>|.][^\x00-\x1f/\\:*?"<>|]{0,99}$')
+MAX_NEW_DIR_DEPTH = 2   # new folders only on the first level of the workspace and one level below
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 # the browser revalidates (ETag) on every load, so a new version of the frontend is used right after an update
@@ -184,6 +192,27 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         db.update_key(key_id, key_hash=hash_key(key), prefix=display_prefix(key))
         return JSONResponse({"key": db.get_key(key_id), "secret": key})
 
+    async def test_session(request: Request) -> Response:
+        """A short-lived token for the proxy's test client that acts with this key's rights (the key itself is
+        never revealed). Rotating, disabling or deleting the key ends it."""
+        if not settings.test_session_secret:
+            raise ApiError(409, "test sessions are off: set TEST_SESSION_SECRET (run scripts/init-env.sh) and "
+                                "restart the stack")
+        row = db.get_key_with_hash(int(request.path_params["id"]))
+        if row is None:
+            raise ApiError(404, "key not found")
+        if not row["enabled"]:
+            raise ApiError(409, "the key is disabled")
+        if row["expires_at"] and row["expires_at"] < time.time():
+            raise ApiError(409, "the key has expired")
+        ttl = settings.test_session_ttl
+        if row["expires_at"]:
+            ttl = max(1, min(ttl, int(row["expires_at"] - time.time())))
+        token, exp = test_sessions.issue(settings.test_session_secret, row["id"], row["key_hash"], ttl)
+        return JSONResponse({"token": token, "expires_at": exp, "key": {"id": row["id"], "name": row["name"]},
+                             "proxy_url": settings.proxy_public_url or None,
+                             "proxy_port": settings.proxy_published_port})
+
     async def delete_key(request: Request) -> Response:
         key_id = int(request.path_params["id"])
         if not db.delete_key(key_id):
@@ -219,7 +248,78 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         names = sorted(n for n in os.listdir(base)
                        if (base / n).is_dir() and not (base / n).is_symlink()
                        and not is_excluded(n, settings.exclude_names))
-        return JSONResponse({"path": "/".join(parts), "dirs": names})
+
+        def empty(name: str) -> bool:   # hidden and excluded entries count too
+            try:
+                with os.scandir(base / name) as it:
+                    return next(it, None) is None
+            except OSError:
+                return False
+        return JSONResponse({"path": "/".join(parts), "dirs": names,
+                             "entries": [{"name": n, "empty": empty(n)} for n in names],
+                             "can_create": len(parts) < MAX_NEW_DIR_DEPTH})
+
+    def dir_resolver() -> Resolver:
+        """Workspace-wide resolver for the folder actions: excluded names (and skill folders) are refused."""
+        excludes = list(settings.exclude_names) + [n for n in ALWAYS_EXCLUDED if n not in settings.exclude_names]
+        return Resolver(settings.workspace, "", excludes, follow_symlinks=False)
+
+    def dir_parts(raw: Any) -> list[str]:
+        try:
+            parts = split_rel(raw if isinstance(raw, str) else "")
+        except ToolError as e:
+            raise ApiError(400, str(e))
+        if not parts:
+            raise ApiError(400, "'path' must name a folder below the workspace root")
+        return parts
+
+    async def create_dir(request: Request) -> Response:
+        """A new, empty folder on the first or second level of the workspace."""
+        parts = dir_parts((await body(request)).get("path"))
+        if len(parts) > MAX_NEW_DIR_DEPTH:
+            raise ApiError(400, "new folders can only be created on the first level of the workspace and one level below")
+        name = parts[-1]
+        if not DIR_NAME_RE.fullmatch(name) or name != name.strip() or name.endswith("."):
+            raise ApiError(400, "invalid folder name: no leading dot, no / \\ : * ? \" < > |, at most 100 characters")
+        rel = "/".join(parts)
+        try:
+            target = dir_resolver().resolve(rel)
+        except ToolError:
+            raise ApiError(400, f"'{rel}' is excluded or not allowed")
+        if not target.parent.is_dir():
+            raise ApiError(404, "the parent folder does not exist")
+        try:
+            target.mkdir()
+        except FileExistsError:
+            raise ApiError(409, f"'{rel}' already exists")
+        except OSError as e:
+            raise ApiError(400, f"could not create the folder: {e.strerror or type(e).__name__}")
+        log.info("admin created folder %s", rel)
+        return JSONResponse({"path": rel, "created": True}, status_code=201)
+
+    async def delete_dir(request: Request) -> Response:
+        """Deletes an empty folder (hidden or excluded entries count as content). Refused for key roots."""
+        parts = dir_parts(request.query_params.get("path"))
+        rel = "/".join(parts)
+        users = [k["name"] for k in db.list_keys()
+                 if k["rights"].get("subdir") and (k["rights"]["subdir"] == rel
+                                                   or k["rights"]["subdir"].startswith(rel + "/"))]
+        if users:
+            raise ApiError(409, f"'{rel}' is the subdirectory of key(s): {', '.join(users)}")
+        try:
+            target = dir_resolver().resolve(rel)
+        except ToolError:
+            raise ApiError(404, "not found")
+        if target.is_symlink() or not target.is_dir():
+            raise ApiError(404, "not found")
+        try:
+            target.rmdir()
+        except OSError as e:
+            if e.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                raise ApiError(409, f"'{rel}' is not empty")
+            raise ApiError(400, f"could not delete the folder: {e.strerror or type(e).__name__}")
+        log.info("admin deleted folder %s", rel)
+        return JSONResponse({"path": rel, "deleted": True})
 
     async def key_skills(request: Request) -> Response:
         """Skills found in the key's roots, whether the key may use them, name conflicts and invalid skills."""
@@ -300,13 +400,16 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/api/keys/{id:int}", api(delete_key), methods=["DELETE"]),
         Route("/api/keys/{id:int}/rotate", api(rotate_key), methods=["POST"]),
         Route("/api/keys/{id:int}/skills", api(key_skills), methods=["GET"]),
+        Route("/api/keys/{id:int}/test-session", api(test_session), methods=["POST"]),
         Route("/api/mcp-servers", api(list_servers), methods=["GET"]),
         Route("/api/mcp-servers", api(create_server), methods=["POST"]),
         Route("/api/mcp-servers/{name}", api(update_server), methods=["PATCH"]),
         Route("/api/mcp-servers/{name}", api(delete_server), methods=["DELETE"]),
         Route("/api/mcp-servers/{name}/test", api(test_server), methods=["POST"]),
         Route("/api/logs", api(logs)),
-        Route("/api/dirs", api(dirs)),
+        Route("/api/dirs", api(dirs), methods=["GET"]),
+        Route("/api/dirs", api(create_dir), methods=["POST"]),
+        Route("/api/dirs", api(delete_dir), methods=["DELETE"]),
         Route("/", index),
         Mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static"),
     ]

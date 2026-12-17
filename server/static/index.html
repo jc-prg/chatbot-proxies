@@ -40,6 +40,7 @@
       <div class="secret-row"><code id="secret-value"></code><button id="secret-copy">Copy</button>
         <button id="secret-close" class="link">Done</button></div>
     </div>
+    <p id="keys-error" class="error"></p>
     <table class="grid">
       <thead><tr><th>Name</th><th>Key</th><th>Mode</th><th>Subdir</th><th>Tools</th><th>Status</th>
         <th>Last used</th><th>24h calls / failed</th><th></th></tr></thead>
@@ -47,89 +48,164 @@
     </table>
   </section>
 
-  <!-- key editor -->
-  <section id="view-edit" class="card" hidden>
-    <h2 id="edit-title">New key</h2>
-    <form id="edit-form">
-      <div class="cols">
-        <label>Name <input id="f-name" required maxlength="100"></label>
-        <label>Expires (optional) <input id="f-expires" type="datetime-local"></label>
-      </div>
-      <label>Description <input id="f-description" maxlength="500"></label>
-      <div class="cols">
-        <label>Mode
-          <select id="f-mode"><option value="read_only">read-only</option><option value="read_write">read &amp; write</option></select>
-        </label>
-        <label class="check"><input type="checkbox" id="f-enabled" checked> Enabled</label>
-      </div>
-      <label>Subdirectory (key root inside the workspace, empty = whole workspace)
-        <div class="picker"><input id="f-subdir" placeholder="e.g. projects/alpha"><button type="button" id="pick-subdir">Browse…</button></div>
-      </label>
-      <div id="dir-picker" class="card inset" hidden>
-        <div class="toolbar"><code id="dir-current">/</code>
-          <span><button type="button" id="dir-up">Up</button> <button type="button" id="dir-choose" class="primary">Use this directory</button></span></div>
-        <ul id="dir-list" class="dirs"></ul>
-      </div>
-      <fieldset>
-        <legend>Tools <label class="check inline"><input type="checkbox" id="f-alltools"> all tools (incl. future ones)</label></legend>
-        <div id="f-tools" class="tools"></div>
-        <p class="muted small">Write tools only work with mode “read &amp; write” (and if the server is not in read-only mode).</p>
-        <label class="check"><input type="checkbox" id="f-runcode"> Allow running code (<code>run_js</code>, <code>run_python</code>,
-          skill scripts: each run in an isolated sandbox; by default on a copy of the files and without network) – never included in “all tools”</label>
-        <p id="f-runcode-off" class="muted small" hidden>The code runner is not configured on this server (RUNNER_URL / RUNNER_TOKEN).</p>
-        <div id="f-grants" class="grants">
-          <label class="check"><input type="checkbox" id="f-runws"> Scripts work live in the key root (mounted at <code>/workspace</code>;
-            read-write only in mode “read &amp; write”; excluded names stay hidden; writes are not in the access log)</label>
-          <label class="check"><input type="checkbox" id="f-runlocal"> Scripts may access the local network (private addresses, e.g. LAN,
-            the Docker host – never the MCP stack itself)</label>
-          <label class="check"><input type="checkbox" id="f-runinet"> Scripts may access the internet (public addresses)</label>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>Skills</legend>
-        <p class="muted small">Skills are folders with a <code>SKILL.md</code> in <code>.claude/skills/</code> or <code>.skills/</code> of the
-          key's subdirectory and of the workspace root (the most specific one wins). They are read-only and only reachable through the skill
-          tools; running their scripts also needs “Allow running code”. Never included in “all tools”.</p>
-        <div class="cols">
-          <label>Skills for this key
-            <select id="f-skills-mode">
-              <option value="off">off</option>
-              <option value="all">all skills (incl. future ones)</option>
-              <option value="list">only selected skills</option>
-            </select></label>
-          <label id="f-skills-names-wrap">Other skill names (not found yet; comma or one per line)<textarea id="f-skills-names" rows="2" placeholder="pdf-report"></textarea></label>
-        </div>
-        <div id="f-skills-found" class="tools"></div>
-        <div id="f-skills-warn" class="card notice small" hidden></div>
-      </fieldset>
-      <fieldset>
-        <legend>Other MCP servers</legend>
-        <p class="muted small">Tools of the selected servers are offered as <code>&lt;server&gt;__&lt;tool&gt;</code>. What is allowed
-          there is decided by the credentials stored for the server (tab “MCP servers”) – the mode, tool list and subdirectory of this
-          key do not apply. Never included in “all tools”.</p>
-        <div id="f-servers" class="tools"></div>
-      </fieldset>
-      <div class="cols">
-        <label>Extra excluded names (one per line, wildcards allowed)<textarea id="f-excludes" rows="3" placeholder="*.key&#10;secrets"></textarea></label>
-        <label>URL host allow list (empty = all public hosts)<textarea id="f-urlallow" rows="3" placeholder="example.com&#10;*.wikipedia.org"></textarea></label>
-        <label>URL host deny list<textarea id="f-urldeny" rows="3"></textarea></label>
-      </div>
-      <div class="cols">
-        <label>Max read bytes <input id="f-maxread" type="number" min="1" placeholder="server limit"></label>
-        <label>Max write bytes <input id="f-maxwrite" type="number" min="1" placeholder="server limit"></label>
-        <label>Max download bytes <input id="f-maxdownload" type="number" min="1" placeholder="server limit"></label>
-      </div>
-      <p id="edit-error" class="error"></p>
+  <!-- key editor: overview/navigation on the left, collapsible sections on the right, sticky action bar -->
+  <section id="view-edit" hidden>
+    <form id="edit-form" class="editor" novalidate>
       <div class="toolbar">
-        <span>
-          <button type="submit" class="primary">Save</button>
-          <button type="button" id="edit-cancel">Cancel</button>
-        </span>
-        <span id="edit-danger" hidden>
-          <button type="button" id="edit-rotate">Rotate key</button>
-          <button type="button" id="edit-delete" class="danger">Delete key</button>
+        <h2 id="edit-title">New key</h2>
+        <span class="segmented" role="group" aria-label="Sections">
+          <button type="button" id="edit-one" title="Open only the selected section, close the others">Show one</button>
+          <button type="button" id="edit-expand" title="Open all sections">Expand all</button>
+          <button type="button" id="edit-collapse" title="Close all sections">Collapse all</button>
         </span>
       </div>
+      <div class="editor-grid">
+        <aside class="editor-side">
+          <nav id="edit-nav" class="card editor-nav" aria-label="Sections and effective rights"></nav>
+          <div class="card editor-actions">
+            <div class="actions-row">
+              <button type="submit" class="primary">Save</button>
+              <button type="button" id="edit-cancel">Cancel</button>
+            </div>
+            <span id="edit-dirty" class="muted small" hidden>● unsaved changes</span>
+            <p id="edit-error" class="error"></p>
+            <div id="edit-danger" class="actions-row" hidden>
+              <button type="button" id="edit-rotate">Rotate key</button>
+              <button type="button" id="edit-delete" class="danger">Delete key</button>
+            </div>
+          </div>
+        </aside>
+        <div class="editor-main" id="edit-main">
+
+          <section class="card esec" data-sec="general">
+            <header class="esec-head"><h3>General</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label class="span-2">Name <input id="f-name" required maxlength="100"></label>
+                <label>Expires <span class="muted small">(empty = never)</span><input id="f-expires" type="datetime-local"></label>
+              </div>
+              <div class="cols cols-3">
+                <label class="span-2">Description <input id="f-description" maxlength="500" placeholder="What the key is used for"></label>
+                <label class="check"><input type="checkbox" id="f-enabled" checked> Enabled</label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="access">
+            <header class="esec-head"><h3>Workspace access</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label>Mode
+                  <select id="f-mode"><option value="read_only">read-only</option><option value="read_write">read &amp; write</option></select>
+                </label>
+                <label class="span-2">Subdirectory <span class="muted small">(key root; empty = whole workspace)</span>
+                  <div class="picker"><input id="f-subdir" placeholder="e.g. projects/alpha"><button type="button" id="pick-subdir">Browse…</button></div>
+                </label>
+              </div>
+              <p id="f-subdir-hint" class="hint warn-text" hidden></p>
+              <div id="dir-picker" class="card inset" hidden>
+                <div class="toolbar"><code id="dir-current">/</code>
+                  <span><button type="button" id="dir-up">Up</button> <button type="button" id="dir-choose" class="primary">Use this directory</button></span></div>
+                <ul id="dir-list" class="dirs"></ul>
+                <div id="dir-new" class="picker dir-new">
+                  <input id="dir-new-name" placeholder="New folder in this directory" maxlength="100">
+                  <button type="button" id="dir-create">Create folder</button>
+                </div>
+                <p id="dir-new-off" class="hint" hidden>New folders can only be created on the first level of the workspace and one level below.</p>
+                <p id="dir-error" class="error"></p>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="tools">
+            <header class="esec-head"><h3>Tools</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="row-between">
+                <label class="check flat"><input type="checkbox" id="f-alltools"> All tools (incl. future ones)</label>
+                <span class="muted small" id="f-tools-quick">Select: <button type="button" class="link" data-pick="all">all</button> ·
+                  <button type="button" class="link" data-pick="read">read-only tools</button> ·
+                  <button type="button" class="link" data-pick="none">none</button></span>
+              </div>
+              <p id="f-tools-rowarn" class="hint warn-text" hidden>Write tools are selected, but the key is read-only: they stay inactive.</p>
+              <div id="f-tools" class="tools"></div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="code">
+            <header class="esec-head"><h3>Running code</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <label class="check flat"><input type="checkbox" id="f-runcode"> Allow running code
+                (<code>run_js</code>, <code>run_python</code>, skill scripts)</label>
+              <p class="hint">Each run gets an isolated sandbox – by default on a copy of the files and without network. Never included in “all tools”.</p>
+              <p id="f-runcode-off" class="hint warn-text" hidden>The code runner is not configured on this server (RUNNER_URL / RUNNER_TOKEN).</p>
+              <div id="f-grants" class="grants">
+                <label class="grant"><input type="checkbox" id="f-runws"><span><strong>Live workspace</strong>
+                  <span class="hint">Key root mounted at <code>/workspace</code>; read-write only in mode “read &amp; write”; excluded names stay hidden; writes are not in the access log</span></span></label>
+                <label class="grant"><input type="checkbox" id="f-runlocal"><span><strong>Local network</strong>
+                  <span class="hint">Private addresses (LAN, the Docker host) – never the MCP stack itself</span></span></label>
+                <label class="grant"><input type="checkbox" id="f-runinet"><span><strong>Internet</strong>
+                  <span class="hint">Public addresses</span></span></label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="skills">
+            <header class="esec-head"><h3>Skills</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols">
+                <label>Skills for this key
+                  <select id="f-skills-mode">
+                    <option value="off">off</option>
+                    <option value="all">all skills (incl. future ones)</option>
+                    <option value="list">only selected skills</option>
+                  </select></label>
+                <label id="f-skills-names-wrap">Other skill names <span class="muted small">(not found yet; comma or one per line)</span><textarea id="f-skills-names" rows="2" placeholder="pdf-report"></textarea></label>
+              </div>
+              <div id="f-skills-found" class="tools"></div>
+              <div id="f-skills-warn" class="card notice small" hidden></div>
+              <details class="help"><summary>About skills</summary>
+                <p>Skills are folders with a <code>SKILL.md</code> in <code>.claude/skills/</code> or <code>.skills/</code> of the key's
+                  subdirectory and of the workspace root (the most specific one wins). They are read-only and only reachable through the
+                  skill tools; running their scripts also needs “Allow running code”. Never included in “all tools”.</p></details>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="servers">
+            <header class="esec-head"><h3>Other MCP servers</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div id="f-servers" class="tools"></div>
+              <details class="help"><summary>About other MCP servers</summary>
+                <p>Tools of the selected servers are offered as <code>&lt;server&gt;__&lt;tool&gt;</code>. What is allowed there is decided by
+                  the credentials stored for the server (tab “MCP servers”) – the mode, tool list and subdirectory of this key do not apply.
+                  Never included in “all tools”.</p></details>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="restrictions">
+            <header class="esec-head"><h3>Restrictions</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label>Extra excluded names <span class="muted small">(one per line, wildcards)</span><textarea id="f-excludes" rows="3" placeholder="*.key&#10;secrets"></textarea></label>
+                <label>URL host allow list <span class="muted small">(empty = all public hosts)</span><textarea id="f-urlallow" rows="3" placeholder="example.com&#10;*.wikipedia.org"></textarea></label>
+                <label>URL host deny list<textarea id="f-urldeny" rows="3"></textarea></label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="limits">
+            <header class="esec-head"><h3>Limits</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label>Max read bytes <input id="f-maxread" type="number" min="1" placeholder="server limit"></label>
+                <label>Max write bytes <input id="f-maxwrite" type="number" min="1" placeholder="server limit"></label>
+                <label>Max download bytes <input id="f-maxdownload" type="number" min="1" placeholder="server limit"></label>
+              </div>
+              <p class="hint" id="f-limits-server"></p>
+            </div>
+          </section>
+        </div>
+      </div>
+
     </form>
   </section>
 

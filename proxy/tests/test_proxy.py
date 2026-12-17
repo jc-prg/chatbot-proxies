@@ -571,3 +571,35 @@ def test_truncated_tool_result_is_reported(cfg, ollama, bridge):
     call = data["information"]["tool_calls"][0]
     assert call["truncated"] is True and call["chars"] == len("result of read_file(a.txt)")
     assert "the first 10 of 26 characters" in ollama.requests[1]["messages"][-1]["content"]
+
+
+# ---------------------------------------------------------------------------- test sessions (admin frontend)
+
+def _session_token(secret, exp):
+    """Same format as server/app/test_sessions.py."""
+    import base64, hashlib, hmac as _hmac
+    b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+    body = b64(json.dumps({"k": 1, "e": exp, "f": "0" * 16}).encode())
+    return f"mcpt_{body}.{b64(_hmac.new(secret.encode(), body.encode(), hashlib.sha256).digest())}"
+
+
+def test_test_session_replaces_proxy_key_and_pins_mcp_key(cfg, bridge):
+    import time
+    cfg.test_session_secret = "s" * 32
+    client = TestClient(build_app(cfg, bridge=bridge))
+    token = _session_token(cfg.test_session_secret, int(time.time()) + 600)
+    S = {"X-API-Key": token}
+    r = client.post("/run", json={"prompt": "hi", "tools": True, "mcp_key": "mcpk_other"}, headers=S)
+    assert r.status_code == 200, r.json()
+    assert bridge.keys == [token]                       # never the request's or the proxy's own MCP key
+    client.get("/mcp/tools", headers={**S, "X-MCP-Key": "mcpk_other"})
+    assert bridge.keys[-1] == token
+    assert client.get("/health", headers=S).json()["test_session"] is True
+    assert client.get("/health", headers=H).json()["test_session"] is False
+    # expired, forged or without a configured secret: rejected
+    assert client.post("/run", json={"prompt": "hi"},
+                       headers={"X-API-Key": _session_token(cfg.test_session_secret, int(time.time()) - 1)}).status_code == 401
+    assert client.post("/run", json={"prompt": "hi"},
+                       headers={"X-API-Key": _session_token("x" * 32, int(time.time()) + 600)}).status_code == 401
+    cfg.test_session_secret = ""
+    assert TestClient(build_app(cfg, bridge=bridge)).post("/run", json={"prompt": "hi"}, headers=S).status_code == 401

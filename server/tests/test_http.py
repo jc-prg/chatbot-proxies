@@ -151,6 +151,76 @@ def test_disabled_and_rotated_keys(servers):
     assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 401
 
 
+def test_test_session(settings, workspace):
+    settings.test_session_secret = "s" * 32
+    db = Database(settings.db_path)
+    with ServerThread(build_mcp_app(McpService(settings, db))) as mcp_srv, \
+            ServerThread(build_admin_app(settings, db)) as admin_srv:
+        mcp_url, admin_url = mcp_srv.url, admin_srv.url
+        key_id, _ = create_key(admin_url, mode="read_only", tools=["list_dir"])
+        status, data = admin(admin_url, "POST", f"/api/keys/{key_id}/test-session")
+        assert status == 200 and data["token"].startswith("mcpt_") and data["key"]["id"] == key_id
+        assert "secret" not in data and data["proxy_port"] == settings.proxy_published_port
+        token = data["token"]
+
+        async def body(s):
+            return [t.name for t in (await s.list_tools()).tools]
+        assert run(mcp_url, token, body) == ["list_dir"]          # the key's rights
+        _, logs = admin(admin_url, "GET", f"/api/logs?key_id={key_id}")
+        assert logs["logs"][0]["key_prefix"].endswith("(test session)")
+
+        headers = {"X-API-Key": token, "Accept": "application/json, text/event-stream"}
+        init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "t", "version": "1"}}}
+        forged = token[:-3] + ("AAA" if not token.endswith("AAA") else "BBB")
+        assert httpx.post(mcp_url + "/mcp", json=init, headers={**headers, "X-API-Key": forged}).status_code == 401
+        admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"enabled": False})
+        assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 401
+        assert admin(admin_url, "POST", f"/api/keys/{key_id}/test-session")[0] == 409
+        admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"enabled": True})
+        assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 200
+        admin(admin_url, "POST", f"/api/keys/{key_id}/rotate")              # rotating ends the session
+        r = httpx.post(mcp_url + "/mcp", json=init, headers=headers)
+        assert r.status_code == 401 and r.json()["code"] == "test_session_revoked"
+        assert admin(admin_url, "POST", "/api/keys/999/test-session")[0] == 404
+
+
+def test_test_session_disabled_without_secret(servers):
+    _, admin_url = servers
+    key_id, _ = create_key(admin_url)
+    status, data = admin(admin_url, "POST", f"/api/keys/{key_id}/test-session")
+    assert status == 409 and "TEST_SESSION_SECRET" in data["error"]
+
+
+def test_admin_folders(servers, workspace):
+    _, admin_url = servers
+    assert admin(admin_url, "POST", "/api/dirs", json={"path": "newtop"})[0] == 201
+    assert (workspace / "newtop").is_dir()
+    assert admin(admin_url, "POST", "/api/dirs", json={"path": "newtop/child"})[0] == 201
+    status, data = admin(admin_url, "POST", "/api/dirs", json={"path": "newtop/child/deep"})
+    assert status == 400 and "first level" in data["error"]
+    assert admin(admin_url, "POST", "/api/dirs", json={"path": "newtop"})[0] == 409
+    for bad in (".hidden", "a:b", "../x", "", ".git/x", "missing/x"):
+        assert admin(admin_url, "POST", "/api/dirs", json={"path": bad})[0] in (400, 404), bad
+    status, listing = admin(admin_url, "GET", "/api/dirs?path=newtop")
+    assert listing["entries"] == [{"name": "child", "empty": True}] and listing["can_create"] is True
+    assert admin(admin_url, "GET", "/api/dirs?path=newtop/child")[1]["can_create"] is False
+    # only empty folders, never a key's subdirectory
+    status, data = admin(admin_url, "DELETE", "/api/dirs?path=newtop")
+    assert status == 409 and "not empty" in data["error"]
+    create_key(admin_url, subdir="newtop/child")
+    status, data = admin(admin_url, "DELETE", "/api/dirs?path=newtop/child")
+    assert status == 409 and "subdirectory of key" in data["error"]
+    (workspace / "other").mkdir()
+    (workspace / "other" / ".DS_Store").write_text("x")      # hidden content counts
+    assert admin(admin_url, "DELETE", "/api/dirs?path=other")[0] == 409
+    (workspace / "other" / ".DS_Store").unlink()
+    assert admin(admin_url, "DELETE", "/api/dirs?path=other")[0] == 200 and not (workspace / "other").exists()
+    assert admin(admin_url, "DELETE", "/api/dirs?path=other")[0] == 404
+    assert admin(admin_url, "DELETE", "/api/dirs?path=")[0] == 400
+
+
 def test_frontend_is_revalidated(servers):
     _, admin_url = servers
     for path in ("/", "/static/app.js"):

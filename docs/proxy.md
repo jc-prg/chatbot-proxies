@@ -110,6 +110,14 @@ and hint, unless `GET /mcp/tools` lists `write_file` for the MCP key (checked on
 "MCP tools" is on and "Only these tools" (if set) contains `write_file`. The question in the chat shows the attached
 files as download chips; Retry/Proceed send the same uploaded files again, `history` names their paths, and the
 Markdown export lists them. Attached files that are not sent yet are not kept across reloads.
+Test sessions: opened from the admin frontend ("Test client" of a key, see
+[admin-frontend.md](admin-frontend.md)), the page takes the token from the URL fragment and uses it as proxy key; the
+key fields (proxy API key, MCP access key) are hidden and a box names the key and the expiry ("End test session"
+clears the tab's stored state and shows the fields again).
+The proxy accepts a valid test session token (signature with `TEST_SESSION_SECRET`, not expired) instead of
+`PROXY_API_KEY` on all endpoints and then always uses the token itself as MCP key – `mcp_key`, `X-MCP-Key` and
+`MCP_ACCESS_KEY` are ignored; the MCP server checks the token again and applies the rights of its key. `GET /health`
+reports `test_session: true/false`.
 An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
 from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand

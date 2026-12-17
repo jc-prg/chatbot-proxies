@@ -37,6 +37,7 @@ async function api(method, path, body) {
 // ---------------------------------------------------------------- views
 
 function show(view) {
+  document.body.classList.toggle("editing", view === "edit");   // fixed editor frame, see style.css
   for (const v of ["login", "keys", "edit", "servers", "server-edit", "logs", "config"]) $("view-" + v).hidden = v !== view;
   document.querySelectorAll("#nav .tab").forEach((b) =>
     b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")
@@ -99,13 +100,41 @@ async function loadKeys() {
       el("td", {},
         el("button", { onclick: () => openEditor(k) }, "Edit"), " ",
         el("button", { onclick: () => showLogsFor(k.id) }, "Logs"), " ",
-        el("button", { onclick: () => toggleKey(k) }, k.enabled ? "Disable" : "Enable"))));
+        el("button", { onclick: () => toggleKey(k) }, k.enabled ? "Disable" : "Enable"), " ",
+        testClientButton(k, expired))));
   }
   const sel = $("l-key");
   const cur = sel.value;
   sel.replaceChildren(el("option", { value: "" }, "All keys"), el("option", { value: "none" }, "Unauthenticated"),
     ...state.keys.map((k) => el("option", { value: k.id }, `${k.name} (${k.prefix}…)`)));
   sel.value = cur;
+}
+
+// "Test client": the proxy's test client in a new tab, acting with this key's rights (a short-lived test session
+// token replaces the proxy key and the MCP key; it is passed in the URL fragment, which is never sent to a server).
+function testClientButton(k, expired) {
+  const why = !state.config.config.test_sessions_enabled
+    ? "Test sessions are off: set TEST_SESSION_SECRET (scripts/init-env.sh) and restart the stack"
+    : !k.enabled ? "The key is disabled" : expired ? "The key has expired" : null;
+  return el("button", {
+    onclick: () => openTestClient(k), disabled: !!why,
+    title: why || "Open the proxy's test client with this key's rights – no proxy key or MCP key needed",
+  }, "Test client");
+}
+
+async function openTestClient(k) {
+  $("keys-error").textContent = "";
+  const win = window.open("about:blank", "_blank");   // opened right away, so popup blockers allow it
+  try {
+    const s = await api("POST", `/api/keys/${k.id}/test-session`);
+    const base = s.proxy_url || `${location.protocol}//${location.hostname}:${s.proxy_port}`;
+    const frag = new URLSearchParams({ session: s.token, name: s.key.name, exp: String(s.expires_at) });
+    const url = `${base}/#${frag}`;
+    if (win) { win.opener = null; win.location.href = url; } else window.open(url, "_blank", "noopener");
+  } catch (e) {
+    if (win) win.close();
+    $("keys-error").textContent = `Test client for “${k.name}”: ${e.message}`;
+  }
 }
 
 async function toggleKey(k) {
@@ -140,6 +169,196 @@ function renderToolChecks(selected) {
   }
   $("f-alltools").checked = selected === null;
   syncAllTools();
+}
+
+// ---------------------------------------------------------------- key editor layout: overview, sections, changes
+
+const SECTIONS = { general: "General", access: "Workspace access", tools: "Tools", code: "Running code",
+  skills: "Skills", servers: "Other MCP servers", restrictions: "Restrictions", limits: "Limits" };
+const COLLAPSED_KEY = "keyEditorCollapsed";
+const VIEW_KEY = "keyEditorView";   // "one" (default): only the selected section is open; "free": each on its own
+const fmtBytes = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)} kB` : `${n} B`;
+
+function checkedTools() {
+  return [...$("f-tools").querySelectorAll("input:checked")].map((i) => i.value);
+}
+
+// one-line summary per section: [text, risky?]
+function sectionSummaries() {
+  const cfg = state.config;
+  const rw = $("f-mode").value === "read_write";
+  const exp = $("f-expires").value;
+  const all = $("f-alltools").checked;
+  const tools = checkedTools();
+  const writes = cfg.tools.filter((t) => t.writes).map((t) => t.name);
+  const selWrites = all ? writes : tools.filter((t) => writes.includes(t));
+  const grants = [["f-runws", "live workspace"], ["f-runlocal", "local network"], ["f-runinet", "internet"]]
+    .filter(([id]) => $(id).checked).map(([, n]) => n);
+  const skillsMode = $("f-skills-mode").value;
+  let skillCount = 0;
+  if (skillsMode === "list") {
+    skillCount = new Set([...$("f-skills-found").querySelectorAll("input:checked")].map((i) => i.value)
+      .concat(lines($("f-skills-names").value))).size;
+  }
+  const servers = [...$("f-servers").querySelectorAll("input:checked")].map((i) => i.value);
+  const ex = lines($("f-excludes").value).length, allow = lines($("f-urlallow").value).length,
+    deny = lines($("f-urldeny").value).length;
+  const limits = [["f-maxread", "read"], ["f-maxwrite", "write"], ["f-maxdownload", "download"]]
+    .filter(([id]) => $(id).value).map(([id, n]) => `${n} ${fmtBytes(Number($(id).value))}`);
+  return {
+    general: [[$("f-enabled").checked ? "enabled" : "disabled",
+      exp ? "expires " + new Date(exp).toLocaleString() : "never expires"].join(" · "), !$("f-enabled").checked],
+    access: [(rw ? "read & write" : "read-only") + " · " + ($("f-subdir").value.trim() ? "/" + $("f-subdir").value.trim() : "whole workspace")
+      + (state.subdirMissing ? " (missing!)" : ""), (rw && !$("f-subdir").value.trim()) || !!state.subdirMissing],
+    tools: [all ? "all tools" : `${tools.length} of ${$("f-tools").querySelectorAll("input").length} selected`
+      + (selWrites.length ? (rw ? ` · ${selWrites.length} write` : " · write tools inactive (read-only)") : ""), false],
+    code: [!$("f-runcode").checked ? "off" : !cfg.config.runner_enabled ? "on – runner not configured"
+      : "on" + (grants.length ? " · " + grants.join(" · ") : " · sandbox copy, no network"),
+      $("f-runcode").checked && grants.length > 0],
+    skills: [skillsMode === "off" ? "off" : skillsMode === "all" ? "all skills" : `${skillCount} selected`, false],
+    servers: [servers.length ? servers.join(", ") : (state.servers || []).length ? "none" : "none defined", false],
+    restrictions: [ex || allow || deny ? [ex ? `${ex} excluded` : "", allow ? `allow ${allow} host(s)` : "",
+      deny ? `deny ${deny} host(s)` : ""].filter(Boolean).join(" · ") : "none", false],
+    limits: [limits.length ? limits.join(" · ") : "server limits", false],
+  };
+}
+
+function updateOverview() {
+  if (!state.config || $("view-edit").hidden) return;
+  const sums = sectionSummaries();
+  const base = state.editorBaseline || {};
+  const now = editorSnapshot();
+  const nav = $("edit-nav");
+  if (!nav.childElementCount) {
+    nav.append(el("div", { class: "muted small", style: "padding: 4px 8px 6px" }, "Overview"),
+      ...Object.entries(SECTIONS).map(([id, title]) => el("a", { href: "#", "data-sec": id,
+        onclick: (ev) => { ev.preventDefault(); gotoSection(id); } },
+        el("span", { class: "nav-title" }, title), el("span", { class: "nav-sum" }))));
+  }
+  for (const [id, [text, risk]] of Object.entries(sums)) {
+    const a = nav.querySelector(`a[data-sec="${id}"]`);
+    a.querySelector(".nav-sum").textContent = text;
+    a.querySelector(".nav-sum").classList.toggle("risk", !!risk);
+    a.classList.toggle("changed", !!base[id] && base[id] !== now[id]);
+    const head = document.querySelector(`.esec[data-sec="${id}"] .esec-sum`);
+    head.textContent = text;
+    head.classList.toggle("risk", !!risk);
+  }
+  const dirty = !!state.editorBaseline && JSON.stringify(base) !== JSON.stringify(now);
+  $("edit-dirty").hidden = !dirty;
+  const rw = $("f-mode").value === "read_write";
+  const writes = state.config.tools.filter((t) => t.writes).map((t) => t.name);
+  $("f-tools-rowarn").hidden = rw || $("f-alltools").checked || !checkedTools().some((t) => writes.includes(t));
+  $("f-tools-quick").hidden = $("f-alltools").checked;
+}
+
+// per-section snapshot of the form values, to mark changed sections and unsaved changes
+function editorSnapshot() {
+  const out = {};
+  document.querySelectorAll("#edit-form .esec").forEach((sec) => {
+    out[sec.dataset.sec] = JSON.stringify([...sec.querySelectorAll("input, select, textarea")]
+      .filter((i) => !i.closest("#dir-picker"))   // the folder name of "Create folder" is not a key setting
+      .map((i) => (i.type === "checkbox" ? i.checked : i.value)));
+  });
+  return out;
+}
+
+function editorDirty() {
+  return !!state.editorBaseline && JSON.stringify(state.editorBaseline) !== JSON.stringify(editorSnapshot());
+}
+
+function collapsedSections() {
+  try { return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || ["restrictions", "limits"]); }
+  catch { return new Set(); }
+}
+
+const editorSections = () => [...document.querySelectorAll("#edit-form .esec")];
+const viewMode = () => localStorage.getItem(VIEW_KEY) === "free" ? "free" : "one";
+
+function setCollapsed(sec, collapsed, remember = true) {
+  sec.classList.toggle("collapsed", collapsed);
+  sec.querySelector(".esec-head").setAttribute("aria-expanded", String(!collapsed));
+  if (!remember || viewMode() === "one") return;
+  const set = collapsedSections();
+  collapsed ? set.add(sec.dataset.sec) : set.delete(sec.dataset.sec);
+  localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...set]));
+}
+
+// "Show one": open just this section and close the others
+function showOnly(id) {
+  state.oneOpen = id;
+  editorSections().forEach((s) => setCollapsed(s, s.dataset.sec !== id));
+  document.querySelectorAll("#edit-nav a").forEach((a) => a.classList.toggle("active", a.dataset.sec === id));
+}
+
+function setViewMode(mode, apply) {
+  localStorage.setItem(VIEW_KEY, mode);
+  $("edit-one").classList.toggle("active", mode === "one");
+  $("edit-expand").classList.toggle("active", apply === "expand");
+  $("edit-collapse").classList.toggle("active", apply === "collapse");
+  if (mode === "one") showOnly(state.oneOpen || "general");
+  else if (apply) editorSections().forEach((s) => setCollapsed(s, apply === "collapse"));
+}
+
+// sections as they were when the editor opened: one section, or the remembered open/closed states
+function applyViewMode() {
+  if (viewMode() === "one") return setViewMode("one");
+  const collapsed = collapsedSections();
+  editorSections().forEach((s) => setCollapsed(s, collapsed.has(s.dataset.sec), false));
+  setViewMode("free");
+}
+
+// the sections scroll in their own column on wide screens, with the page on narrow ones
+function scrollEditorTop() {
+  $("edit-main").scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+
+function gotoSection(id) {
+  const sec = document.querySelector(`.esec[data-sec="${id}"]`);
+  if (viewMode() === "one") showOnly(id); else setCollapsed(sec, false);
+  if (viewMode() === "one") scrollEditorTop();
+  else sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  sec.classList.add("flash");
+  setTimeout(() => sec.classList.remove("flash"), 700);
+  document.querySelectorAll("#edit-nav a").forEach((a) => a.classList.toggle("active", a.dataset.sec === id));
+}
+
+function initEditorLayout() {
+  editorSections().forEach((sec) => {
+    const head = sec.querySelector(".esec-head");
+    head.tabIndex = 0;
+    head.setAttribute("role", "button");
+    const toggle = () => {
+      if (viewMode() === "one" && sec.classList.contains("collapsed")) showOnly(sec.dataset.sec);
+      else setCollapsed(sec, !sec.classList.contains("collapsed"));
+    };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
+  });
+  $("edit-one").addEventListener("click", () => setViewMode("one"));
+  $("edit-expand").addEventListener("click", () => setViewMode("free", "expand"));
+  $("edit-collapse").addEventListener("click", () => setViewMode("free", "collapse"));
+  $("edit-form").addEventListener("input", updateOverview);
+  $("edit-form").addEventListener("change", updateOverview);
+  $("f-tools-quick").addEventListener("click", (ev) => {
+    const pick = ev.target.dataset && ev.target.dataset.pick;
+    if (!pick) return;
+    const writes = new Set(state.config.tools.filter((t) => t.writes).map((t) => t.name));
+    $("f-tools").querySelectorAll("input").forEach((i) => {
+      i.checked = pick === "all" || (pick === "read" && !writes.has(i.value));
+    });
+    updateOverview();
+  });
+  window.addEventListener("beforeunload", (ev) => {
+    if (!$("view-edit").hidden && editorDirty()) { ev.preventDefault(); ev.returnValue = ""; }
+  });
+}
+
+function leaveEditor() {
+  if (editorDirty() && !confirm("Discard the unsaved changes?")) return;
+  state.editorBaseline = null;
+  show("keys");
 }
 
 // the script grants only matter with "Allow running code"
@@ -188,7 +407,19 @@ function openEditor(k) {
   $("edit-danger").hidden = !k;
   $("edit-error").textContent = "";
   $("dir-picker").hidden = true;
+  const c = state.config.config;
+  $("f-limits-server").textContent = `Server limits: read ${fmtBytes(c.max_read_bytes)} · write ${fmtBytes(c.max_write_bytes)}`
+    + ` · download ${fmtBytes(c.max_download_bytes)}. A key can only lower them.`;
   show("edit");
+  state.editorBaseline = editorSnapshot();
+  updateOverview();
+  document.querySelectorAll("#edit-nav a").forEach((a) => a.classList.remove("active"));
+  state.oneOpen = "general";
+  state.subdirMissing = false;
+  $("f-subdir-hint").hidden = true;
+  checkSubdir();
+  applyViewMode();
+  scrollEditorTop();
 }
 
 function collectForm() {
@@ -223,6 +454,12 @@ function collectForm() {
 async function saveKey(ev) {
   ev.preventDefault();
   $("edit-error").textContent = "";
+  if (!$("f-name").value.trim()) {
+    gotoSection("general");
+    $("f-name").focus();
+    $("edit-error").textContent = "A name is required.";
+    return;
+  }
   try {
     const data = collectForm();
     if (state.editing) {
@@ -231,6 +468,7 @@ async function saveKey(ev) {
       const res = await api("POST", "/api/keys", data);
       showSecret(res.secret);
     }
+    state.editorBaseline = null;
     await loadKeys();
     show("keys");
   } catch (e) {
@@ -241,6 +479,7 @@ async function saveKey(ev) {
 async function rotateKey() {
   if (!confirm("Create a new secret for this key? The old secret stops working immediately.")) return;
   const res = await api("POST", `/api/keys/${state.editing.id}/rotate`);
+  state.editorBaseline = null;
   showSecret(res.secret);
   await loadKeys();
   show("keys");
@@ -249,6 +488,7 @@ async function rotateKey() {
 async function deleteKey() {
   if (!confirm(`Delete key “${state.editing.name}”? Its log entries are kept.`)) return;
   await api("DELETE", `/api/keys/${state.editing.id}`);
+  state.editorBaseline = null;
   await loadKeys();
   show("keys");
 }
@@ -264,7 +504,11 @@ async function loadKeySkills(id) {
   } catch (e) {
     state.skillWarnings = ["Could not load the skills: " + e.message];
   }
+  // the found skills add checkboxes: they belong to the loaded state, not to the user's changes
+  const untouched = state.editorBaseline && state.editorBaseline.skills === editorSnapshot().skills;
   renderSkills();
+  if (untouched) state.editorBaseline.skills = editorSnapshot().skills;
+  updateOverview();
 }
 
 function renderSkills() {
@@ -310,15 +554,89 @@ function collectSkills() {
 // ---------------------------------------------------------------- subdir picker
 
 async function loadDirs(path) {
+  $("dir-error").textContent = "";
   try {
     const res = await api("GET", "/api/dirs?path=" + encodeURIComponent(path));
     state.dirPath = res.path;
     $("dir-current").textContent = "/" + res.path;
-    $("dir-list").replaceChildren(...(res.dirs.length ? res.dirs.map((d) =>
-      el("li", { onclick: () => loadDirs(res.path ? `${res.path}/${d}` : d) }, "📁 " + d))
+    const sub = (d) => (res.path ? `${res.path}/${d}` : d);
+    const entries = res.entries || res.dirs.map((d) => ({ name: d, empty: false }));
+    $("dir-list").replaceChildren(...(entries.length ? entries.map((d) =>
+      el("li", { onclick: () => loadDirs(sub(d.name)), title: "Open " + sub(d.name) },
+        el("span", { class: "dir-name" }, "📁 " + d.name),
+        d.empty ? el("button", { type: "button", class: "dir-del danger", title: "Delete this empty folder",
+          onclick: (ev) => { ev.stopPropagation(); deleteDir(sub(d.name)); } }, "Delete") : null))
       : [el("li", { class: "muted" }, "(no subdirectories)")]));
+    $("dir-new").hidden = !res.can_create;
+    $("dir-new-off").hidden = !!res.can_create;
   } catch (e) {
-    $("edit-error").textContent = e.message;
+    $("dir-error").textContent = e.message;
+  }
+}
+
+// hint below the subdirectory field when the folder does not exist (saving would be refused)
+let subdirTimer = null;
+function checkSubdirSoon() {
+  clearTimeout(subdirTimer);
+  subdirTimer = setTimeout(checkSubdir, 300);
+}
+
+async function checkSubdir() {
+  const raw = $("f-subdir").value.trim().replace(/^\/+|\/+$/g, "");
+  const hint = $("f-subdir-hint");
+  let missing = false, notFound = false, text = "";
+  if (raw) {
+    try {
+      await api("GET", "/api/dirs?path=" + encodeURIComponent(raw));
+    } catch (e) {
+      missing = true;
+      notFound = e.message === "not found";
+      text = notFound
+        ? `The folder “/${raw}” does not exist (or is excluded) – the key cannot be saved with it.`
+        : `Subdirectory: ${e.message}`;
+    }
+  }
+  if ($("f-subdir").value.trim().replace(/^\/+|\/+$/g, "") !== raw) return;   // changed meanwhile
+  state.subdirMissing = missing;
+  hint.replaceChildren(text);
+  const parts = raw.split("/").filter(Boolean);
+  if (notFound && parts.length <= 2) {
+    hint.append(" ", el("button", { type: "button", class: "link", onclick: async () => {
+      try {
+        await api("POST", "/api/dirs", { path: parts.join("/") });
+        checkSubdir();
+        if (!$("dir-picker").hidden) loadDirs(state.dirPath);
+      } catch (err) { hint.replaceChildren(`Could not create “/${raw}”: ${err.message}`); }
+    } }, "Create it now"));
+  }
+  hint.hidden = !missing;
+  updateOverview();
+}
+
+async function createDir() {
+  const name = $("dir-new-name").value.trim();
+  if (!name) { $("dir-new-name").focus(); return; }
+  $("dir-error").textContent = "";
+  const path = state.dirPath ? `${state.dirPath}/${name}` : name;
+  try {
+    await api("POST", "/api/dirs", { path });
+    $("dir-new-name").value = "";
+    await loadDirs(state.dirPath);
+    checkSubdir();
+  } catch (e) {
+    $("dir-error").textContent = e.message;
+  }
+}
+
+async function deleteDir(path) {
+  if (!confirm(`Delete the empty folder “/${path}”?`)) return;
+  $("dir-error").textContent = "";
+  try {
+    await api("DELETE", "/api/dirs?path=" + encodeURIComponent(path));
+    await loadDirs(state.dirPath);
+    checkSubdir();
+  } catch (e) {
+    $("dir-error").textContent = e.message;
   }
 }
 
@@ -493,6 +811,8 @@ $("login-form").addEventListener("submit", (ev) => {
 });
 $("logout").addEventListener("click", logout);
 document.querySelectorAll("#nav .tab").forEach((b) => b.addEventListener("click", () => {
+  if (!$("view-edit").hidden && editorDirty() && !confirm("Discard the unsaved changes?")) return;
+  state.editorBaseline = null;
   show(b.dataset.view);
   if (b.dataset.view === "logs") { state.logOffset = 0; loadLogs(); }
   if (b.dataset.view === "keys") loadKeys();
@@ -505,7 +825,8 @@ $("s-delete").addEventListener("click", deleteServer);
 $("s-add-header").addEventListener("click", () => $("s-headers").append(headerRow(null)));
 $("new-key").addEventListener("click", () => openEditor(null));
 $("edit-form").addEventListener("submit", saveKey);
-$("edit-cancel").addEventListener("click", () => show("keys"));
+$("edit-cancel").addEventListener("click", leaveEditor);
+initEditorLayout();
 $("edit-rotate").addEventListener("click", rotateKey);
 $("edit-delete").addEventListener("click", deleteKey);
 $("f-alltools").addEventListener("change", syncAllTools);
@@ -515,8 +836,11 @@ $("f-skills-mode").addEventListener("change", () => {
   renderSkills();
 });
 $("pick-subdir").addEventListener("click", () => { $("dir-picker").hidden = false; loadDirs($("f-subdir").value.trim()); });
+$("dir-create").addEventListener("click", createDir);
+$("dir-new-name").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); createDir(); } });
 $("dir-up").addEventListener("click", () => loadDirs(state.dirPath.split("/").slice(0, -1).join("/")));
-$("dir-choose").addEventListener("click", () => { $("f-subdir").value = state.dirPath; $("dir-picker").hidden = true; });
+$("dir-choose").addEventListener("click", () => { $("f-subdir").value = state.dirPath; $("dir-picker").hidden = true; checkSubdir(); });
+$("f-subdir").addEventListener("input", checkSubdirSoon);
 $("secret-copy").addEventListener("click", () => navigator.clipboard.writeText($("secret-value").textContent));
 $("secret-close").addEventListener("click", () => { $("secret-box").hidden = true; $("secret-value").textContent = ""; });
 $("log-filter").addEventListener("submit", (ev) => { ev.preventDefault(); state.logOffset = 0; loadLogs(); });

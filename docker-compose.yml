@@ -26,6 +26,11 @@ services:
       RUN_MAX_FILES: ${RUN_MAX_FILES:-5000}
       RUN_MAX_BYTES: ${RUN_MAX_BYTES:-100000000}
       UPSTREAM_TOOLS_TTL: ${UPSTREAM_TOOLS_TTL:-300}
+      # test sessions: "Test client" in the admin frontend opens the proxy's test client with a key's rights
+      TEST_SESSION_SECRET: ${TEST_SESSION_SECRET:-}
+      TEST_SESSION_TTL: ${TEST_SESSION_TTL:-28800}
+      PROXY_PUBLIC_URL: ${PROXY_PUBLIC_URL:-}
+      PROXY_PUBLISHED_PORT: ${PROXY_PUBLISHED_PORT:-8098}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
       - ./data:/data
@@ -98,6 +103,7 @@ services:
       PROXY_UPLOAD_MAX_BYTES: ${PROXY_UPLOAD_MAX_BYTES:-5000000}
       PROXY_IMAGE_MAX_BYTES: ${PROXY_IMAGE_MAX_BYTES:-10000000}
       PROXY_MAX_IMAGES: ${PROXY_MAX_IMAGES:-4}
+      TEST_SESSION_SECRET: ${TEST_SESSION_SECRET:-}
     # optional: mount your own prompts
     #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro

@@ -3,6 +3,11 @@
 - **Authentication**: MCP requests need an access key (hash lookup, constant-time compare); admin API needs
   `ADMIN_TOKEN`; proxy needs `PROXY_API_KEY`. Each HTTP request is checked (stateless MCP), so disabling/rotating
   a key is immediate. Failed authentication is logged (key prefix only).
+- **Test sessions** (admin frontend → proxy test client): HMAC-signed, short-lived tokens (`TEST_SESSION_SECRET`,
+  `TEST_SESSION_TTL`) that act with one key's rights; they also replace the proxy key, but only together with that
+  key (the proxy never pairs them with another MCP key). They are bound to the key's current hash, so rotating the
+  key revokes them; disabling, expiring or deleting the key does too. Only the admin (admin token) can issue them; the
+  token travels in the URL fragment, which browsers do not send to servers.
 - **Path containment** (`server/app/paths.py`): relative paths only; no `..`, `~`, drive letters, NUL; result must
   equal its `realpath` (no symlinks) unless `FOLLOW_SYMLINKS`, in which case the target must stay inside the key root
   and not be excluded. Keys can be confined to a `subdir`.
