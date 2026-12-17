@@ -149,3 +149,13 @@ def test_disabled_and_rotated_keys(servers):
     assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 200
     admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"expires_at": "2000-01-01T00:00:00"})
     assert httpx.post(mcp_url + "/mcp", json=init, headers=headers).status_code == 401
+
+
+def test_frontend_is_revalidated(servers):
+    _, admin_url = servers
+    for path in ("/", "/static/app.js"):
+        r = httpx.get(admin_url + path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+    # static files answer a revalidation with 304 (index.html is small and always sent in full)
+    r = httpx.get(admin_url + "/static/app.js")
+    assert httpx.get(admin_url + "/static/app.js", headers={"If-None-Match": r.headers["etag"]}).status_code == 304

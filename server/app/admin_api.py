@@ -23,6 +23,15 @@ from .keys import (KeyContext, RightsError, default_rights, display_prefix, gene
 from .paths import Resolver, ToolError, is_excluded, split_rel
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+# the browser revalidates (ETag) on every load, so a new version of the frontend is used right after an update
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers.update(NO_CACHE)
+        return resp
 
 
 class ApiError(Exception):
@@ -279,7 +288,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                                        for d, e in zip(upstream.tool_summary(lst.tools), exposed)]})
 
     async def index(request: Request) -> Response:
-        return FileResponse(STATIC_DIR / "index.html")
+        return FileResponse(STATIC_DIR / "index.html", headers=NO_CACHE)
 
     routes = [
         Route("/health", health),
@@ -299,6 +308,6 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/api/logs", api(logs)),
         Route("/api/dirs", api(dirs)),
         Route("/", index),
-        Mount("/static", StaticFiles(directory=STATIC_DIR), name="static"),
+        Mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static"),
     ]
     return Starlette(routes=routes, lifespan=lifespan)

@@ -24,6 +24,9 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   logged, only their length), status, error, duration, bytes, client IP.
 - **Server config**: the effective, read-only server settings.
 
+The page and its files are sent with `Cache-Control: no-cache`, so the browser checks for a new version on every
+load (an update of the server is visible without clearing the cache).
+
 Logs are also written as JSON lines to stdout: `docker compose logs -f mcp-server`.
 
 To reach the frontend from another machine, set `ADMIN_BIND=0.0.0.0` – preferably only behind a TLS reverse proxy.
