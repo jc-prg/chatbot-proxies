@@ -55,6 +55,8 @@ class Config:
     mcp_timeout: int = 120
     file_max_bytes: int = 20_000_000      # /file downloads
     upload_max_bytes: int = 5_000_000     # /upload (the MCP key's write limit applies too)
+    image_max_bytes: int = 10_000_000     # one image sent to a vision model (attachment or view_image)
+    max_images: int = 4                   # images per /run request (attachments + view_image calls)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -88,6 +90,8 @@ class Config:
             mcp_timeout=_int("MCP_TIMEOUT", 120),
             file_max_bytes=_int("PROXY_FILE_MAX_BYTES", 20_000_000),
             upload_max_bytes=_int("PROXY_UPLOAD_MAX_BYTES", 5_000_000),
+            image_max_bytes=_int("PROXY_IMAGE_MAX_BYTES", 10_000_000),
+            max_images=max(0, _int("PROXY_MAX_IMAGES", 4)),
         )
 
     def default_timeout(self) -> int:

@@ -449,3 +449,102 @@ def test_attachment_validation(client, att, code):
 def test_attachments_need_tools(client):
     r = client.post("/run", json={"prompt": "x", "tools": False, "attachments": [{"path": "uploads/a"}]}, headers=H)
     assert r.json()["code"] == "attachments_need_tools"
+
+
+# ---------------------------------------------------------------------------- images (vision models)
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 10
+
+
+@pytest.fixture
+def vision(ollama):
+    ollama.capabilities = ["completion", "tools", "vision"]
+    return ollama
+
+
+def test_image_attachments_are_sent_as_images(client, vision, bridge):
+    import base64
+    bridge.files.update({"uploads/1-a.png": PNG, "uploads/2-b.jpg": JPEG, "uploads/3-c.csv": b"a,b"})
+    att = [{"path": p} for p in ("uploads/1-a.png", "uploads/2-b.jpg", "uploads/3-c.csv")]
+    r = client.post("/run", json={"prompt": "what is in the image?", "tools": True, "attachments": att}, headers=H)
+    data = r.json()
+    assert r.status_code == 200, data
+    user = vision.requests[0]["messages"][-1]
+    assert user["images"] == [base64.b64encode(PNG).decode(), base64.b64encode(JPEG).decode()]
+    assert "uploads/3-c.csv" in user["content"]
+    assert data["information"]["images"] == {"attached": ["uploads/1-a.png", "uploads/2-b.jpg"], "viewed": []}
+
+
+def test_image_attachment_needs_a_vision_model(client, ollama, bridge):
+    bridge.files.update({"uploads/a.png": PNG, "uploads/fake.png": b"not an image"})
+    r = client.post("/run", json={"prompt": "x", "tools": True, "attachments": [{"path": "uploads/a.png"}]}, headers=H)
+    assert (r.status_code, r.json()["code"]) == (400, "model_no_vision")
+
+
+def test_image_attachment_not_an_image(cfg, vision, bridge):
+    client = TestClient(build_app(cfg, bridge=bridge))
+    bridge.files["uploads/fake.png"] = b"not an image"
+    r = client.post("/run", json={"prompt": "x", "tools": True, "attachments": [{"path": "uploads/fake.png"}]}, headers=H)
+    assert (r.status_code, r.json()["code"]) == (400, "not_an_image")
+    cfg.max_images = 1
+    bridge.files.update({"uploads/a.png": PNG, "uploads/b.png": PNG})
+    r = client.post("/run", json={"prompt": "x", "tools": True,
+                                  "attachments": [{"path": "uploads/a.png"}, {"path": "uploads/b.png"}]}, headers=H)
+    assert (r.status_code, r.json()["code"]) == (400, "too_many_images")
+
+
+def test_view_image_tool(client, vision, bridge):
+    import base64
+    bridge.files["shots/home.png"] = PNG
+    vision.replies = [{"role": "assistant", "content": "", "tool_calls": [
+        {"function": {"name": "view_image", "arguments": {"path": "shots/home.png"}}},
+        {"function": {"name": "view_image", "arguments": {"path": "shots/missing.png"}}},
+        {"function": {"name": "view_image", "arguments": {"path": "notes.txt"}}}]},
+        {"role": "assistant", "content": "A home screen."}]
+    r = client.post("/run", json={"prompt": "describe shots/home.png", "tools": True}, headers=H)
+    data = r.json()
+    assert data["answer"] == "A home screen."
+    offered = [t["function"]["name"] for t in vision.requests[0]["tools"]]
+    assert offered == ["list_dir", "read_file", "view_image"]
+    msgs = vision.requests[1]["messages"]
+    tool_msgs = [m for m in msgs if m["role"] == "tool"]
+    assert "shown to you in the next message" in tool_msgs[0]["content"]
+    assert tool_msgs[1]["content"].startswith("error: not found") and tool_msgs[2]["content"].startswith("error: view_image reads only")
+    assert msgs[-1]["role"] == "user" and msgs[-1]["images"] == [base64.b64encode(PNG).decode()]
+    assert "shots/home.png" in msgs[-1]["content"]
+    assert [c["ok"] for c in data["information"]["tool_calls"]] == [True, False, False]
+    assert data["information"]["images"] == {"attached": [], "viewed": ["shots/home.png"]}
+    reads = [a for n, a in bridge.calls if n == "read_file"]
+    assert reads[0] == {"path": "shots/home.png", "encoding": "base64", "offset": 0}
+
+
+def test_view_image_only_for_vision_models_and_in_tool_lists(client, ollama, bridge):
+    client.post("/run", json={"prompt": "x", "tools": True}, headers=H)
+    assert "view_image" not in [t["function"]["name"] for t in ollama.requests[-1]["tools"]]
+    r = client.post("/run", json={"prompt": "x", "tools": ["read_file", "view_image"], "stream": True}, headers=H)
+    events = [json.loads(line) for line in r.text.splitlines()]
+    assert any(e["type"] == "note" and "no vision" in e["text"] for e in events)
+    assert events[0]["type"] == "start" and events[0]["vision"] is False
+
+
+def test_view_image_with_tool_list(client, vision):
+    client.post("/run", json={"prompt": "x", "tools": ["list_dir"]}, headers=H)
+    assert [t["function"]["name"] for t in vision.requests[-1]["tools"]] == ["list_dir"]
+    client.post("/run", json={"prompt": "x", "tools": ["list_dir", "view_image"]}, headers=H)
+    assert [t["function"]["name"] for t in vision.requests[-1]["tools"]] == ["list_dir", "view_image"]
+
+
+def test_view_image_limit(cfg, vision, bridge):
+    cfg.max_images = 1
+    bridge.files["a.png"] = PNG
+    vision.replies = [tool_call("view_image", path="a.png"), tool_call("view_image", path="a.png"),
+                      {"role": "assistant", "content": "ok"}]
+    data = TestClient(build_app(cfg, bridge=bridge)).post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    assert [c["ok"] for c in data["information"]["tool_calls"]] == [True, False]
+    assert "image limit" in data["information"]["tool_calls"][1]["error"]
+
+
+def test_models_report_vision(client, vision):
+    m = client.get("/models", headers=H).json()["models"][0]
+    assert m["vision"] is True and m["tools"] is True

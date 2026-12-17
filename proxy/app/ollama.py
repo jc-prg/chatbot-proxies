@@ -31,6 +31,7 @@ class Ollama:
         self._tags = {"ts": 0.0, "models": None, "error": None, "error_code": None}
         self._tags_lock = asyncio.Lock()
         self._show_cache: dict = {}
+        self._vision_cache: dict = {}
         self.model_checks: dict = {}
         self._check_lock = asyncio.Lock()
         self._health = {"ts": 0.0, "result": None}
@@ -160,8 +161,9 @@ class Ollama:
             d = await self._model_details(m)
             label = " ".join(str(x) for x in (d.get("family"), d.get("parameter_size"), d.get("quantization_level"))
                              if x)
+            caps = m.get("capabilities")
             out.append({"id": name, "display_name": label or None, "size": m.get("size"),
-                        "tools": "tools" in (m.get("capabilities") or []) if m.get("capabilities") else None})
+                        "tools": "tools" in caps if caps else None, "vision": "vision" in caps if caps else None})
         return sorted(out, key=lambda e: e["id"])
 
     async def models(self, fresh: bool = False) -> tuple[Optional[list[dict]], Optional[dict]]:
@@ -181,13 +183,28 @@ class Ollama:
         listed, error = await self.models(fresh)
         if self.cfg.allowed_models:
             known = {m["id"]: m for m in listed or []}
-            entries = [known.get(m) or {"id": m, "display_name": None, "size": None, "tools": None}
+            entries = [known.get(m) or {"id": m, "display_name": None, "size": None, "tools": None, "vision": None}
                        for m in self.cfg.allowed_models]
             return entries, "allowed_models", error
         entries = list(listed or [])
         if self.cfg.default_model not in [e["id"] for e in entries]:
-            entries.insert(0, {"id": self.cfg.default_model, "display_name": None, "size": None, "tools": None})
+            entries.insert(0, {"id": self.cfg.default_model, "display_name": None, "size": None, "tools": None,
+                               "vision": None})
         return entries, ("ollama" if listed is not None else "config"), error
+
+    async def supports_vision(self, model: str) -> Optional[bool]:
+        """Can the model read images? From the cached model list, else /api/show (cached); None = unknown."""
+        listed, _ = await self.models()
+        entry = next((e for e in listed or [] if e["id"] == model), None)
+        if entry and entry.get("vision") is not None:
+            return entry["vision"]
+        if model not in self._vision_cache:
+            try:
+                caps = (await self.request("/api/show", {"model": model}, 10)).get("capabilities")
+            except ProxyError:
+                return None
+            self._vision_cache[model] = "vision" in caps if isinstance(caps, list) and caps else None
+        return self._vision_cache[model]
 
     async def probe(self, model: str) -> dict:
         """Tiny request: does the model load and answer? Waits for a free slot instead of refusing."""

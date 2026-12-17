@@ -35,6 +35,7 @@ class FakeOllama:
         self.requests: list[dict] = []
         self.replies: list[dict] = []
         self.delay = 0.0   # seconds before each reply
+        self.capabilities = ["completion", "tools"]   # add "vision" for image tests
         self.port = free_port()
 
         async def chat(request: Request):
@@ -62,7 +63,7 @@ class FakeOllama:
 
         async def tags(request: Request):
             return JSONResponse({"models": [{"name": "m1", "details": {"family": "fam", "parameter_size": "1B"},
-                                             "capabilities": ["completion", "tools"]}]})
+                                             "capabilities": self.capabilities}]})
 
         app = Starlette(routes=[Route("/api/chat", chat, methods=["POST"]), Route("/api/tags", tags)])
         self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))

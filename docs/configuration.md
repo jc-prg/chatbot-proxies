@@ -67,6 +67,8 @@ Inside the container: `WORKSPACE_PATH=/workspace`, `DB_PATH=/data/mcp.sqlite3` (
 | `RICH_OUTPUT_PROMPT_FILE` | `rich_output_prompt.md` | Chat output rules (SVG blocks, `workspace:` links) added for requests with `rich_output` (required file) |
 | `PROXY_FILE_MAX_BYTES` | 20000000 | Max size of a file downloaded with `GET /file` (read in chunks of the MCP server's `MAX_READ_BYTES`) |
 | `PROXY_UPLOAD_MAX_BYTES` | 5000000 | Max size of a file uploaded with `POST /upload` (the MCP key's write limit applies too) |
+| `PROXY_IMAGE_MAX_BYTES` | 10000000 | Max size of one image sent to a vision model (image attachment or `view_image`) |
+| `PROXY_MAX_IMAGES` | 4 | Max images per `/run` request (attachments + `view_image` calls); 0 turns `view_image` off |
 
 The guard and tool prompts are `proxy/guard_prompt.md` and `proxy/tools_prompt.md` (baked into the image; mount your
 own over `/srv/guard_prompt.md` / `/srv/tools_prompt.md`, see the comment in `docker-compose.yml`). They are re-read on

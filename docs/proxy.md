@@ -23,7 +23,7 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
 | `skills` | no | Only with tools: `true` (default) = all skills the MCP key permits, `false` = no skills, or a list of skill names (see "Skills" below) |
 | `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files as `[name](workspace:path)` links). Default `false` (n8n output unchanged) |
-| `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths |
+| `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths. Images (`.png`, `.jpg`/`.jpeg`, `.webp`) are also sent to the model itself, see "Images" below |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
 Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
@@ -60,7 +60,7 @@ stream starts. Events:
 If the client disconnects, the run is cancelled and its Ollama slot freed. Ollama is called with streaming in this
 mode only; without `stream` nothing changes.
 
-New error codes: `invalid_attachments`, `attachments_need_tools` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
+New error codes: `invalid_attachments`, `attachments_need_tools`, `model_no_vision`, `too_many_images`, `not_an_image` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
 with `tools: false`), `skill_not_available` (a requested skill is not permitted for the MCP key, or the key has no skills) (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
 `mcp_key_missing` (400), `mcp_unauthorized` / `mcp_unreachable` / `mcp_error` (502).
 
@@ -74,8 +74,8 @@ in the MCP access log:
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
 | `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
 
-Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
-connection), `GET /models` (now with `tools: true/false` = model supports tool calling), `GET /models/check?model=`,
+Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
+connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): with "Live steps" (default on) it uses `stream` and shows a
 timeline per answer (model calls, thinking, interim text, tool calls with result excerpts; thinking and tool calls
 are collapsed (the title of a model call's first section names the call, e.g. "model call 2 · tools offered"),
@@ -157,6 +157,28 @@ Claude Code, the model sees only the descriptions and loads a skill with `load_s
   exist in more than one folder (the most specific one is used). The test client shows the warnings in a yellow
   box and the offered skills in the timeline; a `load_skill` call is shown as its own highlighted step "LOAD SKILL <name>" (never grouped with other tool calls, counted in the steps summary; without live steps the answer starts with "Load skill: <names>" from `information.skills.loaded`), and the Markdown export has a "LOAD SKILL" heading per loaded skill plus the warnings. Its "Tools &
   limits" section has a "Skills" checkbox and an "Only these skills" field.
+
+## Images (vision models)
+
+Whether a model can read images comes from Ollama's model capabilities (`vision`, from `/api/tags`, else
+`/api/show`; e.g. `qwen4`, `gemma4`). Images are always read through the MCP tool `read_file` (base64, in chunks),
+must be PNG, JPEG or WebP by their content, at most `PROXY_IMAGE_MAX_BYTES` each and `PROXY_MAX_IMAGES` per request.
+`information.images = {attached, viewed}` lists the paths.
+
+- **Image attachments**: an attachment with an image extension is read and sent with the prompt as Ollama
+  `images`. A model without vision gives 400 `model_no_vision` (unknown capability: sent anyway); more images than
+  allowed give `too_many_images`, a file that is no such image `not_an_image`.
+- **`view_image`** – a tool of the proxy (not of the MCP server): offered with tools when the model has vision and
+  the MCP key may use `read_file`; with a `tools` list only if the list names `view_image` (otherwise a `note`
+  event says why it is missing). The tool result tells the model that the image follows; after the round's tool
+  results the proxy adds one user message with the round's images (Ollama takes images in messages, not in tool
+  results). Errors (not found, no image, limit reached) are passed to the model as tool results.
+- Images are not part of `history`; a later turn only knows the path and calls `view_image` again if needed.
+  Images use a lot of context – raise `OLLAMA_NUM_CTX` if several large images are cut off.
+- The `start` event has `vision` (with tools). The test client marks models with "· vision", shows image
+  attachments as thumbnails in the question and the image of a successful `view_image` call in its tool step
+  (click opens it), shows previews for `[name](workspace:…)` links to images, and warns when images are attached
+  for a model without vision.
 
 ## n8n
 

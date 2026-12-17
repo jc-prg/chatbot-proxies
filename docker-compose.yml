@@ -95,6 +95,8 @@ services:
       MARK_UNFINISHED: ${MARK_UNFINISHED:-true}
       PROXY_FILE_MAX_BYTES: ${PROXY_FILE_MAX_BYTES:-20000000}
       PROXY_UPLOAD_MAX_BYTES: ${PROXY_UPLOAD_MAX_BYTES:-5000000}
+      PROXY_IMAGE_MAX_BYTES: ${PROXY_IMAGE_MAX_BYTES:-10000000}
+      PROXY_MAX_IMAGES: ${PROXY_MAX_IMAGES:-4}
     # optional: mount your own prompts
     #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro

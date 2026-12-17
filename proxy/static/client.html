@@ -137,6 +137,8 @@
   .md figure.svg { margin: 0 0 .8em; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
   .md figure.svg img, .md img.wsimg { display: block; max-width: 100%; height: auto; margin: 0 auto; background: #fff; border-radius: 4px; }
   .md img.wsimg { margin: 6px 0; border: 1px solid var(--line); }
+  .md img.wsimg.thumb { max-width: 240px; max-height: 160px; margin: 6px 0 0; cursor: zoom-in; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
   .md figure.svg figcaption { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
   .md figure.svg details { flex-basis: 100%; } .md figure.svg summary { cursor: pointer; }
   button.small { height: auto; padding: 3px 10px; font-size: 12px; }
@@ -498,15 +500,19 @@ function wsPath(raw) {
   try { p = decodeURIComponent(p); } catch { /* keep as written */ }
   return p.replace(/^(\.?\/)+/, "");
 }
+const IMAGE_TYPES = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+const imageType = (path) => IMAGE_TYPES[(path.split(".").pop() || "").toLowerCase()] || "";
+// a preview of a workspace image (loaded with GET /file by loadWsImages; shown as <img> only)
+function wsPreviewHtml(path, cls = "wsimg") {
+  if (!imageType(path)) return "";
+  const attr = esc(path), have = wsImages.get(path);
+  return have && have.error ? `<span class="hint"> (preview not available: ${esc(have.error)})</span>`
+    : `<img class="${cls}" alt="${attr}" title="${attr}" data-path="${attr}"${typeof have === "string" ? ` src="${have}"` : ""}>`;
+}
 function wsLinkHtml(label, rawPath) {
   const path = wsPath(rawPath), attr = esc(path);
-  let html = `<a href="#" class="wsfile" data-path="${attr}" title="Download ${attr} from the workspace">⤓ ${label}</a>`;
-  if (/\.svg$/i.test(path)) {
-    const have = wsImages.get(path);
-    html += have && have.error ? `<span class="hint"> (preview not available: ${esc(have.error)})</span>`
-      : `<img class="wsimg" alt="${attr}" data-path="${attr}"${typeof have === "string" ? ` src="${have}"` : ""}>`;
-  }
-  return html;
+  return `<a href="#" class="wsfile" data-path="${attr}" title="Download ${attr} from the workspace">⤓ ${label}</a>`
+    + wsPreviewHtml(path);
 }
 
 function startsBlock(lines, i) {
@@ -660,7 +666,8 @@ function toolItemHtml(g, live) {
   return '<div class="tool-item"><code>' + esc(g.name) + "</code> <code>" + esc(JSON.stringify(g.args)) + "</code> "
     + (!r ? (live ? '<span class="hint">running</span>' + dotsHtml() : '<span class="hint">no result</span>')
       : `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "ok" : "error"}</span> <span class="hint">${fmtDuration(r.duration_ms)} · ${r.chars} chars`
-        + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown` : "") + "</span><pre>" + esc(r.excerpt) + "</pre>")
+        + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown` : "") + "</span><pre>" + esc(r.excerpt) + "</pre>"
+        + (g.name === "view_image" && r.ok && g.args && typeof g.args.path === "string" ? wsPreviewHtml(g.args.path, "wsimg thumb") : ""))
     + "</div>";
 }
 
@@ -806,7 +813,7 @@ function loadWsImages() {
     if (have) return;
     const each = (fn) => document.querySelectorAll("#answer img.wsimg").forEach((i) => { if (i.dataset.path === path) fn(i); });
     wsImages.set(path, fetchWsFile(path).then(async (res) => {
-      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: "image/svg+xml" }));
+      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: imageType(path) }));
       wsImages.set(path, url);
       each((i) => { i.src = url; });
     }).catch((e) => {
@@ -842,6 +849,8 @@ $("answer").addEventListener("click", async (e) => {
     } catch (err) { setStatus(`Download of ${path} failed: ${err.message}`, true); }
     return;
   }
+  const thumb = e.target.closest("img.wsimg.thumb");
+  if (thumb && thumb.src) return openImage(thumb.src, thumb.dataset.path);
   const btn = e.target.closest("button[data-svg]");
   if (!btn) return;
   const src = btn.closest("figure").querySelector("img").src;
@@ -864,12 +873,16 @@ function uploadBlocker() {
   if (names.length && !names.includes("write_file")) return "write_file is not in 'Only these tools'";
   return "";
 }
+const modelVision = {};       // model id → true/false/null (from /models)
+const isRasterImage = (name) => /\.(png|jpe?g|webp)$/i.test(name);
 function updateAttach() {
   const why = uploadBlocker();
+  const noVision = !why && modelVision[$("model").value] === false && pendingFiles.some((p) => isRasterImage(p.file.name));
   $("attachBtn").disabled = !!why;
   $("attachBtn").title = why ? "Upload not possible: " + why
     : `Upload files to uploads/ in the workspace and name them in the prompt (max ${fmtBytes(uploadLimit.bytes)} each)`;
-  $("attachHint").textContent = why ? "Upload not possible: " + why : pendingFiles.length ? "" : "or drop files on the prompt";
+  $("attachHint").textContent = why ? "Upload not possible: " + why
+    : noVision ? `⚠ ${$("model").value} cannot read images – choose a model with vision` : pendingFiles.length ? "" : "or drop files on the prompt";
   $("attachList").innerHTML = pendingFiles.map((p, i) => `<span class="chip${why ? " bad" : ""}">📎 ${esc(p.file.name)} `
     + `<span class="hint">${fmtBytes(p.file.size)}</span><button type="button" data-remove="${i}" title="Remove" `
     + `aria-label="Remove ${esc(p.file.name)}">×</button></span>`).join("");
@@ -935,8 +948,11 @@ $("key").addEventListener("change", loadMcpTools);
 $("mcpKey").addEventListener("change", loadMcpTools);
 for (const id of ["tools", "toolNames"]) $(id).addEventListener("input", updateAttach);
 $("tools").addEventListener("change", updateAttach);
+$("model").addEventListener("change", updateAttach);
 const attachmentsHtml = (list) => list && list.length ? '<div class="chips">' + list.map((a) =>
-  `<a href="#" class="wsfile chip" data-path="${esc(a.path)}" title="${esc(a.path)}">📎 ${esc(a.name)}</a>`).join("") + "</div>" : "";
+  `<a href="#" class="wsfile chip" data-path="${esc(a.path)}" title="${esc(a.path)}">📎 ${esc(a.name)}</a>`).join("") + "</div>"
+  + '<div class="thumbs">' + list.filter((a) => imageType(a.path) && !a.path.toLowerCase().endsWith(".svg"))
+    .map((a) => wsPreviewHtml(a.path, "wsimg thumb")).join("") + "</div>" : "";
 
 function renderView(pending) {
   const box = $("answer");
@@ -1148,11 +1164,14 @@ async function loadModels() {
   $("model").replaceChildren(...data.models.map((m) => {
     const o = document.createElement("option");
     o.value = m.id;
-    o.textContent = m.id + (m.display_name ? ` (${m.display_name})` : "") + (m.tools === false ? " – no tool support" : "");
+    o.textContent = m.id + (m.display_name ? ` (${m.display_name})` : "") + (m.tools === false ? " – no tool support" : "")
+      + (m.vision ? " · vision" : "");
+    modelVision[m.id] = m.vision;
     o.selected = m.id === pick;
     return o;
   }));
   saveForm();
+  updateAttach();
   setStatus(`${data.models.length} models (source: ${data.source})` + (data.api_error ? `\n⚠ ${data.api_error}` : "")
     + (want && want !== pick ? `\nSaved model ${want} is no longer available.` : ""), !!data.api_error || (want && want !== pick));
 }

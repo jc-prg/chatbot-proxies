@@ -159,3 +159,32 @@ def attachments_note(attachments: list[dict]) -> str:
         extra = f"{a['name']}" + (f", {a['size']} bytes" if a["size"] is not None else "")
         lines.append(f"- {a['path']} ({extra})")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------- images for vision models
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def is_image_path(path: str) -> bool:
+    return path.lower().endswith(IMAGE_EXTENSIONS)
+
+
+def image_kind(data: bytes) -> Optional[str]:
+    """PNG, JPEG or WebP by their magic bytes (the extension alone is not trusted)."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+async def read_image(mcp: McpTools, path: str, max_bytes: int) -> dict:
+    """An image file via read_file → {"path", "kind", "size", "b64"} for Ollama's 'images'."""
+    data = await read_workspace_file(mcp, path, max_bytes)
+    kind = image_kind(data)
+    if not kind:
+        raise ProxyError(400, "not_an_image", f"{path} is not a PNG, JPEG or WebP image")
+    return {"path": path, "kind": kind, "size": len(data), "b64": base64.b64encode(data).decode("ascii")}
