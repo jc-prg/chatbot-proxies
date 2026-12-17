@@ -76,7 +76,10 @@ in the MCP access log:
 
 Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
 connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images), `GET /models/check?model=`,
-`GET /` test client (`proxy/static/client.html`): with "Live steps" (default on) it uses `stream` and shows a
+`GET /` test client (`proxy/static/client.html`): "Live view" (in Tools & limits) is "Steps" (default), "Thinking
+only" or "Off" (no `stream`). "Thinking only" streams like "Steps" but shows only the thinking sections (and the
+answer while it is written), without call details (section title just "Thinking", no "model call n · tools offered", no call counts in the status line); interim texts, tool calls and notes are left out of the view, not out of the Markdown
+export. With "Steps" it uses `stream` and shows a
 timeline per answer (model calls, thinking, interim text, tool calls with result excerpts; thinking and tool calls
 are collapsed (the title of a model call's first section names the call, e.g. "model call 2 · tools offered"),
 consecutive tool calls form one group "Tool calls (n)", parts still being written show animated dots; the thinking

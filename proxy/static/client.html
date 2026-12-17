@@ -223,8 +223,13 @@
       <legend tabindex="0" role="button" aria-expanded="true">Tools &amp; limits<span class="sec-sum"></span></legend>
       <div class="checks">
         <label class="check"><input type="checkbox" id="tools" checked> MCP tools</label>
-        <label class="check" title="Show thinking and tool calls while running"><input type="checkbox" id="stream" checked> Live steps</label>
       </div>
+      <label for="liveView">Live view <span class="opt">what is shown while the request runs</span></label>
+      <select id="liveView">
+        <option value="steps">Steps – thinking, interim text and tool calls</option>
+        <option value="thinking">Thinking only</option>
+        <option value="off">Off – only the final answer (no streaming)</option>
+      </select>
       <label for="toolNames">Only these tools <span class="opt">comma-separated, empty = all permitted</span></label>
       <input id="toolNames" placeholder="list_dir, read_file">
       <div class="checks">
@@ -322,7 +327,7 @@ $("key").value = sessionStorage.getItem("proxyKey") || "";
 $("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
 
 // ---- Form state survives a reload (sessionStorage: this tab only, cleared when the tab is closed).
-const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "stream", "toolNames", "skills", "skillNames", "rounds", "mcpKey", "timeout", "model", "temperature"];
+const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "liveView", "toolNames", "skills", "skillNames", "rounds", "mcpKey", "timeout", "model", "temperature"];
 const store = {
   get(name, fallback) { try { return JSON.parse(sessionStorage.getItem(name)) ?? fallback; } catch { return fallback; } },
   set(name, value) { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* storage full */ } },
@@ -336,6 +341,7 @@ function saveForm() {
   }
   store.set("formState", formState);
 }
+if (!("liveView" in formState) && formState.stream === false) formState.liveView = "off";   // old "Live steps" checkbox
 function restoreForm() {
   for (const id of FIELDS) {
     if (!(id in formState)) continue;
@@ -401,7 +407,7 @@ const SECTION_SUMMARY = {
   prompt: () => [($("systemprompt").value.trim() ? "system prompt · " : "") + $("prompt").value.trim().replace(/\s+/g, " ")],
   tools: () => [!$("tools").checked ? "no tools" : $("toolNames").value.trim() || "all permitted tools",
     $("tools").checked ? (!$("skills").checked ? "no skills" : $("skillNames").value.trim() ? "skills: " + $("skillNames").value.trim() : "all skills") : "",
-    $("stream").checked ? "live steps" : "", $("rounds").value ? $("rounds").value + " rounds" : "",
+    { steps: "live steps", thinking: "live thinking", off: "" }[$("liveView").value] || "", $("rounds").value ? $("rounds").value + " rounds" : "",
     $("timeout").value ? "timeout " + $("timeout").value + " s" : ""],
 };
 // until the user opens or closes a section: only the prompt is open
@@ -737,7 +743,8 @@ function toolItemHtml(g, live) {
 
 // answer: the final answer text; the last call's text is left out only when it is exactly that answer (shown below).
 // Thinking and tool calls are collapsed; consecutive tool calls form one group "Tool calls (n)".
-function stepsHtml(steps, live, answer, open) {
+// view "thinking": only the thinking sections are shown (the other steps are kept, e.g. for the Markdown export)
+function stepsHtml(steps, live, answer, open, view) {
   if (writingAnswer(steps, live)) steps = steps.slice(0, -1);   // shown below the steps by turnInner
   const lastCall = Math.max(0, ...steps.map((s) => s.call || 0));
   const out = [];
@@ -746,12 +753,13 @@ function stepsHtml(steps, live, answer, open) {
   const labelled = new Set();
   const callInfo = (n) => {
     const c = calls.get(n);
-    if (!c || labelled.has(n)) return "";
+    if (view === "thinking" || !c || labelled.has(n)) return "";   // "Thinking only" shows no call details
     labelled.add(n);
     return ` <span class="call-info">· model call ${n}${c.tools_offered ? " · tools offered" : ""}${c.json ? " · JSON mode" : ""}</span>`;
   };
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i], ongoing = live && i === steps.length - 1;
+    if (view === "thinking" && s.type !== "thinking") continue;
     if (s.type === "thinking") {
       // the thinking being written is expanded (data-live); it collapses once the next step starts
       out.push(`<details class="step"${ongoing ? " open data-live" : ""}><summary><span class="lbl">Thinking</span>${callInfo(s.call)}${ongoing ? dotsHtml() : ""}</summary>`
@@ -782,8 +790,9 @@ function stepsHtml(steps, live, answer, open) {
   }
   const nCalls = steps.filter((s) => s.type === "call").length, nTools = steps.filter((s) => s.type === "tool_call").length;
   const nSkills = steps.filter((s) => s.type === "tool_call" && s.name === "load_skill" && s.result && s.result.ok).length;
-  const summary = `Steps – ${nCalls} model ${nCalls === 1 ? "call" : "calls"}, ${nTools} tool ${nTools === 1 ? "call" : "calls"}`
-    + (nSkills ? `, ${nSkills} ${nSkills === 1 ? "skill" : "skills"} loaded` : "");
+  const summary = view === "thinking" ? "Thinking"
+    : `Steps – ${nCalls} model ${nCalls === 1 ? "call" : "calls"}, ${nTools} tool ${nTools === 1 ? "call" : "calls"}`
+      + (nSkills ? `, ${nSkills} ${nSkills === 1 ? "skill" : "skills"} loaded` : "");
   return `<details class="steps"${live || open ? " open" : ""}><summary>${summary}${live ? dotsHtml() : ""}</summary>${out.join("")}</details>`;
 }
 
@@ -801,8 +810,10 @@ function turnInner(t, open) {
   const hasSteps = !!(t.steps && t.steps.length);
   const writing = writingAnswer(t.steps, t.live);
   const only = writing && t.steps.length === 1;    // nothing but the answer: no steps section at all
+  // "Thinking only": the section is shown only when there is thinking
+  const visible = t.view === "thinking" ? hasSteps && t.steps.some((s) => s.type === "thinking") : hasSteps && !only;
   return '<div class="q">' + esc(t.prompt) + attachmentsHtml(t.attachments) + '</div><div class="a">'
-    + (hasSteps && !only ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open && t.stepsOpen !== false) : "")
+    + (visible ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open && t.stepsOpen !== false, t.view) : "")
     + (writing ? `<div class="step text"><div class="md">${renderMarkdown(t.steps[t.steps.length - 1].text)}</div>`
       + '<span class="hint">writing</span>' + dotsHtml() + "</div>" : "")
     + (t.data ? answerHtml(t.data, hasSteps, open && !t.live)
@@ -1306,7 +1317,7 @@ async function send(promptOverride, continueFrom, original, attachments) {
     pendingFiles = [];        // uploaded: they belong to this turn now (retry sends them again)
     updateAttach();
   }
-  const session = $("keepSession").checked, live = $("stream").checked;
+  const session = $("keepSession").checked, view = $("liveView").value, live = view !== "off";
   const body = { prompt, json: $("json").checked, think: $("think").checked, rich_output: true };
   if (attachments.length) body.attachments = attachments;
   if (live) body.stream = true;
@@ -1329,14 +1340,15 @@ async function send(promptOverride, continueFrom, original, attachments) {
   if ($("timeout").value) body.timeout = Number($("timeout").value);
   const effTimeout = body.timeout ? Math.max(timeoutCfg.min, Math.min(timeoutCfg.max, Math.trunc(body.timeout))) : timeoutCfg.def;
 
-  const cur = { prompt, attachments: attachments.length ? attachments : undefined, steps: [], live: true };
+  const cur = { prompt, attachments: attachments.length ? attachments : undefined, steps: [], live: true,
+    view: view === "thinking" ? "thinking" : undefined };
   liveCur = cur;
   const started = Date.now();
   let lastOutput = Date.now();
   const tick = () => {
     const n = cur.steps.filter((s) => s.type === "call").length, k = cur.steps.filter((s) => s.type === "tool_call").length;
     setStatus(`Running… ${fmtDuration(Date.now() - started, false)} (timeout ${fmtDuration(effTimeout * 1000, false)})`
-      + (n ? ` – model call ${n}, ${k} tool ${k === 1 ? "call" : "calls"}` : "")
+      + (n && view !== "thinking" ? ` – model call ${n}, ${k} tool ${k === 1 ? "call" : "calls"}` : "")
       + (live && Date.now() - lastOutput > 20000 ? ` – no output for ${fmtDuration(Date.now() - lastOutput, false)} `
         + "(the model may be writing a long tool call)" : ""));
   };
@@ -1366,7 +1378,7 @@ async function send(promptOverride, continueFrom, original, attachments) {
     const hasSteps = cur.steps.length > 0;
     clearWsImages();      // the run may have changed files: previews are loaded again
     const kept = { prompt, attachments: cur.attachments, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined,
-      original: original || prompt, continueFrom, stepsOpen };
+      view: cur.view, original: original || prompt, continueFrom, stepsOpen };
     lostTurn = LOST_CODES.includes(data.code) ? kept : null;
     if (!session) { lastSingle = kept; store.set("lastAnswer", kept); renderView(); }
     else if (ok) {
