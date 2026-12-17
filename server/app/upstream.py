@@ -29,6 +29,7 @@ HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 ENV_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 TOOL_NAME_MAX = 64                                     # what most LLM APIs accept for function names
 DEFAULT_TIMEOUT = 60
+AUTH_SCHEMES = {"bearer", "basic", "token", "digest"}   # typed as header name by mistake
 FORBIDDEN_HEADERS = {"host", "content-length", "content-type", "accept", "connection", "transfer-encoding",
                      "mcp-session-id", "mcp-protocol-version"}
 
@@ -87,6 +88,9 @@ def _headers(raw: Any, stored: dict) -> dict:
         if not isinstance(h, dict) or not isinstance(h.get("name"), str):
             raise ServerError("each header needs a 'name'")
         name = h["name"].strip()
+        if name.lower() in AUTH_SCHEMES:
+            raise ServerError(f"'{name}' is an authentication scheme, not a header name: use the header name "
+                              f"'Authorization' with the value '{name} <access key>'")
         if not HEADER_NAME_RE.fullmatch(name) or name.lower() in FORBIDDEN_HEADERS:
             raise ServerError(f"invalid or reserved header name: {name!r}")
         if any(n.lower() == name.lower() for n in out):
@@ -182,8 +186,14 @@ class Upstreams:
             if found:
                 raise found
             text = _describe(e)
-            if "401" in text or "403" in text:
-                raise ToolError(f"MCP server '{row['name']}' rejected the stored credentials ({text})")
+            if "HTTP 401" in text or "HTTP 403" in text:
+                raise ToolError(f"MCP server '{row['name']}' rejected the stored credentials ({text}) – check the "
+                                "headers (usually 'Authorization' = 'Bearer <access key>')")
+            if "HTTP 429" in text:
+                raise ToolError(f"MCP server '{row['name']}' limits requests ({text}: too many requests, e.g. after "
+                                "failed logins) – wait a while and test again")
+            if "HTTP " in text:
+                raise ToolError(f"MCP server '{row['name']}' answered with an error ({text}) – check the URL")
             raise ToolError(f"MCP server '{row['name']}' is not reachable: {text}")
 
     async def fetch(self, row: dict) -> Listing:

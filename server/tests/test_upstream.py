@@ -97,7 +97,8 @@ def test_admin_api_hides_header_values_and_validates(stack):
     for bad in ({"name": "Kanban", "url": "http://x/mcp"}, {"name": "k_b", "url": "http://x/mcp"},
                 {"name": "kb", "url": "ftp://x"}, {"name": "kb", "url": "http://u:p@x/mcp"},
                 {"name": "kb", "url": "http://x/mcp", "headers": [{"name": "Host", "value": "y"}]},
-                {"name": "kb", "url": "http://x/mcp", "headers": [{"name": "X-A", "value": "a\nb"}]}):
+                {"name": "kb", "url": "http://x/mcp", "headers": [{"name": "X-A", "value": "a\nb"}]},
+                {"name": "kb", "url": "http://x/mcp", "headers": [{"name": "Bearer", "value": "jck_x"}]}):
         assert admin(stack["admin"], "POST", "/api/mcp-servers", json=bad)[0] == 400, bad
     # update: a header without value keeps the stored one; the name cannot change
     status, data = admin(stack["admin"], "PATCH", "/api/mcp-servers/kanban",
@@ -116,7 +117,7 @@ def test_test_endpoint_lists_tools_or_reports_errors(stack):
     assert [(t["name"], t["exposed_as"], t["read_only"]) for t in ok["tools"]][:2] == [
         ("list_boards", "kanban__list_boards", True), ("get_board", "kanban__get_board", False)]
     _, bad = admin(stack["admin"], "POST", "/api/mcp-servers/wrong/test")
-    assert not bad["ok"] and "rejected the stored credentials" in bad["error"]
+    assert not bad["ok"] and "rejected the stored credentials" in bad["error"] and "Authorization" in bad["error"]
     assert "Bearer bad" in stack["seen"]["auth"]
 
 

@@ -380,9 +380,10 @@ async function testServer(s) {
 
 function headerRow(h) {
   const row = el("div", { class: "header-row" },
-    el("input", { placeholder: "Authorization", value: h ? h.name : "", "data-role": "name" }),
+    el("input", { placeholder: "Authorization", value: h ? h.name : "", "data-role": "name", "aria-label": "Header name" }),
     el("input", { type: "password", autocomplete: "new-password", "data-role": "value",
-      placeholder: h ? (h.env ? "value from environment – type to replace" : "stored – type to replace") : "Bearer …" }),
+      "aria-label": "Header value",
+      placeholder: h ? (h.env ? "value from environment – type to replace" : "stored – type to replace") : "Bearer <access key>" }),
     el("button", { type: "button", onclick: () => row.remove() }, "Remove"));
   return row;
 }
