@@ -7,6 +7,7 @@ Details live in `docs/` (start with `docs/architecture.md`). Keep this file shor
 ## Commands
 ```bash
 ./scripts/init-env.sh && docker compose up -d --build     # first start (creates .env with secrets)
+./scripts/init-keys.sh [read_only|read_write] [subdir]    # then: proxy's MCP_ACCESS_KEY into .env
 ./scripts/create-key.sh <name> [read_only|read_write] [subdir]
 docker compose run --rm --no-deps -v "$PWD/server:/srv" mcp-server python -m pytest -q -p no:cacheprovider   # server tests
 docker compose run --rm --no-deps -v "$PWD/proxy:/srv" proxy python -m pytest -q -p no:cacheprovider   # proxy tests

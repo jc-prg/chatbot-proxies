@@ -1,0 +1,18 @@
+# Host A: MCP server (incl. admin frontend) and code runner – the runner must stay on the MCP server's host: both
+# share data/runs and the workspace directory, and talk over the internal network "runner".
+#   docker compose -f docker-compose.mcp.yml up -d --build
+# The services come from docker-compose.yml; all settings are in .env (the same file as on the proxy host).
+# For a proxy on another host set MCP_BIND to an address it can reach (private network/VPN or TLS in front:
+# access keys are sent as HTTP headers), and PROXY_PUBLIC_URL for the admin frontend's "Test client".
+name: mcp-workspace
+
+services:
+  mcp-server:
+    extends: { file: docker-compose.yml, service: mcp-server }
+  code-runner:
+    extends: { file: docker-compose.yml, service: code-runner }
+
+networks:
+  runner:
+    internal: true    # mcp-server <-> code-runner; no route to the internet or the host
+  runner-egress: {}   # outgoing traffic of scripts with a network grant (filtered in code-runner)

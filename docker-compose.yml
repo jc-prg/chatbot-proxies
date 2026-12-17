@@ -1,3 +1,6 @@
+# Everything on one host. To run the proxy on another host than the MCP server, use docker-compose.mcp.yml
+# (mcp-server + code-runner) and docker-compose.proxy.yml instead; both take their services from this file and
+# read the same .env (see docs/configuration.md, "Proxy on another host").
 name: mcp-workspace
 
 services:
@@ -92,7 +95,7 @@ services:
       MAX_CONCURRENT: ${MAX_CONCURRENT:-1}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
-      MCP_URL: http://mcp-server:8765/mcp
+      MCP_URL: ${MCP_URL:-http://mcp-server:8765/mcp}
       MCP_ACCESS_KEY: ${MCP_ACCESS_KEY:-}
       TOOLS_DEFAULT: ${TOOLS_DEFAULT:-false}
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-8}

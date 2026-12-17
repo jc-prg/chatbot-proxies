@@ -1,6 +1,13 @@
 # Configuration
 
-All configuration is in `.env` (template: `.env.example`, created by `scripts/init-env.sh`). `docker-compose.yml`
+All configuration is in `.env` (template: `.env.example`, created by `scripts/init-env.sh`). The template is grouped
+in numbered sections: 1 secrets, 2 network, 3–4 MCP server, 5 code runner, 6–8 proxy; every variable the compose
+files read is listed with its default. `scripts/init-env.sh` generates missing secrets (`ADMIN_TOKEN`,
+`PROXY_API_KEY`, `RUNNER_TOKEN`, `TEST_SESSION_SECRET`) in place, also in an existing `.env`. After the first
+start, `scripts/init-keys.sh [read_only|read_write] [subdir]` (default `read_write`, whole workspace) creates the
+access key "proxy", writes it to `.env` as `MCP_ACCESS_KEY` and restarts the proxy; it does nothing if
+`MCP_ACCESS_KEY` is already set. With split hosts run it on the MCP host with `COMPOSE_FILE=docker-compose.mcp.yml`
+and copy `.env` to the proxy host. `docker-compose.yml`
 passes each service only the variables it needs. Change `.env`, then `docker compose up -d` to apply.
 
 ## Shared
@@ -52,6 +59,7 @@ Inside the container: `WORKSPACE_PATH=/workspace`, `DB_PATH=/data/mcp.sqlite3` (
 |---|---|---|
 | `PROXY_API_KEY` | – (required) | Key n8n sends as `X-API-Key` |
 | `PROXY_BIND`, `PROXY_PUBLISHED_PORT` | `0.0.0.0`, 8098 | Where the proxy is published (8098 avoids a clash with `../proxy` on 8099) |
+| `MCP_URL` | `http://mcp-server:8765/mcp` | MCP endpoint the proxy uses; set it when the proxy runs on another host (see below) |
 | `OLLAMA_URL` | `http://host.docker.internal:11434` | Ollama on the Docker host |
 | `OLLAMA_MODEL` | `qwen4:35b-a3b` | Default model; must support tools for tool use |
 | `ALLOWED_MODELS` | – | Optional comma-separated allow list |
@@ -77,3 +85,30 @@ Inside the container: `WORKSPACE_PATH=/workspace`, `DB_PATH=/data/mcp.sqlite3` (
 The guard and tool prompts are `proxy/guard_prompt.md` and `proxy/tools_prompt.md` (baked into the image; mount your
 own over `/srv/guard_prompt.md` / `/srv/tools_prompt.md`, see the comment in `docker-compose.yml`). They are re-read on
 every request.
+
+## Proxy on another host
+
+`docker-compose.yml` runs all three containers on one host. To run the proxy elsewhere (e.g. next to Ollama), use
+the two partial stacks instead – both take their services from `docker-compose.yml` and read the **same `.env`**
+(copy it to both hosts):
+
+| Host | Command | Services |
+|---|---|---|
+| A (workspace) | `docker compose -f docker-compose.mcp.yml up -d --build` | `mcp-server`, `code-runner` |
+| B (e.g. next to Ollama) | `docker compose -f docker-compose.proxy.yml up -d --build` | `proxy` |
+
+The code runner always stays with the MCP server: they share `data/runs` and the workspace directory and talk over
+the internal network `runner`. The proxy only talks to the MCP server (`MCP_URL`); its file endpoints also go through
+the MCP tools. Settings in `.env`:
+
+| Variable | Value | Why |
+|---|---|---|
+| `MCP_URL` | `http://<host A>:8765/mcp` | Where the proxy finds the MCP server |
+| `MCP_BIND` | an address of host A that host B reaches | `127.0.0.1` (default) is not reachable from host B. Access keys travel as HTTP headers: use a private network / VPN or put TLS in front, never expose it to the internet unencrypted |
+| `TEST_SESSION_SECRET` | the same on both hosts (shared `.env`) | The proxy checks the test session tokens issued by the admin frontend |
+| `PROXY_PUBLIC_URL` | `http://<host B>:8098` | Where the admin frontend's "Test client" opens the proxy |
+| `PROXY_PUBLISHED_PORT` | the proxy's port on host B | Scripts with the local network grant are blocked from this port (and the MCP/admin ports) on all private addresses |
+
+Each tool call is then a network round trip between the hosts; chunked `/file` downloads feel a slow link most.
+Both stacks can also run on the same host (different project names `mcp-workspace` / `mcp-workspace-proxy`), but
+then the proxy cannot use the container name `mcp-server` – set `MCP_URL` to the host's address.

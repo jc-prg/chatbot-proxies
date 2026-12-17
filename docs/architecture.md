@@ -15,7 +15,8 @@
  browser ─────────────▶ mcp-server admin (:8766) ──▶ SQLite /data/mcp.sqlite3 (keys, access log)
 ```
 
-Three containers (`docker-compose.yml`):
+Three containers (`docker-compose.yml`; or split over two hosts with `docker-compose.mcp.yml` = `mcp-server` +
+`code-runner` and `docker-compose.proxy.yml` = `proxy`, see [configuration.md](configuration.md#proxy-on-another-host)):
 
 | Service | Code | Ports (host) | Purpose |
 |---|---|---|---|
