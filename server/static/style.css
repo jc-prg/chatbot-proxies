@@ -156,3 +156,18 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .dirs li:hover .dir-del, .dirs li .dir-del:focus { visibility: visible; }
 .dir-new { margin-top: 8px; }
 #dir-error:empty { display: none; }
+
+/* overview */
+.ov-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.ov-tile { margin: 0; padding: 12px 14px; border-left: 4px solid var(--line); }
+.ov-tile.ok { border-left-color: var(--ok); }
+.ov-tile.bad { border-left-color: var(--danger); }
+.ov-tile-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ov-tile .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.ov-tile.ok .dot { background: var(--ok); }
+.ov-tile.bad .dot { background: var(--danger); }
+.ov-tile-main { font-size: 16px; font-weight: 600; margin: 4px 0 2px; }
+.ov-tile.bad .ov-tile-main { color: var(--danger); }
+#view-overview h3 { margin: 0; }
+#view-overview .card > .toolbar { margin-bottom: 8px; }
+#view-overview .kv { margin-bottom: 10px; }

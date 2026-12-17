@@ -34,6 +34,9 @@ services:
       TEST_SESSION_TTL: ${TEST_SESSION_TTL:-28800}
       PROXY_PUBLIC_URL: ${PROXY_PUBLIC_URL:-}
       PROXY_PUBLISHED_PORT: ${PROXY_PUBLISHED_PORT:-8098}
+      # admin overview: the proxy's /status (Ollama versions and models), authenticated with the proxy key
+      PROXY_URL: ${PROXY_URL:-http://proxy:8098}
+      PROXY_API_KEY: ${PROXY_API_KEY:-}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
       - ./data:/data
@@ -107,6 +110,9 @@ services:
       PROXY_IMAGE_MAX_BYTES: ${PROXY_IMAGE_MAX_BYTES:-10000000}
       PROXY_MAX_IMAGES: ${PROXY_MAX_IMAGES:-4}
       TEST_SESSION_SECRET: ${TEST_SESSION_SECRET:-}
+      IMAGE_OLLAMA_URL: ${IMAGE_OLLAMA_URL:-}
+      IMAGE_MODEL: ${IMAGE_MODEL:-x/z-image-turbo}
+      IMAGE_TIMEOUT: ${IMAGE_TIMEOUT:-300}
     # optional: mount your own prompts
     #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro

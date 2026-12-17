@@ -10,7 +10,8 @@
 <header>
   <h1>MCP Workspace <span class="muted">Admin</span></h1>
   <nav id="nav" hidden>
-    <button data-view="keys" class="tab active">Access keys</button>
+    <button data-view="overview" class="tab active">Overview</button>
+    <button data-view="keys" class="tab">Access keys</button>
     <button data-view="servers" class="tab">MCP servers</button>
     <button data-view="logs" class="tab">Logs</button>
     <button data-view="config" class="tab">Server config</button>
@@ -27,6 +28,18 @@
       <button type="submit" class="primary">Sign in</button>
       <p id="login-error" class="error"></p>
     </form>
+  </section>
+
+  <!-- overview: this server, code runner, proxy and its Ollama servers -->
+  <section id="view-overview" hidden>
+    <div class="toolbar">
+      <h2>Overview</h2>
+      <span><span id="ov-time" class="muted small"></span> <button id="ov-refresh">Refresh</button></span>
+    </div>
+    <div id="ov-tiles" class="ov-tiles"></div>
+    <div id="ov-chat" class="card"></div>
+    <div id="ov-image" class="card"></div>
+    <div id="ov-mcp" class="card"></div>
   </section>
 
   <!-- keys -->

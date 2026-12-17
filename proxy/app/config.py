@@ -58,6 +58,9 @@ class Config:
     image_max_bytes: int = 10_000_000     # one image sent to a vision model (attachment or view_image)
     max_images: int = 4                   # images per /run request (attachments + view_image calls)
     test_session_secret: str = ""         # shared with the MCP server: test sessions from its admin frontend
+    image_ollama_url: str = ""            # a second Ollama with an image model: enables generate_image
+    image_model: str = "x/z-image-turbo"
+    image_timeout: int = 300              # seconds for one generated image
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -94,6 +97,9 @@ class Config:
             image_max_bytes=_int("PROXY_IMAGE_MAX_BYTES", 10_000_000),
             max_images=max(0, _int("PROXY_MAX_IMAGES", 4)),
             test_session_secret=os.environ.get("TEST_SESSION_SECRET", "").strip(),
+            image_ollama_url=os.environ.get("IMAGE_OLLAMA_URL", "").strip().rstrip("/"),
+            image_model=os.environ.get("IMAGE_MODEL", "").strip() or "x/z-image-turbo",
+            image_timeout=max(10, _int("IMAGE_TIMEOUT", 300)),
         )
 
     def default_timeout(self) -> int:

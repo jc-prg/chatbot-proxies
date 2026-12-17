@@ -97,8 +97,12 @@
   td.clip { max-width: 0; width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
     font-family: ui-monospace, Menlo, monospace; }
   .json { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--bg); padding: 10px;
-    border-radius: 6px; overflow-x: auto; line-height: 1.5; max-width: 100%; }
-  .json .jl, .json summary { white-space: nowrap; }
+    border-radius: 6px; overflow-x: hidden; line-height: 1.5; max-width: 100%; }
+  /* every line fits the column: values (and very long keys) are cut with "…"; a click on a string shows it in full */
+  .json .jl { display: flex; white-space: pre; min-width: 0; }
+  .json .jl > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .json .jl > .jkey { flex-shrink: 0; max-width: 60%; }
+  .json summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .json .jk { padding-left: 16px; border-left: 1px dotted var(--line); margin-left: 4px; }
   .json details > summary { cursor: pointer; list-style: none; }
   .json details > summary::-webkit-details-marker { display: none; }
@@ -108,10 +112,11 @@
   .json details:not([open]) > summary .jo { display: none; }
   .json .jc { color: var(--muted); }
   .json .jkey { color: #8a3ab9; } .json .jstr { color: #1e7b34; } .json .jnum { color: #2f5bd3; } .json .jlit { color: #b4531a; }
-  .json .jl.long { display: flex; white-space: pre; }
   .json .jstr.clip { cursor: pointer; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .json .jstr.clip.open { white-space: pre-wrap; word-break: break-word; }
   td.clip.open { white-space: pre-wrap; word-break: break-word; overflow: visible; }
+  td { overflow-wrap: anywhere; }
+  h2.col .col-meta { margin-left: auto; font-weight: 400; text-transform: none; letter-spacing: 0; }
   .summary { margin: 4px 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
   .summary:empty { display: none; }
   .warn { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--warn-line); border-left-width: 4px; border-radius: 6px;
@@ -170,6 +175,8 @@
   a.wsfile { display: inline-flex; gap: 4px; align-items: center; padding: 0 8px; border: 1px solid var(--line); border-radius: 12px;
     background: var(--bg); color: var(--accent); text-decoration: none; }
   a.wsfile:hover { border-color: var(--accent); }
+  .viewed { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .viewed .hint { display: block; margin-bottom: 4px; }
   .attach { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .chips:empty { display: none; }
   .chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 4px 2px 10px; border: 1px solid var(--line);
@@ -278,7 +285,7 @@
     <div id="answer" class="md">–</div>
   </section>
   <section class="card" id="rawCard">
-    <h2 class="col">Raw response</h2>
+    <h2 class="col">Raw response<span id="rawTime" class="col-meta"></span></h2>
     <div id="toolTrace"></div>
     <div id="out" class="json">–</div>
   </section>
@@ -357,16 +364,19 @@ function restoreForm() {
 for (const id of FIELDS) { $(id).addEventListener("input", saveForm); $(id).addEventListener("change", saveForm); }
 
 // Raw response column, also restored after a reload.
-function showRaw(data) {
+function showRaw(data, at) {
   if (data) $("out").innerHTML = jsonHtml(data); else $("out").textContent = "–";
   renderTrace(data && (data.information || data._information));
   renderSummary(data && (data.information || data._information));
+  const time = data ? at || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "";
+  $("rawTime").textContent = time ? "Last update: " + time : "";
   store.set("lastRaw", data || null);
+  store.set("lastRawAt", time || null);
 }
 
 // Raw JSON as a tree: objects and arrays collapse/expand (levels below the second start collapsed),
-// strings longer than one line are cut to one line and expand on click.
-const JSON_OPEN_DEPTH = 2, JSON_LONG = 100;
+// every line is cut to the column width; strings expand on click.
+const JSON_OPEN_DEPTH = 2;
 function jsonHtml(v, key, last = true, depth = 0) {
   const k = key === undefined ? "" : `<span class="jkey">${esc(JSON.stringify(key))}</span>: `;
   const comma = last ? "" : ",";
@@ -380,11 +390,9 @@ function jsonHtml(v, key, last = true, depth = 0) {
       + `</div><div class="jl">${c}${comma}</div></details>`;
   }
   if (typeof v === "string") {
+    // any string can be cut by the column width: a click shows it in full (wrapped)
     const one = JSON.stringify(v);
-    if (one.length > JSON_LONG || v.includes("\n")) {
-      return `<div class="jl long">${k}<span class="jstr clip" title="Click to expand (${v.length} chars)" data-full="${esc('"' + v + '"')}">${esc(one)}</span>${comma}</div>`;
-    }
-    return `<div class="jl">${k}<span class="jstr">${esc(one)}</span>${comma}</div>`;
+    return `<div class="jl">${k}<span class="jstr clip" title="Click to expand (${v.length} chars)" data-full="${esc('"' + v + '"')}">${esc(one)}</span>${comma}</div>`;
   }
   const cls = typeof v === "number" ? "jnum" : "jlit";
   return `<div class="jl">${k}<span class="${cls}">${esc(String(v))}</span>${comma}</div>`;
@@ -519,8 +527,20 @@ function renderSummary(info) {
   if (!info || !info.tokens) { box.textContent = ""; return; }
   const t = info.tokens;
   box.innerHTML = `<b>Done in ${esc(fmtDuration(info.duration_ms))}</b><br>`
+    + (info.model ? `-&gt; model: ${esc(info.model)}<br>` : "")
     + `-&gt; tokens: ${fmtNum(t.input)} in / ${fmtNum(t.output)} out / ${fmtNum(t.total)} total<br>`
-    + `-&gt; ${info.tokens_per_second != null ? esc(String(info.tokens_per_second)) : "–"} tokens/s`;
+    + `-&gt; ${info.tokens_per_second != null ? esc(String(info.tokens_per_second)) : "–"} tokens/s`
+    + imageGenSummary(info.image_generation);
+}
+
+// "-> images: 1 × 768x512 (358 KB) in 13.9 s with x/z-image-turbo · 1 failed"
+function imageGenSummary(g) {
+  if (!g) return "";
+  const sizes = Object.entries((g.sizes || []).reduce((a, s) => ((a[s] = (a[s] || 0) + 1), a), {}))
+    .map(([s, n]) => `${n} × ${s}`).join(", ");
+  const kb = g.bytes ? ` (${g.bytes >= 1048576 ? (g.bytes / 1048576).toFixed(1) + " MB" : Math.round(g.bytes / 1024) + " KB"})` : "";
+  return `<br>-&gt; images: ${g.images ? esc(sizes) + kb : "none"} in ${esc(fmtDuration(g.duration_ms))}`
+    + ` with ${esc(g.model)}${g.failed ? ` · <span style="color:var(--err)">${g.failed} failed</span>` : ""}`;
 }
 
 // Minimal Markdown renderer. Everything is HTML-escaped first (model output may echo untrusted workspace
@@ -582,6 +602,20 @@ function wsLinkHtml(label, rawPath) {
     + wsPreviewHtml(path);
 }
 
+// Images the model generated or looked at but did not link in the answer: shown once below it, grouped by what
+// happened to them ("generated and looked at" when both).
+function viewedImagesHtml(info, html) {
+  const imgs = (info && info.images) || {};
+  const gen = new Set((imgs.generated || []).map(wsPath)), seen = new Set((imgs.viewed || []).map(wsPath));
+  const open = [...new Set([...gen, ...seen])].filter((p) => !html.includes(`data-path="${esc(p)}"`));
+  const groups = [
+    ["Images generated and looked at by the model:", open.filter((p) => gen.has(p) && seen.has(p))],
+    ["Images generated in this request:", open.filter((p) => gen.has(p) && !seen.has(p))],
+    ["Images the model looked at:", open.filter((p) => !gen.has(p) && seen.has(p))]];
+  return groups.filter(([, list]) => list.length).map(([label, list]) => `<div class="viewed"><span class="hint">${label}</span>`
+    + list.map((p) => wsLinkHtml(esc(p.split("/").pop()), p)).join("") + "</div>").join("");
+}
+
 function startsBlock(lines, i) {
   const l = lines[i];
   return FENCE_RE.test(l) || /^\s{0,3}#{1,6}\s/.test(l) || /^\s{0,3}>/.test(l) || LIST_RE.test(l)
@@ -593,7 +627,12 @@ function dedent(lines) {
   return lines.map((l) => l.slice(Math.min(n, indentOf(l)))).join("\n");
 }
 
-function renderMarkdown(src) {
+// An answer that links an .svg in the workspace shows it as preview below the link: its SVG code blocks are then
+// left out (no second image with Open / Download / Source).
+const LINKED_SVG_RE = /\]\(workspace:[^\s)]+\.svg\)/i;
+const renderAnswerMd = (text) => renderMarkdown(text, { svgBlocks: !LINKED_SVG_RE.test(text) });
+
+function renderMarkdown(src, opts = {}) {
   const lines = String(src).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
   const out = [];
   let i = 0, m;
@@ -607,12 +646,13 @@ function renderMarkdown(src) {
       const closed = i < lines.length;     // while the answer streams in, an open fence stays code
       i++;
       const code = buf.join("\n");
-      out.push(closed && (lang === "svg" || (["", "xml", "html", "image/svg+xml"].includes(lang) && SVG_START_RE.test(code)))
-        ? svgFigure(code) : "<pre><code>" + esc(code) + "</code></pre>");
+      const svg = closed && (lang === "svg" || (["", "xml", "html", "image/svg+xml"].includes(lang) && SVG_START_RE.test(code)));
+      if (svg && opts.svgBlocks === false) continue;
+      out.push(svg ? svgFigure(code) : "<pre><code>" + esc(code) + "</code></pre>");
     } else if (SVG_START_RE.test(line) && lines.slice(i).some((l) => l.includes("</svg>"))) {
       const buf = [];       // an SVG written without a code fence
       while (i < lines.length) { const l = lines[i++]; buf.push(l); if (l.includes("</svg>")) break; }
-      out.push(svgFigure(buf.join("\n")));
+      if (opts.svgBlocks !== false) out.push(svgFigure(buf.join("\n")));
     } else if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/))) {
       out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++;
     } else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
@@ -620,7 +660,7 @@ function renderMarkdown(src) {
     } else if (/^\s{0,3}>/.test(line)) {
       const buf = [];
       while (i < lines.length && /^\s{0,3}>/.test(lines[i])) buf.push(lines[i++].replace(/^\s{0,3}> ?/, ""));
-      out.push("<blockquote>" + renderMarkdown(buf.join("\n")) + "</blockquote>");
+      out.push("<blockquote>" + renderMarkdown(buf.join("\n"), opts) + "</blockquote>");
     } else if (line.includes("|") && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
       const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
       const align = cells(lines[i + 1]).map((c) => c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : (c.startsWith(":") ? "left" : ""));
@@ -647,7 +687,7 @@ function renderMarkdown(src) {
       const tag = ordered ? "ol" : "ul", start = ordered ? parseInt(m[2], 10) : 1;
       out.push(`<${tag}${start !== 1 ? ` start="${start}"` : ""}>` + items.map((it) => {
         const rest = it.length > 1 ? dedent(it.slice(1)) : "";
-        return "<li>" + (rest.trim() ? renderMarkdown(it[0] + "\n" + rest) : mdInline(it[0])) + "</li>";
+        return "<li>" + (rest.trim() ? renderMarkdown(it[0] + "\n" + rest, opts) : mdInline(it[0])) + "</li>";
       }).join("") + `</${tag}>`);
     } else {
       const buf = [line];
@@ -690,7 +730,10 @@ function answerHtml(data, hasSteps, latest) {
   const info = data.information || data._information;
   let html = "";
   if (info && info.thinking && !hasSteps) html += '<details class="thinking"><summary>Thinking</summary><pre>' + esc(info.thinking) + "</pre></details>";
-  if (typeof data.answer === "string") html += renderMarkdown(data.answer);
+  if (typeof data.answer === "string") {
+    const md = renderAnswerMd(data.answer);
+    html += md + viewedImagesHtml(info, md);
+  }
   else if (data.error && LOST_CODES.includes(data.code)) html += connectionLostHtml(data, latest);
   else if (data.error) html += '<p class="bad">' + esc(data.error) + (data.code ? ` (${esc(data.code)})` : "") + "</p>";
   else {
@@ -762,12 +805,14 @@ function stepsHtml(steps, live, answer, open, view) {
     if (view === "thinking" && s.type !== "thinking") continue;
     if (s.type === "thinking") {
       // the thinking being written is expanded (data-live); it collapses once the next step starts
-      out.push(`<details class="step"${ongoing ? " open data-live" : ""}><summary><span class="lbl">Thinking</span>${callInfo(s.call)}${ongoing ? dotsHtml() : ""}</summary>`
+      // "Thinking only": each thinking is titled with its step (the number of its model call)
+      const lbl = view === "thinking" ? `Step ${s.call || 1}` : "Thinking";
+      out.push(`<details class="step"${ongoing ? " open data-live" : ""}><summary><span class="lbl">${lbl}</span>${callInfo(s.call)}${ongoing ? dotsHtml() : ""}</summary>`
         + `<pre${ongoing ? " data-follow" : ""}>${esc(s.text)}</pre></details>`);
     } else if (s.type === "content") {
       if (!live && s.call === lastCall && typeof answer === "string"
         && s.text.replace(/[*_`]*REQUEST_NOT_FINISHED[^\n]*/g, "").trim() === answer.trim()) continue;
-      out.push(`<div class="step text"><div class="md">${renderMarkdown(s.text)}</div>${ongoing ? '<span class="hint">writing</span>' + dotsHtml() : ""}</div>`);
+      out.push(`<div class="step text"><div class="md">${renderAnswerMd(s.text)}</div>${ongoing ? '<span class="hint">writing</span>' + dotsHtml() : ""}</div>`);
     } else if (s.type === "tool_call" && s.name === "load_skill") {
       const r = s.result, name = (s.args && s.args.name) || "?";
       out.push(`<details class="step skill"><summary><span class="lbl">Load skill</span> <code>${esc(name)}</code>${callInfo(s.call)} `
@@ -814,7 +859,7 @@ function turnInner(t, open) {
   const visible = t.view === "thinking" ? hasSteps && t.steps.some((s) => s.type === "thinking") : hasSteps && !only;
   return '<div class="q">' + esc(t.prompt) + attachmentsHtml(t.attachments) + '</div><div class="a">'
     + (visible ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open && t.stepsOpen !== false, t.view) : "")
-    + (writing ? `<div class="step text"><div class="md">${renderMarkdown(t.steps[t.steps.length - 1].text)}</div>`
+    + (writing ? `<div class="step text"><div class="md">${renderAnswerMd(t.steps[t.steps.length - 1].text)}</div>`
       + '<span class="hint">writing</span>' + dotsHtml() + "</div>" : "")
     + (t.data ? answerHtml(t.data, hasSteps, open && !t.live)
       : t.live && !writing ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
@@ -1115,6 +1160,8 @@ function slim(data, hasSteps) {
     if (info.thinking && !hasSteps) keep.thinking = info.thinking;
     if (info.request_not_finished) Object.assign(keep, { request_not_finished: true, unfinished_reason: info.unfinished_reason });
     if (info.skills) keep.skills = info.skills;
+    if (info.images && (info.images.viewed || []).concat(info.images.generated || []).length)
+      keep.images = { viewed: info.images.viewed || [], generated: info.images.generated || [] };
     if (Object.keys(keep).length) d.information = keep;
   }
   return d;
@@ -1421,7 +1468,7 @@ if (testSession && testSession.exp * 1000 > Date.now()) {
 document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => setSection(fs, collapsedSections.has(fs.dataset.section)));
 showTimeoutInfo();
 loadTimeoutInfo();
-showRaw(store.get("lastRaw", null));
+showRaw(store.get("lastRaw", null), store.get("lastRawAt", null));
 renderView();
 if ($("key").value) loadModels().catch(() => {});
 loadMcpTools();

@@ -38,7 +38,7 @@ async function api(method, path, body) {
 
 function show(view) {
   document.body.classList.toggle("editing", view === "edit");   // fixed editor frame, see style.css
-  for (const v of ["login", "keys", "edit", "servers", "server-edit", "logs", "config"]) $("view-" + v).hidden = v !== view;
+  for (const v of ["login", "overview", "keys", "edit", "servers", "server-edit", "logs", "config"]) $("view-" + v).hidden = v !== view;
   document.querySelectorAll("#nav .tab").forEach((b) =>
     b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")
       || (view === "server-edit" && b.dataset.view === "servers")));
@@ -64,8 +64,9 @@ async function start() {
     ...state.config.tools.map((t) => el("option", { value: t.name }, t.name)));
   renderConfig();
   await loadServers();
-  await loadKeys();
-  show("keys");
+  show("overview");
+  loadOverview();
+  loadKeys();
 }
 
 // ---------------------------------------------------------------- keys
@@ -792,6 +793,95 @@ async function loadLogs() {
   $("l-next").disabled = state.logOffset + res.logs.length >= res.total;
 }
 
+// ---------------------------------------------------------------- overview
+
+const fmtGB = (n) => (n == null ? "–" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : fmtBytes(n));
+const stateBadge = (ok, text) => el("span", { class: "badge " + (ok === true ? "ok" : ok === false ? "error" : "") }, text);
+
+function tile(title, ok, main, detail) {
+  return el("div", { class: "card ov-tile " + (ok === true ? "ok" : ok === false ? "bad" : "off") },
+    el("div", { class: "ov-tile-head" }, el("span", { class: "dot" }), title),
+    el("div", { class: "ov-tile-main" }, main), el("div", { class: "muted small" }, detail || "\u00a0"));
+}
+
+function ollamaModelsTable(models, marks) {
+  if (!models || !models.length) return el("p", { class: "muted" }, "No models installed.");
+  return el("table", { class: "grid" },
+    el("thead", {}, el("tr", {}, ...["Model", "Details", "Size", "Capabilities", "Loaded"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...models.map((m) => el("tr", {},
+      el("td", {}, el("code", {}, m.name), ...(marks[m.name] || []).map((t) => [" ", el("span", { class: "badge" }, t)])),
+      el("td", { class: "muted" }, [m.family, m.parameter_size, m.quantization].filter(Boolean).join(" · ") || "–"),
+      el("td", {}, fmtGB(m.size)),
+      el("td", {}, (m.capabilities || []).join(", ") || "–"),
+      el("td", {}, m.loaded ? el("span", { class: "badge ok", title: m.loaded.expires_at ? "unloads at "
+        + new Date(m.loaded.expires_at).toLocaleTimeString() : "" }, `loaded · ${fmtGB(m.loaded.size_vram)}`) : "")))));
+}
+
+function ollamaCard(box, title, o, extra) {
+  const head = el("div", { class: "toolbar" }, el("h3", {}, title),
+    o.ok ? stateBadge(true, `running · Ollama ${o.version || "?"}`) : stateBadge(false, "not reachable"));
+  const kv = el("table", { class: "kv" }, ...[["URL (from the proxy)", o.url], ...extra]
+    .map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, v instanceof Node ? v : el("code", {}, String(v))))));
+  box.replaceChildren(head, kv);
+  if (!o.ok) box.append(el("p", { class: "error" }, o.message || "not reachable"));
+}
+
+async function loadOverview() {
+  $("ov-time").textContent = "Checking …";
+  let d;
+  try { d = await api("GET", "/api/overview"); } catch (e) { $("ov-time").textContent = e.message; return; }
+  $("ov-time").textContent = "Checked " + new Date(d.checked_at * 1000).toLocaleTimeString();
+  const m = d.mcp, r = d.runner, p = d.proxy;
+  const chat = p.ok ? p.ollama : null, img = p.ok ? p.image_ollama : null;
+  const imgOff = !img || img.configured === false;
+  const imgOk = img && !imgOff ? img.ok && img.model_installed : null;
+
+  $("ov-tiles").replaceChildren(
+    tile("MCP server", true, `${m.keys_active} of ${m.keys} keys active`,
+      `${m.calls_24h} calls / ${m.failures_24h} failed in 24 h`),
+    tile("Code runner", r.configured ? r.ok : null, !r.configured ? "not configured" : r.ok ? "running" : "not reachable",
+      r.ok ? `${r.running} runs active · network ${r.network ? "on" : "off"}` : r.message),
+    tile("Proxy", p.configured ? p.ok : null, !p.configured ? "not configured" : p.ok ? (p.proxy.busy ? "busy" : "idle") : "not reachable",
+      p.ok ? `default model ${p.proxy.default_model}` : p.message || p.url),
+    tile("Ollama (chat)", chat ? chat.ok && chat.default_model_installed : null,
+      chat ? (chat.ok ? `Ollama ${chat.version}` : "not reachable") : "unknown",
+      chat ? (chat.ok ? `${chat.models.length} models · ${chat.models.filter((x) => x.loaded).length} loaded`
+        + (chat.default_model_installed ? "" : " · default model missing") : chat.message) : "proxy not reachable"),
+    tile("Ollama (images)", imgOk, !p.ok ? "unknown" : imgOff ? "not configured" : img.ok ? `Ollama ${img.version}` : "not running",
+      !p.ok ? "proxy not reachable" : imgOff ? "IMAGE_OLLAMA_URL is empty" : img.ok
+        ? (img.model_installed ? `${img.model} ready` : `model ${img.model} missing`) : "generate_image fails until it runs"));
+
+  const chatBox = $("ov-chat"), imgBox = $("ov-image");
+  chatBox.hidden = !chat; imgBox.hidden = !p.ok;
+  if (chat) {
+    ollamaCard(chatBox, "Ollama – chat models", chat, [["Default model", chat.default_model + (chat.default_model_installed ? "" : " (not installed)")],
+      ["Allowed models", (p.proxy.allowed_models || ["all installed"]).join(", ")]]);
+    if (chat.ok) {
+      const marks = {}; (marks[chat.default_model] = marks[chat.default_model] || []).push("default");
+      chatBox.append(ollamaModelsTable(chat.models, marks));
+    }
+  }
+  if (p.ok) {
+    if (imgOff) {
+      imgBox.replaceChildren(el("div", { class: "toolbar" }, el("h3", {}, "Ollama – image generation"), stateBadge(null, "not configured")),
+        el("p", { class: "muted" }, "Set IMAGE_OLLAMA_URL in .env to offer the tool generate_image (see docs/image-generation.md)."));
+    } else {
+      ollamaCard(imgBox, "Ollama – image generation", img, [["Image model", img.model + (img.ok && !img.model_installed ? " (not installed)" : "")]]);
+      if (img.ok) imgBox.append(ollamaModelsTable(img.models, { [img.model.includes(":") ? img.model : img.model + ":latest"]: ["image model"] }));
+      else imgBox.append(el("p", { class: "muted small" }, "On the Mac: ", el("code", {}, "scripts/ollama-imagegen.sh start"),
+        " – until then the model gets an error from generate_image."));
+    }
+  }
+
+  const kv = [["Workspace", m.workspace], ["Server mode", m.server_mode], ["Access keys", `${m.keys_active} active of ${m.keys}`],
+    ["Calls (24 h)", `${m.calls_24h} (${m.failures_24h} failed)`], ["Other MCP servers", `${m.mcp_servers_enabled} enabled of ${m.mcp_servers}`],
+    ["Test sessions", m.test_sessions ? "on" : "off (TEST_SESSION_SECRET is empty)"]];
+  if (p.ok) kv.push(["Proxy → MCP", `${p.proxy.mcp_url}${p.proxy.mcp_key_configured ? "" : " (MCP_ACCESS_KEY missing)"}`],
+    ["Proxy URL (from this server)", p.url]);
+  $("ov-mcp").replaceChildren(el("h3", {}, "MCP server and proxy"), el("table", { class: "kv" },
+    ...kv.map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, el("code", {}, String(v)))))));
+}
+
 // ---------------------------------------------------------------- config
 
 function renderConfig() {
@@ -814,10 +904,12 @@ document.querySelectorAll("#nav .tab").forEach((b) => b.addEventListener("click"
   if (!$("view-edit").hidden && editorDirty() && !confirm("Discard the unsaved changes?")) return;
   state.editorBaseline = null;
   show(b.dataset.view);
+  if (b.dataset.view === "overview") loadOverview();
   if (b.dataset.view === "logs") { state.logOffset = 0; loadLogs(); }
   if (b.dataset.view === "keys") loadKeys();
   if (b.dataset.view === "servers") { $("server-test").hidden = true; loadServers(); }
 }));
+$("ov-refresh").addEventListener("click", loadOverview);
 $("new-server").addEventListener("click", () => openServerEditor(null));
 $("server-form").addEventListener("submit", saveServer);
 $("s-cancel").addEventListener("click", () => show("servers"));

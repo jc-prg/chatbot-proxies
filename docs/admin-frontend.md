@@ -4,6 +4,13 @@
 step; it talks to the admin API described in [access-keys-and-rights.md](access-keys-and-rights.md).
 
 - **Sign in** with `ADMIN_TOKEN` (kept in `sessionStorage` for the tab).
+- **Overview** (start page, `GET /api/overview`, "Refresh" checks again): tiles for the MCP server (active keys,
+  calls/failures in 24 h), the code runner (`/health`), the proxy (idle/busy, default model), the chat Ollama and the
+  image Ollama – green, red (not reachable, default or image model missing) or grey (not configured). Below: per
+  Ollama server its URL as seen from the proxy, version and installed models (details, size, capabilities, loaded
+  now with memory use; the default model and the image model are marked); a stopped image Ollama is shown in red with
+  the command to start it. The MCP server asks the proxy (`GET <PROXY_URL>/status` with `PROXY_API_KEY`), so the
+  Ollama data are also available when the proxy runs on another host – set `PROXY_URL` there.
 - **Access keys**: list with mode, subdir, tools (+ skills, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
   Edit, Logs, Enable/Disable, *Test client*.
 - **Test client**: opens the proxy's test client (`proxy/static/client.html`) in a new tab with the rights of that key –

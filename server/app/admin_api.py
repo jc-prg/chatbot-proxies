@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import hmac
 import logging
@@ -12,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import httpx
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -126,6 +128,57 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
 
     async def health(request: Request) -> Response:
         return JSONResponse({"status": "ok"})
+
+    async def runner_status() -> dict:
+        if not settings.runner_enabled:
+            return {"configured": False}
+        try:
+            async with httpx.AsyncClient(timeout=3) as client:
+                resp = await client.get(f"{settings.runner_url}/health")
+            data = resp.json()
+            return {"configured": True, "ok": resp.status_code == 200, "running": data.get("running"),
+                    "network": data.get("network")}
+        except (httpx.HTTPError, ValueError) as e:
+            return {"configured": True, "ok": False, "message": f"not reachable ({type(e).__name__})"}
+
+    async def proxy_status() -> dict:
+        if not settings.proxy_url:
+            return {"configured": False}
+        if not settings.proxy_api_key:
+            return {"configured": True, "ok": False, "url": settings.proxy_url,
+                    "message": "PROXY_API_KEY is not set for the MCP server"}
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                resp = await client.get(f"{settings.proxy_url}/status", headers={"X-API-Key": settings.proxy_api_key})
+        except httpx.HTTPError as e:
+            return {"configured": True, "ok": False, "url": settings.proxy_url,
+                    "message": f"not reachable ({type(e).__name__})"}
+        if resp.status_code != 200:
+            msg = "the proxy rejected PROXY_API_KEY" if resp.status_code == 401 else f"HTTP {resp.status_code}"
+            return {"configured": True, "ok": False, "url": settings.proxy_url, "message": msg}
+        try:
+            return {"configured": True, "ok": True, "url": settings.proxy_url, **resp.json()}
+        except ValueError:
+            return {"configured": True, "ok": False, "url": settings.proxy_url, "message": "invalid response"}
+
+    async def overview(request: Request) -> Response:
+        """Start page of the admin frontend: this server, the code runner, the proxy and its Ollama servers."""
+        now = time.time()
+        keys = db.list_keys()
+        servers = db.list_mcp_servers()
+        runner, proxy = await asyncio.gather(runner_status(), proxy_status())
+        return JSONResponse({
+            "checked_at": now,
+            "mcp": {"workspace": str(settings.workspace), "server_mode": settings.server_mode,
+                    "keys": len(keys), "keys_active": sum(1 for k in keys if k["enabled"]
+                                                          and not (k.get("expires_at") and k["expires_at"] < now)),
+                    "calls_24h": sum(k.get("calls_24h") or 0 for k in keys),
+                    "failures_24h": sum(k.get("failures_24h") or 0 for k in keys),
+                    "mcp_servers": len(servers), "mcp_servers_enabled": sum(1 for s in servers if s.get("enabled")),
+                    "test_sessions": bool(settings.test_session_secret)},
+            "runner": runner,
+            "proxy": proxy,
+        })
 
     async def get_config(request: Request) -> Response:
         return JSONResponse({
@@ -393,6 +446,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
     routes = [
         Route("/health", health),
         Route("/api/config", api(get_config)),
+        Route("/api/overview", api(overview)),
         Route("/api/keys", api(list_keys), methods=["GET"]),
         Route("/api/keys", api(create_key), methods=["POST"]),
         Route("/api/keys/{id:int}", api(get_key), methods=["GET"]),

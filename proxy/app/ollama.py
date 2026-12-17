@@ -38,21 +38,70 @@ class Ollama:
 
     # ------------------------------------------------------------------ HTTP
 
-    async def request(self, path: str, payload: Optional[dict] = None, timeout: float = 15) -> dict:
-        """GET (no payload) or POST to the Ollama API. Failures → ProxyError."""
-        url = self.cfg.ollama_url + path
+    async def request(self, path: str, payload: Optional[dict] = None, timeout: float = 15,
+                      base: Optional[str] = None) -> dict:
+        """GET (no payload) or POST to the Ollama API (or the image Ollama at base). Failures → ProxyError."""
+        base = base or self.cfg.ollama_url
+        url = base + path
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 resp = await (client.post(url, json=payload) if payload is not None else client.get(url))
         except httpx.TimeoutException:
             raise ProxyError(504, "timeout", f"Ollama timed out after {timeout:.0f}s")
         except httpx.HTTPError as e:
-            raise ProxyError(502, "ollama_unreachable", f"Ollama not reachable at {self.cfg.ollama_url}: {e}")
+            raise ProxyError(502, "ollama_unreachable", f"Ollama not reachable at {base}: {e}")
         _raise_for_status(resp)
         try:
             return resp.json()
         except ValueError as e:
             raise ProxyError(502, "ollama_error", f"Invalid response from Ollama: {e}")
+
+    async def generate_image(self, prompt: str, width: int, height: int, timeout: float) -> bytes:
+        """One image from the image Ollama (IMAGE_OLLAMA_URL): /api/generate returns it base64-encoded in 'image'."""
+        import base64
+        data = await self.request("/api/generate", {"model": self.cfg.image_model, "prompt": prompt, "stream": False,
+                                                    "width": width, "height": height},
+                                  timeout=timeout, base=self.cfg.image_ollama_url)
+        raw = data.get("image") or (data.get("images") or [None])[0]
+        if not raw:
+            raise ProxyError(502, "image_failed", data.get("error") or "the image model returned no image")
+        try:
+            return base64.b64decode(raw, validate=True)
+        except ValueError:
+            raise ProxyError(502, "image_failed", "the image model returned invalid base64")
+
+    async def server_status(self, base: str) -> dict:
+        """Version, installed and loaded models of an Ollama server (for the admin overview)."""
+        res: dict = {"url": base, "ok": False}
+        try:
+            res["version"] = (await self.request("/api/version", timeout=5, base=base)).get("version")
+            tags = (await self.request("/api/tags", timeout=10, base=base)).get("models") or []
+            ps = (await self.request("/api/ps", timeout=5, base=base)).get("models") or []
+        except ProxyError as e:
+            res.update(error=e.code, message=e.message)
+            return res
+        loaded = {m.get("name"): m for m in ps}
+        res["models"] = sorted(({
+            "name": m.get("name"), "size": m.get("size"), "modified_at": m.get("modified_at"),
+            "family": (m.get("details") or {}).get("family") or None,
+            "parameter_size": (m.get("details") or {}).get("parameter_size") or None,
+            "quantization": (m.get("details") or {}).get("quantization_level") or None,
+            "capabilities": m.get("capabilities"),
+            "loaded": ({"size_vram": loaded[m.get("name")].get("size_vram"),
+                        "expires_at": loaded[m.get("name")].get("expires_at")} if m.get("name") in loaded else None),
+        } for m in tags), key=lambda m: m["name"] or "")
+        res["ok"] = True
+        return res
+
+    async def image_health(self) -> dict:
+        """Reachability of the image Ollama and whether it has the image model."""
+        try:
+            tags = await self.request("/api/tags", timeout=5, base=self.cfg.image_ollama_url)
+        except ProxyError as e:
+            return {"ok": False, "error": e.message}
+        names = [m.get("name") for m in tags.get("models") or []]
+        want = self.cfg.image_model if ":" in self.cfg.image_model else self.cfg.image_model + ":latest"
+        return {"ok": want in names, **({} if want in names else {"error": f"model {self.cfg.image_model} not found"})}
 
     def build_payload(self, messages: list[dict], model: str, think: bool = False, json_mode: bool = False,
                       temperature: Optional[float] = None, tools: Optional[list[dict]] = None) -> dict:

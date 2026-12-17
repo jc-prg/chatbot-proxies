@@ -64,6 +64,8 @@ class Settings:
     test_session_ttl: int = 8 * 3600
     proxy_public_url: str = ""          # where the admin frontend opens the test client; empty = same host
     proxy_published_port: int = 8098
+    proxy_url: str = ""                 # where the admin overview asks the proxy for its status (/status)
+    proxy_api_key: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -98,6 +100,8 @@ class Settings:
             test_session_ttl=max(60, _int("TEST_SESSION_TTL", 8 * 3600)),
             proxy_public_url=os.environ.get("PROXY_PUBLIC_URL", "").strip().rstrip("/"),
             proxy_published_port=_int("PROXY_PUBLISHED_PORT", 8098),
+            proxy_url=os.environ.get("PROXY_URL", "").strip().rstrip("/"),
+            proxy_api_key=os.environ.get("PROXY_API_KEY", "").strip(),
         )
 
     @property
@@ -125,4 +129,5 @@ class Settings:
             "test_sessions_enabled": bool(self.test_session_secret),
             "test_session_ttl": self.test_session_ttl,
             "mcp_port": self.mcp_port,
+            "proxy_url": self.proxy_url or None,
         }

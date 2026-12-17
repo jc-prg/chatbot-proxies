@@ -22,7 +22,7 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `mark_unfinished` | no | Ask the model to report an unfinished request (default `MARK_UNFINISHED`, `true`) |
 | `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
 | `skills` | no | Only with tools: `true` (default) = all skills the MCP key permits, `false` = no skills, or a list of skill names (see "Skills" below) |
-| `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files as `[name](workspace:path)` links). Default `false` (n8n output unchanged) |
+| `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files and images as `[name](workspace:path)` links; the user sees only the answer, so lists, trees and images belong in it) – the model is asked to link relevant images and files actively. Default `false` (n8n output unchanged) |
 | `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths. Images (`.png`, `.jpg`/`.jpeg`, `.webp`) are also sent to the model itself, see "Images" below |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
@@ -74,11 +74,17 @@ in the MCP access log:
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
 | `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
 
+`GET /status` (proxy key only, not test sessions): both Ollama servers in detail for the admin overview –
+`ollama` and `image_ollama` (`{"configured": false}` without `IMAGE_OLLAMA_URL`) each with `url`, `ok`, `version`,
+`models` (name, size, family, parameter size, quantization, capabilities, `loaded` with `size_vram`/`expires_at`)
+or `error`/`message`; plus `default_model_installed` / `model_installed` and `proxy` (default model, busy, MCP URL).
+
 Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
 connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): "Live view" (in Tools & limits) is "Steps" (default), "Thinking
 only" or "Off" (no `stream`). "Thinking only" streams like "Steps" but shows only the thinking sections (and the
-answer while it is written), without call details (section title just "Thinking", no "model call n · tools offered", no call counts in the status line); interim texts, tool calls and notes are left out of the view, not out of the Markdown
+answer while it is written), without call details: the section is titled "Thinking", each thinking "Step n" (n = its model call, so steps without
+thinking leave gaps), no "model call n · tools offered", no call counts in the status line; interim texts, tool calls and notes are left out of the view, not out of the Markdown
 export. With "Steps" it uses `stream` and shows a
 timeline per answer (model calls, thinking, interim text, tool calls with result excerpts; thinking and tool calls
 are collapsed (the title of a model call's first section names the call, e.g. "model call 2 · tools offered"),
@@ -94,7 +100,7 @@ yellow hint with "Retry" (same prompt) and "Proceed" (same prompt plus a note to
 continue); while the stream is quiet for over 20 s the status line says so. An unfinished answer shows a yellow warning with the reason; on the latest answer it has a "Finish the open
 parts" button that sends a follow-up prompt asking the model to complete what is open (in the session, or – without
 session – with the unfinished exchange as `history`). Below the Send button a summary of the last request shows
-duration, tokens (in/out/total) and tokens/s. Times are shown as `S.mmm s`, `MM:SS.mmm` or `HH:MM:SS.mmm`
+duration, the model it ran with, tokens (in/out/total) and tokens/s. Times are shown as `S.mmm s`, `MM:SS.mmm` or `HH:MM:SS.mmm`
 (hours and minutes only when not 0); the running timer and the timeout use whole seconds. With "Keep session"
 (default on) the page stores the exchanges in the browser's `sessionStorage`, sends them as `history`, and shows the
 whole conversation; "New session" clears it. The "Temperature" dropdown offers values from 0 to 2, each labelled with the
@@ -105,10 +111,14 @@ then – each separated by a line – "Keep session" with the session informatio
 current request; a collapsed section shows a one-line summary of its
 values, and the open/closed state is kept across reloads. Images and files: the client sends `rich_output: true`. A ```` ```svg ```` block (or a fenced/unfenced block that starts
 with `<svg`) is shown as image (`<img>` with a data URL – no scripts, no external loads) with "Open" (the image alone
-in a new tab), "Download .svg" and a collapsible "Source"; a block that is still being written stays code. A
+in a new tab), "Download .svg" and a collapsible "Source"; a block that is still being written stays code. If the answer links an `.svg` in the workspace (shown as
+preview below the link), its SVG blocks are left out, so the image is not shown twice. A
 `[label](workspace:path)` link becomes a download chip that fetches the file with `GET /file` (both keys) and saves
-it under its name; a linked `.svg` is also shown as a preview below the link (previews are reloaded after every
-request, as the model may have changed the file). "Attach files" in the Prompt section (or dropping files on the
+it under its name; a linked image (`.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`) is also shown as a preview below the
+link (previews are reloaded after every request, as the model may have changed the file). Only linked files are offered for
+download (file names in the text or in code blocks are not turned into links). Images the model looked at with `view_image` or generated with `generate_image` but did not link are listed
+once below the answer with previews ("Images generated in this request", "Images the model looked at", or
+"Images generated and looked at by the model" for an image that is both); linked images are not repeated there. "Attach files" in the Prompt section (or dropping files on the
 prompt) adds files, shown as removable chips with their size; on Send they are uploaded with `POST /upload` first
 (nothing is sent if an upload fails) and passed as `attachments`. The button is disabled, with the reason as tooltip
 and hint, unless `GET /mcp/tools` lists `write_file` for the MCP key (checked on page load and when a key changes),
@@ -128,7 +138,9 @@ toggling the section): it pulses while checking, then turns green (proxy, Ollama
 response). An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
 from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
-(levels below the second start collapsed), and strings longer than one line are cut to one line and expand on click.
+(levels below the second start collapsed); every line is cut to the column width with "…" (no horizontal
+scrolling), and a click on a string shows it in full, wrapped. Its header shows "Last update: HH:MM:SS" (the time the
+shown response arrived, kept across reloads).
 The column headers "Answer (Markdown)" and "Raw response" look like the form's section headers. The download icon
 in the "Answer (Markdown)" header ("Save as Markdown"; disabled while there is nothing to save) downloads the shown exchanges (the whole session, or
 the last answer without one) as `chat-<date>-<time>.md`: each question with its thinking (as quotes), interim texts,
@@ -191,6 +203,14 @@ must be PNG, JPEG or WebP by their content, at most `PROXY_IMAGE_MAX_BYTES` each
   event says why it is missing). The tool result tells the model that the image follows; after the round's tool
   results the proxy adds one user message with the round's images (Ollama takes images in messages, not in tool
   results). Errors (not found, no image, limit reached) are passed to the model as tool results.
+- **`generate_image`** – a tool of the proxy: offered with tools when `IMAGE_OLLAMA_URL` is set and the MCP key may
+  use `write_file` (with a `tools` list only if listed; otherwise a `note` says why). It asks the image Ollama
+  (`IMAGE_MODEL`, `POST /api/generate`) for a PNG and saves it with `write_file` (never overwrites), so the key's
+  rights, write limit and access log apply; the path is reported in `information.images.generated`, and `information.image_generation` has `model`, `images`
+  (saved), `failed`, `duration_ms` (all calls), `bytes` and `sizes` – the test client shows it as last line of the
+  summary ("-> images: 1 × 768x512 (358 KB) in 13.9 s with x/z-image-turbo"). Details,
+  setup and how to undo it: [image-generation.md](image-generation.md). `/health` reports `image_generation`
+  (with `?deep=1` also whether the image Ollama is reachable and has the model).
 - Images are not part of `history`; a later turn only knows the path and calls `view_image` again if needed.
   Images use a lot of context – raise `OLLAMA_NUM_CTX` if several large images are cut off.
 - The `start` event has `vision` (with tools). The test client marks models with "· vision", shows image

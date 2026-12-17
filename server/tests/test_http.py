@@ -229,3 +229,38 @@ def test_frontend_is_revalidated(servers):
     # static files answer a revalidation with 304 (index.html is small and always sent in full)
     r = httpx.get(admin_url + "/static/app.js")
     assert httpx.get(admin_url + "/static/app.js", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+
+
+def test_admin_overview(settings):
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    seen = []
+
+    async def status(request: Request):
+        seen.append(request.headers.get("x-api-key"))
+        if request.headers.get("x-api-key") != "pk":
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({"proxy": {"busy": False}, "ollama": {"ok": True, "version": "0.40.22", "models": []},
+                             "image_ollama": {"ok": False, "error": "ollama_unreachable"}})
+
+    db = Database(settings.db_path)
+    with ServerThread(build_admin_app(settings, db)) as admin_srv:
+        create_key(admin_srv.url)
+        status_code, d = admin(admin_srv.url, "GET", "/api/overview")
+        assert status_code == 200 and d["mcp"]["keys"] == 1 and d["mcp"]["keys_active"] == 1
+        assert d["proxy"] == {"configured": False} and d["runner"] == {"configured": False}
+    with ServerThread(Starlette(routes=[Route("/status", status)])) as proxy_srv:
+        settings.proxy_url, settings.proxy_api_key = proxy_srv.url, "pk"
+        with ServerThread(build_admin_app(settings, db)) as admin_srv:
+            d = admin(admin_srv.url, "GET", "/api/overview")[1]
+            assert d["proxy"]["ok"] and d["proxy"]["ollama"]["version"] == "0.40.22"
+            assert d["proxy"]["image_ollama"]["ok"] is False and seen == ["pk"]
+            settings.proxy_api_key = "wrong"
+            assert admin(admin_srv.url, "GET", "/api/overview")[1]["proxy"]["message"] == "the proxy rejected PROXY_API_KEY"
+        settings.proxy_url = "http://127.0.0.1:9"
+        with ServerThread(build_admin_app(settings, db)) as admin_srv:
+            p = admin(admin_srv.url, "GET", "/api/overview")[1]["proxy"]
+            assert p["ok"] is False and p["message"].startswith("not reachable")

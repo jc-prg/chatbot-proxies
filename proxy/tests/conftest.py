@@ -65,7 +65,27 @@ class FakeOllama:
             return JSONResponse({"models": [{"name": "m1", "details": {"family": "fam", "parameter_size": "1B"},
                                              "capabilities": self.capabilities}]})
 
-        app = Starlette(routes=[Route("/api/chat", chat, methods=["POST"]), Route("/api/tags", tags)])
+        self.generated: list[dict] = []          # /api/generate payloads (image model)
+        self.image = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20   # returned by /api/generate; None → error
+
+        async def generate(request: Request):
+            import base64
+            payload = await request.json()
+            self.generated.append(payload)
+            if self.image is None:
+                return JSONResponse({"error": "image generation models are not currently supported"}, status_code=500)
+            return JSONResponse({"model": payload["model"], "done": True, "response": "",
+                                 "image": base64.b64encode(self.image).decode()})
+
+        async def version(request: Request):
+            return JSONResponse({"version": "0.99.1"})
+
+        async def ps(request: Request):
+            return JSONResponse({"models": [{"name": "m1", "size_vram": 1000}]})
+
+        app = Starlette(routes=[Route("/api/chat", chat, methods=["POST"]), Route("/api/tags", tags),
+                                Route("/api/generate", generate, methods=["POST"]), Route("/api/version", version),
+                                Route("/api/ps", ps)])
         self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
 

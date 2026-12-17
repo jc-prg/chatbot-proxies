@@ -9,6 +9,7 @@ GET /mcp/tools, GET /file and POST /upload, which reach the workspace only throu
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
 import json
 import logging
@@ -39,17 +40,37 @@ SKILL_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # MCP tools that work on skills; offered only when skills are active for the request
 SKILL_TOOLS = ("list_skills", "load_skill", "read_skill_file", "run_skill_script")
 SKILL_CALL_TOOLS = ("load_skill", "read_skill_file", "run_skill_script")    # take a skill 'name' argument
-# Tools of the proxy itself (not MCP tools); they reach the workspace only through MCP tools (view_image: read_file)
+# Tools of the proxy itself (not MCP tools); they reach the workspace only through MCP tools
+# (view_image: read_file, generate_image: write_file)
 VIEW_IMAGE = "view_image"
-PROXY_TOOLS = (VIEW_IMAGE,)
+GENERATE_IMAGE = "generate_image"
+PROXY_TOOLS = (VIEW_IMAGE, GENERATE_IMAGE)
+IMAGE_SIZE = (256, 1536)          # width / height of generated images, multiples of 16
+IMAGE_PROMPT_MAX = 2000
 VIEW_IMAGE_TOOL = {"type": "function", "function": {
     "name": VIEW_IMAGE,
     "description": "Look at an image file in the workspace (PNG, JPEG or WebP), e.g. a screenshot, photo, chart or "
-                   "scanned document. The image is shown to you in the next message, so you can describe or analyze "
-                   "it. Use it only when the task needs the content of an image; read_file cannot show images.",
+                   "scanned document. The image is shown to you – not to the user – in the next message, so you can "
+                   "describe or analyze it. Use it only when the task needs the content of an image; read_file cannot "
+                   "show images. To show an image to the user, link it in your answer instead (see the chat output "
+                   "rules); that needs no view_image call.",
     "parameters": {"type": "object", "properties": {
         "path": {"type": "string", "description": "Path relative to the workspace root, e.g. 'screenshots/home.png'."}},
         "required": ["path"]}}}
+GENERATE_IMAGE_TOOL = {"type": "function", "function": {
+    "name": GENERATE_IMAGE,
+    "description": "Generate a new image (photorealistic or any style) from a text description with an image "
+                   "model and save it as PNG in the workspace. Takes about 10-30 seconds. Afterwards link the file "
+                   "in your answer so the user sees it. Use it only when the user asks for a new picture, photo or "
+                   "illustration; for diagrams and simple graphics write an SVG instead.",
+    "parameters": {"type": "object", "properties": {
+        "prompt": {"type": "string", "description": "Detailed description of the image in English: subject, "
+                   "setting, style, lighting, camera/perspective. The image model does not see the conversation."},
+        "path": {"type": "string", "description": "Workspace path of the new PNG file, e.g. 'images/red-apple.png'. "
+                 "Must end with .png and must not exist yet."},
+        "width": {"type": "integer", "description": "Width in pixels, 256-1536 (default 1024)."},
+        "height": {"type": "integer", "description": "Height in pixels, 256-1536 (default 1024)."}},
+        "required": ["prompt", "path"]}}}
 FINAL_NUDGE = ("The tool budget for this request is used up. Do not call any more tools; give your final answer "
                "now, based on the information you have.")
 JSON_NUDGE = "Return your final answer as valid JSON only, without any other text."
@@ -301,7 +322,7 @@ class Runner:
         if self.ollama.slots.locked():
             raise ProxyError(429, "busy", f"too many concurrent requests (max {self.cfg.max_concurrent})")
         skill_state = None
-        images = {"attached": [], "viewed": [], "count": 0}
+        images = {"attached": [], "viewed": [], "generated": [], "generation": [], "count": 0}
         async with self.ollama.slots:
             t0 = time.monotonic()
             if r["tools"]:
@@ -322,8 +343,18 @@ class Runner:
                 info["history_messages"] = len(r["history"])
             if r["attachments"]:
                 info["attachments"] = [a["path"] for a in r["attachments"]]
-            if images["attached"] or images["viewed"]:
+            if images["attached"] or images["viewed"] or images["generated"]:
                 info["images"] = {"attached": images["attached"], "viewed": images["viewed"]}
+                if images["generated"]:
+                    info["images"]["generated"] = images["generated"]
+            if images["generation"]:
+                done = [g for g in images["generation"] if g["ok"]]
+                info["image_generation"] = {
+                    "model": self.cfg.image_model, "images": len(done),
+                    "failed": len(images["generation"]) - len(done),
+                    "duration_ms": sum(g["duration_ms"] for g in images["generation"]),
+                    "bytes": sum(g.get("bytes", 0) for g in done),
+                    "sizes": [f"{g['width']}x{g['height']}" for g in done]}
             if r["mark_unfinished"]:
                 text, reason = split_unfinished(text)
                 info["request_not_finished"] = reason is not None
@@ -445,10 +476,59 @@ class Runner:
         images["viewed"].append(path)
         return f"The image {path} ({img['kind']}, {img['size']} bytes) is shown to you in the next message.", True, img
 
+    async def _generate_image(self, r: dict, t0: float, mcp: McpTools, args: dict,
+                              images: dict) -> tuple[str, bool]:
+        """The proxy tool generate_image: the image Ollama makes a PNG, write_file saves it to the workspace."""
+        prompt = str(args.get("prompt") or "").strip()
+        if not prompt:
+            return "error: prompt is required", False
+        if len(prompt) > IMAGE_PROMPT_MAX:
+            return f"error: the prompt is longer than {IMAGE_PROMPT_MAX} characters", False
+        size = []
+        for name in ("width", "height"):
+            raw = args.get(name)
+            try:
+                v = 1024 if raw in (None, "") else int(raw)
+            except (TypeError, ValueError):
+                return f"error: {name} must be an integer", False
+            if not IMAGE_SIZE[0] <= v <= IMAGE_SIZE[1]:
+                return f"error: {name} must be between {IMAGE_SIZE[0]} and {IMAGE_SIZE[1]}", False
+            size.append(v // 16 * 16)
+        try:
+            path = files.clean_path(args.get("path"))
+        except ProxyError as e:
+            return f"error: {e.message}", False
+        if not path.lower().endswith(".png"):
+            return "error: path must end with .png", False
+        timeout = min(self.cfg.image_timeout, self._remaining(r, t0))
+        if timeout < 10:
+            return "error: not enough time left in this request to generate an image", False
+        started = time.monotonic()
+        stat = {"ok": False, "width": size[0], "height": size[1]}
+        images.setdefault("generation", []).append(stat)
+        try:
+            data = await self.ollama.generate_image(prompt, size[0], size[1], timeout)
+        except ProxyError as e:
+            log.warning("generate_image failed: %s", e.message)
+            return f"error: image generation failed: {e.message}", False
+        finally:
+            stat["duration_ms"] = round((time.monotonic() - started) * 1000)
+        if files.image_kind(data) != "png":
+            return "error: image generation failed: the image model returned no PNG", False
+        text, ok = await mcp.call("write_file", {"path": path, "content": base64.b64encode(data).decode("ascii"),
+                                                 "encoding": "base64", "overwrite": False}, truncate=False)
+        if not ok:
+            return f"error: the image could not be saved: {text}", False
+        images["generated"].append(path)
+        stat.update(ok=True, bytes=len(data))
+        return (f"Generated {path} ({size[0]}x{size[1]} PNG, {len(data)} bytes). The user does not see it yet: "
+                f"link it in your answer. You have not seen the image yourself; do not describe details of it."), True
+
     async def _tool_loop(self, r: dict, messages: list[dict], mcp: McpTools, t0: float, emit: Emit = None,
                          skill_state: Optional[SkillState] = None, vision: Optional[bool] = None,
                          images: Optional[dict] = None):
-        images = images if images is not None else {"attached": [], "viewed": [], "count": 0}
+        images = images if images is not None else {"attached": [], "viewed": [], "generated": [], "generation": [],
+                                                    "count": 0}
         requested = r["tools"] if isinstance(r["tools"], list) else None
         if requested:
             missing = [n for n in requested if n not in mcp.tools and n not in PROXY_TOOLS]
@@ -469,6 +549,13 @@ class Runner:
                         + ("the model has no vision capability" if vision is not True else
                            "read_file is not permitted for the MCP key" if "read_file" not in mcp.tools
                            else "images are disabled (PROXY_MAX_IMAGES=0)")})
+        # generate_image: only with an image Ollama, with write_file, and (with a tool list) only if listed
+        if (requested is None or GENERATE_IMAGE in requested) and self.cfg.image_ollama_url and "write_file" in mcp.tools:
+            proxy_defs.append(GENERATE_IMAGE_TOOL)
+        elif emit and requested and GENERATE_IMAGE in requested:
+            await emit({"type": "note", "text": "generate_image is not offered: "
+                        + ("image generation is not configured (IMAGE_OLLAMA_URL)" if not self.cfg.image_ollama_url
+                           else "write_file is not permitted for the MCP key")})
 
         def current_defs() -> list[dict]:
             limit = skill_state.allowed if skill_state else None
@@ -515,6 +602,8 @@ class Runner:
                     result, ok, img = await self._view_image(mcp, args, images)
                     if img:
                         shown.append(img)
+                elif name == GENERATE_IMAGE:
+                    result, ok = await self._generate_image(r, t0, mcp, args, images)
                 else:
                     result, ok = await mcp.call(name, args, truncate=False)
                 result, full_chars, truncated = prepare_result(result, self.cfg.max_tool_result_chars)
@@ -692,12 +781,35 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                         default_timeout=cfg.default_timeout(), timeout_range=list(TIMEOUT_LIMIT),
                         file_max_bytes=cfg.file_max_bytes, upload_max_bytes=cfg.upload_max_bytes,
                         image_max_bytes=cfg.image_max_bytes, max_images=cfg.max_images,
-                        test_session=test_session_of(request) is not None)
+                        test_session=test_session_of(request) is not None,
+                        image_generation={"model": cfg.image_model} if cfg.image_ollama_url else None)
             if request.query_params.get("deep") == "1":
                 fresh = request.query_params.get("fresh") == "1"
                 data["ollama"] = await ollama.health(fresh)
+                if cfg.image_ollama_url:
+                    data["image_generation"].update(await ollama.image_health())
                 data["mcp"] = await bridge.health(test_session_of(request) or cfg.mcp_access_key)
         return JSONResponse(data)
+
+    async def status(request: Request) -> Response:
+        """Both Ollama servers in detail, for the MCP server's admin overview (proxy key only)."""
+        if not cfg.api_key or not hmac.compare_digest(presented(request).encode(), cfg.api_key.encode()):
+            return unauthorized()
+        chat, image = await asyncio.gather(
+            ollama.server_status(cfg.ollama_url),
+            ollama.server_status(cfg.image_ollama_url) if cfg.image_ollama_url else asyncio.sleep(0, None))
+        chat["default_model"] = cfg.default_model
+        chat["default_model_installed"] = any(m["name"] == cfg.default_model for m in chat.get("models") or [])
+        if image is not None:
+            want = cfg.image_model if ":" in cfg.image_model else cfg.image_model + ":latest"
+            image.update(model=cfg.image_model,
+                         model_installed=any(m["name"] == want for m in image.get("models") or []))
+        return JSONResponse({
+            "proxy": {"default_model": cfg.default_model, "allowed_models": cfg.allowed_models or None,
+                      "max_concurrent": cfg.max_concurrent, "busy": ollama.slots.locked(), "mcp_url": cfg.mcp_url,
+                      "mcp_key_configured": bool(cfg.mcp_access_key), "tools_default": cfg.tools_default},
+            "ollama": chat,
+            "image_ollama": image or {"configured": False}})
 
     async def models(request: Request) -> Response:
         if not authorized(request):
@@ -800,7 +912,8 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         middleware.append(Middleware(CORSMiddleware, allow_origins=cfg.cors_origins, allow_methods=["GET", "POST"],
                                      allow_headers=["Content-Type", "X-API-Key", "X-MCP-Key", "Authorization"]))
     return Starlette(
-        routes=[Route("/run", run, methods=["POST"]), Route("/health", health), Route("/models", models),
+        routes=[Route("/run", run, methods=["POST"]), Route("/health", health), Route("/status", status),
+                Route("/models", models),
                 Route("/models/check", models_check), Route("/mcp/tools", mcp_tools), Route("/file", get_file),
                 Route("/upload", upload, methods=["POST"]),
                 *[Route(p, client) for p in ("/", "/client", "/client.html")]],

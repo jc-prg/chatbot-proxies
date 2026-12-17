@@ -545,6 +545,78 @@ def test_view_image_limit(cfg, vision, bridge):
     assert "image limit" in data["information"]["tool_calls"][1]["error"]
 
 
+def test_generate_image_tool(cfg, ollama):
+    import base64
+    cfg.image_ollama_url, cfg.image_model = ollama.url, "x/img"
+    bridge = FakeBridge(names=("list_dir", "write_file"))
+    bridge.files["images/taken.png"] = b"old"
+    ollama.replies = [{"role": "assistant", "content": "", "tool_calls": [
+        {"function": {"name": "generate_image", "arguments": {"prompt": "a red apple", "path": "images/apple.png",
+                                                               "width": 800, "height": 600}}},
+        {"function": {"name": "generate_image", "arguments": {"prompt": "x", "path": "images/a.jpg"}}},
+        {"function": {"name": "generate_image", "arguments": {"prompt": "x", "path": "images/taken.png"}}},
+        {"function": {"name": "generate_image", "arguments": {"prompt": "x", "path": "b.png", "width": 5000}}}]},
+        {"role": "assistant", "content": "[apple](workspace:images/apple.png)"}]
+    client = TestClient(build_app(cfg, bridge=bridge))
+    data = client.post("/run", json={"prompt": "make an apple photo", "tools": True}, headers=H).json()
+    assert "generate_image" in [t["function"]["name"] for t in ollama.requests[0]["tools"]]
+    assert ollama.generated[0] == {"model": "x/img", "prompt": "a red apple", "stream": False,
+                                   "width": 800, "height": 592}
+    assert bridge.files["images/apple.png"] == ollama.image
+    assert [c["ok"] for c in data["information"]["tool_calls"]] == [True, False, False, False]
+    errors = [c["error"] for c in data["information"]["tool_calls"][1:]]
+    assert "must end with .png" in errors[0] and "could not be saved" in errors[1] and "between" in errors[2]
+    assert data["information"]["images"]["generated"] == ["images/apple.png"]
+    gen = data["information"]["image_generation"]
+    assert gen["model"] == "x/img" and gen["images"] == 1 and gen["sizes"] == ["800x592"]
+    assert gen["failed"] == 1 and gen["bytes"] == len(ollama.image)     # taken.png: generated, but not saved
+    tool_msgs = [m for m in ollama.requests[1]["messages"] if m["role"] == "tool"]
+    assert "link it in your answer" in tool_msgs[0]["content"]
+    writes = [a for n, a in bridge.calls if n == "write_file"]
+    assert writes[0]["encoding"] == "base64" and writes[0]["overwrite"] is False
+    assert base64.b64decode(writes[0]["content"]) == ollama.image
+
+
+def test_generate_image_offered_only_when_configured_and_writable(cfg, ollama, bridge):
+    client = TestClient(build_app(cfg, bridge=bridge))
+    client.post("/run", json={"prompt": "x", "tools": True}, headers=H)
+    assert "generate_image" not in [t["function"]["name"] for t in ollama.requests[-1]["tools"]]
+    r = client.post("/run", json={"prompt": "x", "tools": ["list_dir", "generate_image"], "stream": True}, headers=H)
+    assert any(e["type"] == "note" and "IMAGE_OLLAMA_URL" in e.get("text", "")
+               for e in map(json.loads, r.text.splitlines()))
+    cfg.image_ollama_url = ollama.url          # configured, but the key cannot write
+    client = TestClient(build_app(cfg, bridge=bridge))
+    client.post("/run", json={"prompt": "x", "tools": True}, headers=H)
+    assert "generate_image" not in [t["function"]["name"] for t in ollama.requests[-1]["tools"]]
+    health = client.get("/health", headers=H).json()
+    assert health["image_generation"] == {"model": "x/z-image-turbo"}
+
+
+def test_generate_image_error_from_image_model(cfg, ollama):
+    cfg.image_ollama_url = ollama.url
+    ollama.image = None
+    bridge = FakeBridge(names=("write_file",))
+    ollama.replies = [tool_call("generate_image", prompt="x", path="a.png"), {"role": "assistant", "content": "sorry"}]
+    data = TestClient(build_app(cfg, bridge=bridge)).post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    call = data["information"]["tool_calls"][0]
+    assert call["ok"] is False and "not currently supported" in call["error"] and "a.png" not in bridge.files
+    assert data["information"]["image_generation"]["images"] == 0
+    assert data["information"]["image_generation"]["failed"] == 1
+
+
+def test_status_reports_both_ollama_servers(cfg, ollama, bridge):
+    client = TestClient(build_app(cfg, bridge=bridge))
+    assert client.get("/status").status_code == 401
+    d = client.get("/status", headers=H).json()
+    assert d["ollama"]["ok"] and d["ollama"]["version"] == "0.99.1" and d["ollama"]["default_model_installed"]
+    assert d["ollama"]["models"][0]["name"] == "m1" and d["ollama"]["models"][0]["loaded"]["size_vram"] == 1000
+    assert d["image_ollama"] == {"configured": False}
+    cfg.image_ollama_url = "http://127.0.0.1:9"          # configured, but nothing listens there
+    d = TestClient(build_app(cfg, bridge=bridge)).get("/status", headers=H).json()
+    assert d["image_ollama"]["ok"] is False and d["image_ollama"]["model_installed"] is False
+    assert d["image_ollama"]["error"] == "ollama_unreachable"
+
+
 def test_models_report_vision(client, vision):
     m = client.get("/models", headers=H).json()["models"][0]
     assert m["vision"] is True and m["tools"] is True
