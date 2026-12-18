@@ -147,6 +147,10 @@ class FakeMcpTools:
             meta = {"path": args["path"], "size": len(data), "offset": off, "length": len(chunk),
                     "truncated": off + len(chunk) < len(data), "encoding": "base64", "content_follows": "content"}
             return json.dumps(meta) + "\n" + base64.b64encode(chunk).decode(), True
+        if name == "file_info":
+            if args["path"] not in self.files:
+                return f"not found: {args['path']}", False
+            return json.dumps({"path": args["path"], "type": "file", "size": len(self.files[args["path"]])}), True
         if name == "write_file":
             import base64
             if args["path"] in self.files:

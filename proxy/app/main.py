@@ -1,7 +1,7 @@
 """Ollama proxy for n8n with optional MCP tool use.
 
 Same API as ../proxy (POST /run, GET /health, /models, /models/check, GET / test client); new optional /run
-fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills, rich_output, attachments. Always answers
+fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills, rich_output, attachments, location. Always answers
 with JSON (with stream: NDJSON events, the last one carrying the normal JSON answer). For the test client also
 GET /mcp/tools, GET /file and POST /upload, which reach the workspace only through the MCP tools (files.py).
 """
@@ -16,7 +16,10 @@ import logging
 import re
 import sys
 import time
+from urllib.parse import unquote
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import uvicorn
 from starlette.applications import Starlette
@@ -44,7 +47,8 @@ SKILL_CALL_TOOLS = ("load_skill", "read_skill_file", "run_skill_script")    # ta
 # (view_image: read_file, generate_image: write_file)
 VIEW_IMAGE = "view_image"
 GENERATE_IMAGE = "generate_image"
-PROXY_TOOLS = (VIEW_IMAGE, GENERATE_IMAGE)
+GET_LOCATION = "get_location"
+PROXY_TOOLS = (VIEW_IMAGE, GENERATE_IMAGE, GET_LOCATION)
 IMAGE_SIZE = (256, 1536)          # width / height of generated images, multiples of 16
 IMAGE_PROMPT_MAX = 2000
 VIEW_IMAGE_TOOL = {"type": "function", "function": {
@@ -62,7 +66,11 @@ GENERATE_IMAGE_TOOL = {"type": "function", "function": {
     "description": "Generate a new image (photorealistic or any style) from a text description with an image "
                    "model and save it as PNG in the workspace. Takes about 10-30 seconds. Afterwards link the file "
                    "in your answer so the user sees it. Use it only when the user asks for a new picture, photo or "
-                   "illustration; for diagrams and simple graphics write an SVG instead.",
+                   "illustration; for diagrams and simple graphics write an SVG instead. It cannot edit or "
+                   "combine existing images and does not see them: for a changed version describe the complete new "
+                   "image in the prompt and tell the user that it is a newly generated image, not an edit of the "
+                   "old one. Every requested image needs its own call – never link an image you did not generate "
+                   "or see in this conversation.",
     "parameters": {"type": "object", "properties": {
         "prompt": {"type": "string", "description": "Detailed description of the image in English: subject, "
                    "setting, style, lighting, camera/perspective. The image model does not see the conversation."},
@@ -71,6 +79,22 @@ GENERATE_IMAGE_TOOL = {"type": "function", "function": {
         "width": {"type": "integer", "description": "Width in pixels, 256-1536 (default 1024)."},
         "height": {"type": "integer", "description": "Height in pixels, 256-1536 (default 1024)."}},
         "required": ["prompt", "path"]}}}
+GET_LOCATION_TOOL = {"type": "function", "function": {
+    "name": GET_LOCATION,
+    "description": "Get the user's current location (latitude/longitude from their browser, shared with their "
+                   "consent). Use it when the request refers to where the user is: 'here', 'near me', 'local', the "
+                   "weather, time or places around them. Then use the coordinates with other tools, e.g. a weather "
+                   "or map service via fetch_url, to find the place name or local data – always pass the "
+                   "coordinates, never rely on a service locating the user by IP address.",
+    "parameters": {"type": "object", "properties": {}}}}
+# workspace links in an answer ([name](workspace:path)); checked with file_info before the answer is returned
+WORKSPACE_LINK_RE = re.compile(r"\]\(workspace:([^)\s]+)\)")
+MAX_LINK_CHECKS = 10
+LINK_NUDGE = ("Your answer links files that do not exist in the workspace: {paths}. Nothing was created for them "
+              "in this turn – files mentioned in earlier answers of the conversation do not count. If the user wants "
+              "these files, call the tool now that creates them (e.g. generate_image for an image, write_file for a "
+              "text file). If that is not possible, answer again without links to missing files and say clearly "
+              "that they were not created and why.")
 FINAL_NUDGE = ("The tool budget for this request is used up. Do not call any more tools; give your final answer "
                "now, based on the information you have.")
 JSON_NUDGE = "Return your final answer as valid JSON only, without any other text."
@@ -99,13 +123,27 @@ def read_prompt(path, code: str) -> str:
     return text
 
 
+def current_date(tz_name: str, now: Optional[datetime] = None) -> str:
+    """The date line of the system prompt, e.g. "Current date: Friday, 2026-12-18 (time zone Europe/Berlin)."
+    Only the date (no time), so the prompt stays the same all day. An unknown time zone falls back to UTC."""
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("unknown PROMPT_TIMEZONE %r, using UTC", tz_name)
+        tz, tz_name = timezone.utc, "UTC"
+    d = (now or datetime.now(timezone.utc)).astimezone(tz)
+    return f"Current date: {d.strftime('%A')}, {d.date().isoformat()} (time zone {tz_name})."
+
+
 def build_system_prompt(guard: str, n8n_systemprompt: Optional[str], tools_section: Optional[str] = None,
                         unfinished_section: Optional[str] = None, skills_section: Optional[str] = None,
-                        rich_output_section: Optional[str] = None) -> str:
-    """Guard first, then the tool rules (if tools are on), the skill index (if skills are active), the chat client
-    output rules (if rich_output), the completion report rule (if on), the workflow prompt fenced in, reminder at
-    the end."""
+                        rich_output_section: Optional[str] = None, date_line: Optional[str] = None) -> str:
+    """Guard first, then the current date, the tool rules (if tools are on), the skill index (if skills are
+    active), the chat client output rules (if rich_output), the completion report rule (if on), the workflow prompt
+    fenced in, reminder at the end."""
     parts = [guard]
+    if date_line:
+        parts.append(date_line)
     if tools_section:
         parts.append(tools_section)
     if skills_section:
@@ -200,6 +238,51 @@ def parse_history(raw: Any) -> list[dict]:
     return out
 
 
+def parse_location(raw: Any) -> Optional[dict]:
+    """The optional 'location' field: {latitude, longitude, accuracy?, timestamp?} from the client (e.g. the browser's
+    geolocation). Only offered to the model through the tool get_location; never logged."""
+    if raw is None:
+        return None
+
+    def num(key: str, lo: float, hi: float, required: bool = True) -> Optional[float]:
+        v = raw.get(key)
+        if v is None and not required:
+            return None
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise ProxyError(400, "invalid_location", f"'location.{key}' must be a number between {lo} and {hi}")
+        return float(v)
+
+    if not isinstance(raw, dict):
+        raise ProxyError(400, "invalid_location",
+                         "'location' must be an object {latitude, longitude, accuracy?, timestamp?}")
+    out = {"latitude": round(num("latitude", -90, 90), 5), "longitude": round(num("longitude", -180, 180), 5)}
+    accuracy = num("accuracy", 0, 1e7, False)
+    if accuracy is not None:
+        out["accuracy_m"] = round(accuracy)
+    ts = num("timestamp", 0, 1e14, False)      # milliseconds since the epoch, as the browser reports it
+    if ts is not None:
+        out["timestamp"] = ts
+    return out
+
+
+def location_result(loc: dict, now: Optional[float] = None) -> str:
+    """The get_location result for the model."""
+    out = {"latitude": loc["latitude"], "longitude": loc["longitude"]}
+    if "accuracy_m" in loc:
+        out["accuracy_m"] = loc["accuracy_m"]
+    if "timestamp" in loc:
+        out["age_seconds"] = max(0, round((now or time.time()) - loc["timestamp"] / 1000))
+    out["source"] = "the user's browser (shared with consent)"
+    lat, lon = loc["latitude"], loc["longitude"]
+    out["note"] = (
+        "Coordinates only. Always pass these coordinates explicitly to other services: a service called without a "
+        "location (e.g. https://wttr.in/ without a place) locates the server by its IP address, not the user, and "
+        "gives a wrong place. Examples: weather https://wttr.in/" f"{lat},{lon}" "?format=3 or "
+        "https://api.open-meteo.com/v1/forecast?latitude=" f"{lat}&longitude={lon}" "&current=temperature_2m; "
+        "place name https://nominatim.openstreetmap.org/reverse?format=json&lat=" f"{lat}&lon={lon}" ".")
+    return json.dumps(out, ensure_ascii=False)
+
+
 def parse_run_request(cfg: Config, body: Any) -> dict:
     if not isinstance(body, dict):
         raise ProxyError(400, "invalid_body", "body must be a JSON object")
@@ -236,6 +319,7 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
     mcp_key = body.get("mcp_key")
     if mcp_key is not None and (not isinstance(mcp_key, str) or len(mcp_key) > 200):
         raise ProxyError(400, "invalid_mcp_key", "'mcp_key' must be a string")
+    location = parse_location(body.get("location"))
     skills = body.get("skills")
     if skills is None:
         skills = True
@@ -275,6 +359,7 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         "stream": _bool_field(body, "stream"),
         "rich_output": _bool_field(body, "rich_output"),
         "attachments": attachments,
+        "location": location,
         "mark_unfinished": cfg.mark_unfinished if body.get("mark_unfinished") is None
         else _bool_field(body, "mark_unfinished"),
     }
@@ -289,8 +374,8 @@ class Runner:
     async def run(self, body: Any, emit: Emit = None) -> dict:
         return await self.run_parsed(parse_run_request(self.cfg, body), emit)
 
-    async def run_parsed(self, r: dict, emit: Emit = None) -> dict:
-        """With emit, every step is reported as an event while it happens (stream mode)."""
+    def _system_prompt_builder(self, r: dict) -> Callable[[Optional[SkillState]], str]:
+        """Reads the prompt files the request needs; the result builds the system prompt for a skill state."""
         guard = read_prompt(self.cfg.guard_prompt_file, "guard_prompt_missing")
         tools_section = read_prompt(self.cfg.tools_prompt_file, "tools_prompt_missing") if r["tools"] else None
         unfinished_section = (read_prompt(self.cfg.unfinished_prompt_file, "unfinished_prompt_missing")
@@ -300,10 +385,31 @@ class Runner:
         rich_section = (read_prompt(self.cfg.rich_output_prompt_file, "rich_output_prompt_missing")
                         if r["rich_output"] else None)
 
-        def messages_for(skill_state: Optional[SkillState], images: Optional[list[str]] = None) -> list[dict]:
+        def build(skill_state: Optional[SkillState]) -> str:
             section = skills_section(skill_rules, skill_state.offered) if skill_state and skill_state.offered else None
-            system = build_system_prompt(guard, r["systemprompt"], tools_section, unfinished_section, section,
-                                         rich_section)
+            return build_system_prompt(guard, r["systemprompt"], tools_section, unfinished_section, section,
+                                       rich_section, current_date(self.cfg.prompt_timezone))
+        return build
+
+    async def system_prompt(self, r: dict) -> dict:
+        """The system prompt /run would send for this request (skills asked from the MCP server; no model call)."""
+        build = self._system_prompt_builder(r)
+        skill_state = None
+        if r["tools"]:
+            async with self.bridge.open(r["mcp_key"]) as mcp:
+                skill_state = await self._prepare_skills(r, mcp)
+        out = {"system_prompt": build(skill_state), "tools": bool(r["tools"])}
+        if skill_state is not None:
+            out["skills"] = sorted(skill_state.names)
+            out["skill_warnings"] = skill_state.warnings
+        return out
+
+    async def run_parsed(self, r: dict, emit: Emit = None) -> dict:
+        """With emit, every step is reported as an event while it happens (stream mode)."""
+        build = self._system_prompt_builder(r)
+
+        def messages_for(skill_state: Optional[SkillState], images: Optional[list[str]] = None) -> list[dict]:
+            system = build(skill_state)
             user = {"role": "user", "content": r["prompt"]}
             if images:
                 user["images"] = images
@@ -347,6 +453,10 @@ class Runner:
                 info["images"] = {"attached": images["attached"], "viewed": images["viewed"]}
                 if images["generated"]:
                     info["images"]["generated"] = images["generated"]
+            if images.get("link_retry"):
+                info["link_check"] = {"retried_for": images["link_retry"]}
+            if images.get("missing_links"):
+                info.setdefault("link_check", {})["missing"] = images["missing_links"]
             if images["generation"]:
                 done = [g for g in images["generation"] if g["ok"]]
                 info["image_generation"] = {
@@ -355,6 +465,7 @@ class Runner:
                     "duration_ms": sum(g["duration_ms"] for g in images["generation"]),
                     "bytes": sum(g.get("bytes", 0) for g in done),
                     "sizes": [f"{g['width']}x{g['height']}" for g in done]}
+            text = strip_tools_notes(text)
             if r["mark_unfinished"]:
                 text, reason = split_unfinished(text)
                 info["request_not_finished"] = reason is not None
@@ -524,6 +635,20 @@ class Runner:
         return (f"Generated {path} ({size[0]}x{size[1]} PNG, {len(data)} bytes). The user does not see it yet: "
                 f"link it in your answer. You have not seen the image yourself; do not describe details of it."), True
 
+    async def _missing_links(self, mcp: McpTools, text: str, images: dict) -> list[str]:
+        """Workspace files linked in the answer that do not exist (checked with file_info, so the key's rights apply;
+        files generated in this request count as existing). Empty if file_info is not available."""
+        if "file_info" not in mcp.tools:
+            return []
+        missing = []
+        for path in workspace_links(text)[:MAX_LINK_CHECKS]:
+            if path in images.get("generated", []):
+                continue
+            _, ok = await mcp.call("file_info", {"path": path}, truncate=False)
+            if not ok:
+                missing.append(path)
+        return missing
+
     async def _tool_loop(self, r: dict, messages: list[dict], mcp: McpTools, t0: float, emit: Emit = None,
                          skill_state: Optional[SkillState] = None, vision: Optional[bool] = None,
                          images: Optional[dict] = None):
@@ -557,6 +682,12 @@ class Runner:
                         + ("image generation is not configured (IMAGE_OLLAMA_URL)" if not self.cfg.image_ollama_url
                            else "write_file is not permitted for the MCP key")})
 
+        # get_location: only if the client sent a location, and (with a tool list) only if listed
+        if r.get("location") and (requested is None or GET_LOCATION in requested):
+            proxy_defs.append(GET_LOCATION_TOOL)
+        elif emit and requested and GET_LOCATION in requested:
+            await emit({"type": "note", "text": "get_location is not offered: the request has no location"})
+
         def current_defs() -> list[dict]:
             limit = skill_state.allowed if skill_state else None
             return [d for d in base_defs if limit is None or d["function"]["name"] in limit] + skill_defs + proxy_defs
@@ -567,6 +698,7 @@ class Runner:
         trace: list[dict] = []
         rounds = 0
         text = ""
+        link_nudged = False
         while True:
             offer = tool_defs if rounds < r["max_tool_rounds"] and tool_defs else None
             if offer is None and rounds:
@@ -583,6 +715,22 @@ class Runner:
             calls = msg.get("tool_calls") or []
             text = str(msg.get("content") or "").strip()
             if not calls or offer is None:
+                missing = await self._missing_links(mcp, text, images)
+                if missing and offer is not None and not link_nudged:
+                    # the model claims files it did not create (typically by imitating earlier answers of the
+                    # conversation): ask once to create them or to correct the answer
+                    link_nudged = True
+                    images["link_retry"] = missing
+                    messages += [{"role": "assistant", "content": msg.get("content") or ""},
+                                 {"role": "user", "content": LINK_NUDGE.format(paths=", ".join(missing))}]
+                    if emit:
+                        await emit({"type": "note", "text": "Answer links missing files ("
+                                    + ", ".join(missing) + ") – asking the model to create them or correct the answer"})
+                    continue
+                if missing:
+                    images["missing_links"] = missing
+                    if emit:
+                        await emit({"type": "note", "text": "The answer still links missing files: " + ", ".join(missing)})
                 break
             rounds += 1
             messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
@@ -604,6 +752,8 @@ class Runner:
                         shown.append(img)
                 elif name == GENERATE_IMAGE:
                     result, ok = await self._generate_image(r, t0, mcp, args, images)
+                elif name == GET_LOCATION:
+                    result, ok = location_result(r["location"]), True
                 else:
                     result, ok = await mcp.call(name, args, truncate=False)
                 result, full_chars, truncated = prepare_result(result, self.cfg.max_tool_result_chars)
@@ -645,6 +795,27 @@ class Runner:
             metas.append(meta)
             text = str(meta["message"].get("content") or "").strip()
         return text, metas, trace, rounds
+
+
+# "[Tools used in this turn: …]": added by the test client to answers in the history; a model that copies it into
+# its own answer would claim tool calls that did not happen, so it is removed
+TOOLS_NOTE_RE = re.compile(r"^[ \t]*\[Tools used in this turn:[^\n]*\][ \t]*$\n?", re.MULTILINE | re.IGNORECASE)
+
+
+def strip_tools_notes(text: str) -> str:
+    return TOOLS_NOTE_RE.sub("", text).strip() if "tools used in this turn" in text.lower() else text
+
+
+def workspace_links(text: str) -> list[str]:
+    """Distinct workspace paths linked in an answer, in order."""
+    out: list[str] = []
+    for m in WORKSPACE_LINK_RE.finditer(text):
+        path = unquote(m.group(1)).split("#")[0].lstrip("/")
+        while path.startswith("./"):
+            path = path[2:]
+        if path and path not in out:
+            out.append(path)
+    return out
 
 
 def prepare_result(text: str, limit: int) -> tuple[str, int, bool]:
@@ -727,6 +898,33 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                 log.warning("run failed: %s %s", e.code, e.message)
             return err(e)
         except Exception as e:  # noqa: BLE001 - the answer must always be JSON
+            log.exception("unexpected error")
+            return err(ProxyError(500, "internal_error", str(e)))
+
+    async def system_prompt(request: Request) -> Response:
+        """The assembled system prompt for a /run body ('prompt' may be left out); nothing is sent to the model."""
+        try:
+            if not authorized(request):
+                return unauthorized()
+            raw = await request.body()
+            if len(raw) > cfg.max_body_bytes:
+                raise ProxyError(413, "body_too_large", f"body larger than {cfg.max_body_bytes} bytes")
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError as e:
+                raise ProxyError(400, "invalid_json", f"invalid JSON: {e}")
+            if isinstance(body, dict) and not (isinstance(body.get("prompt"), str) and body["prompt"].strip()):
+                body = {**body, "prompt": "-"}
+            r = parse_run_request(cfg, body)
+            session = test_session_of(request)
+            if session:
+                r["mcp_key"] = session
+            return JSONResponse(await runner.system_prompt(r))
+        except ProxyError as e:
+            if e.status >= 500:
+                log.warning("system-prompt failed: %s %s", e.code, e.message)
+            return err(e)
+        except Exception as e:  # noqa: BLE001
             log.exception("unexpected error")
             return err(ProxyError(500, "internal_error", str(e)))
 
@@ -912,7 +1110,8 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         middleware.append(Middleware(CORSMiddleware, allow_origins=cfg.cors_origins, allow_methods=["GET", "POST"],
                                      allow_headers=["Content-Type", "X-API-Key", "X-MCP-Key", "Authorization"]))
     return Starlette(
-        routes=[Route("/run", run, methods=["POST"]), Route("/health", health), Route("/status", status),
+        routes=[Route("/run", run, methods=["POST"]), Route("/system-prompt", system_prompt, methods=["POST"]),
+                Route("/health", health), Route("/status", status),
                 Route("/models", models),
                 Route("/models/check", models_check), Route("/mcp/tools", mcp_tools), Route("/file", get_file),
                 Route("/upload", upload, methods=["POST"]),

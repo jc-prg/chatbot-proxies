@@ -440,6 +440,16 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                              "tools": [{**d, "exposed_as": e.name if e else None}
                                        for d, e in zip(upstream.tool_summary(lst.tools), exposed)]})
 
+    async def server_tools(request: Request) -> Response:
+        """The server's tools from the cache the MCP endpoint uses (fetched if missing or stale)."""
+        row = server_or_404(request.path_params["name"])
+        lst = await upstreams.listing(row)
+        if lst.error:
+            return JSONResponse({"ok": False, "error": lst.error})
+        exposed = [upstream.Upstreams.exposed(row["name"], t) for t in lst.tools]
+        return JSONResponse({"ok": True, "tools": [{**d, "exposed_as": e.name if e else None}
+                                                   for d, e in zip(upstream.tool_summary(lst.tools), exposed)]})
+
     async def index(request: Request) -> Response:
         return FileResponse(STATIC_DIR / "index.html", headers=NO_CACHE)
 
@@ -460,6 +470,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/api/mcp-servers/{name}", api(update_server), methods=["PATCH"]),
         Route("/api/mcp-servers/{name}", api(delete_server), methods=["DELETE"]),
         Route("/api/mcp-servers/{name}/test", api(test_server), methods=["POST"]),
+        Route("/api/mcp-servers/{name}/tools", api(server_tools), methods=["GET"]),
         Route("/api/logs", api(logs)),
         Route("/api/dirs", api(dirs), methods=["GET"]),
         Route("/api/dirs", api(create_dir), methods=["POST"]),

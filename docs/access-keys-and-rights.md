@@ -63,5 +63,6 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 | `PATCH /api/mcp-servers/{name}` | Any field but `name`; `headers` replaces the list, a header with `value: null` keeps its stored value |
 | `DELETE /api/mcp-servers/{name}` | Delete; the server is removed from the `mcp_servers` right of all keys |
 | `POST /api/mcp-servers/{name}/test` | Connect and list the tools now: `{ok, server_info, duration_ms, tools: [{name, description, read_only, exposed_as}]}` or `{ok: false, error}` |
+| `GET /api/mcp-servers/{name}/tools` | The server's tools from the cache the MCP endpoint uses (fetched if missing or stale): `{ok, tools: [{name, description, read_only, exposed_as}]}` or `{ok: false, error}` |
 
 `expires_at` / `since` accept a unix timestamp or an ISO date.

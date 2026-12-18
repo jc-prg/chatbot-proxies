@@ -61,6 +61,7 @@ class Config:
     image_ollama_url: str = ""            # a second Ollama with an image model: enables generate_image
     image_model: str = "x/z-image-turbo"
     image_timeout: int = 300              # seconds for one generated image
+    prompt_timezone: str = "UTC"          # time zone of the current date in the system prompt
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -98,6 +99,7 @@ class Config:
             max_images=max(0, _int("PROXY_MAX_IMAGES", 4)),
             test_session_secret=os.environ.get("TEST_SESSION_SECRET", "").strip(),
             image_ollama_url=os.environ.get("IMAGE_OLLAMA_URL", "").strip().rstrip("/"),
+            prompt_timezone=os.environ.get("PROMPT_TIMEZONE", "").strip() or "UTC",
             image_model=os.environ.get("IMAGE_MODEL", "").strip() or "x/z-image-turbo",
             image_timeout=max(10, _int("IMAGE_TIMEOUT", 300)),
         )

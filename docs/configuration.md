@@ -75,6 +75,7 @@ Inside the container: `WORKSPACE_PATH=/workspace`, `DB_PATH=/data/mcp.sqlite3` (
 | `MAX_TOOL_ROUNDS` | 8 | Upper bound for tool rounds per request (a request can only lower it) |
 | `MAX_TOOL_RESULT_CHARS` | 100000 | Tool output passed to the model is truncated to this length (after writing JSON results compactly); the model is told how much was cut. About 3–4 characters per token: keep it well below the model's context |
 | `MCP_TIMEOUT` | 120 | HTTP timeout for MCP calls (s) |
+| `PROMPT_TIMEZONE` | `UTC` | Time zone (IANA name, e.g. `Europe/Berlin`) of the current date in the system prompt; unknown names fall back to UTC |
 | `MARK_UNFINISHED` | `true` | Ask the model to report unfinished requests (`REQUEST_NOT_FINISHED` line, see `docs/proxy.md`); a request can override it with `mark_unfinished` |
 | `UNFINISHED_PROMPT_FILE` | `unfinished_prompt.md` | Wording of that instruction |
 | `SKILLS_PROMPT_FILE` | `skills_prompt.md` | Skill rules placed before the skill index in the system prompt (required file) |

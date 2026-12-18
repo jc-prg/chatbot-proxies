@@ -24,6 +24,7 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `skills` | no | Only with tools: `true` (default) = all skills the MCP key permits, `false` = no skills, or a list of skill names (see "Skills" below) |
 | `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files and images as `[name](workspace:path)` links; the user sees only the answer, so lists, trees and images belong in it) – the model is asked to link relevant images and files actively. Default `false` (n8n output unchanged) |
 | `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths. Images (`.png`, `.jpg`/`.jpeg`, `.webp`) are also sent to the model itself, see "Images" below |
+| `location` | no | Only used with tools: the user's position, e.g. from the browser's geolocation: `{"latitude", "longitude", "accuracy"?, "timestamp"?}` (degrees; accuracy in metres; timestamp in ms since the epoch). Not put into the prompt: the model gets it only by calling the proxy tool `get_location` (see "Location" below). Invalid values: 400 `invalid_location` |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
 Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
@@ -39,7 +40,19 @@ and `information.unfinished_reason`. When the tool budget is used up, the final 
 Sessions: the proxy is stateless. To continue a conversation, the client sends the previous questions and answers
 in `history`; they are placed between the system prompt and `prompt`. Only `user`/`assistant` roles are accepted
 (no `system` or `tool` messages), and tool results of earlier turns are not part of it – the model calls the tools
-again if it needs the data. With history, `information.history_messages` is the number of messages sent.
+again if it needs the data. With history, `information.history_messages` is the number of messages sent. The test
+client appends a line `[Tools used in this turn: generate_image (images/a.png); …]` to each assistant answer in
+`history` (tool names, `path` arguments, failures): without it the model only sees earlier answers with file links
+and tends to imitate them without calling the tools. The tool rules tell the model that the system adds these
+lines, and that every new or changed file needs a tool call in the current turn; such a line written by the model
+itself is removed from the answer.
+
+Link check (with tools, if the MCP key may use `file_info`): before an answer is returned, the proxy checks every
+`[name](workspace:path)` link in it (up to 10) with `file_info`; files generated in this request count as existing.
+If a linked file does not exist and tool rounds are left, the model is asked once to create it (e.g. with
+`generate_image`) or to answer again without the link and say why (`note` event; `information.link_check.retried_for`).
+Files still missing afterwards are listed in `information.link_check.missing` (and in a `note`). The `file_info`
+calls are logged by the MCP server but not listed in `tool_calls`.
 
 Streaming (`"stream": true`): the response is `application/x-ndjson`, one JSON event per line, so a client can show
 what the model does while it runs. Validation errors (400/401/413) still come back as a normal JSON error before the
@@ -60,7 +73,7 @@ stream starts. Events:
 If the client disconnects, the run is cancelled and its Ollama slot freed. Ollama is called with streaming in this
 mode only; without `stream` nothing changes.
 
-New error codes: `invalid_attachments`, `attachments_need_tools`, `model_no_vision`, `too_many_images`, `not_an_image` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
+New error codes: `invalid_location`, `invalid_attachments`, `attachments_need_tools`, `model_no_vision`, `too_many_images`, `not_an_image` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
 with `tools: false`), `skill_not_available` (a requested skill is not permitted for the MCP key, or the key has no skills) (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
 `mcp_key_missing` (400), `mcp_unauthorized` / `mcp_unreachable` / `mcp_error` (502).
 
@@ -73,6 +86,11 @@ in the MCP access log:
 | `GET /mcp/tools` | `{"tools": [...]}` – the tools the MCP key may use (the client offers uploads only with `write_file`) |
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
 | `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
+
+`POST /system-prompt` (proxy key or test session, like `/run`): the same body as `/run`, `prompt` optional →
+`{"system_prompt", "tools", "skills"?, "skill_warnings"?}` – the system prompt `/run` would send with these settings
+(guard, tool/skill/output rules, skill index from the MCP server, the request's `systemprompt`). Nothing is sent to
+the model; with `tools` the MCP server is asked for the key's skills. Same validation errors as `/run`.
 
 `GET /status` (proxy key only, not test sessions): both Ollama servers in detail for the admin overview –
 `ollama` and `image_ollama` (`{"configured": false}` without `IMAGE_OLLAMA_URL`) each with `url`, `ok`, `version`,
@@ -109,7 +127,7 @@ default" sends no `temperature`. The form is split into sections (Connection, Mo
 that collapse and expand on a click on their header (Connection, Model and Tools & limits start collapsed); below them are the buttons Send, Stop (red) and New session,
 then – each separated by a line – "Keep session" with the session information, and the status and summary of the
 current request; a collapsed section shows a one-line summary of its
-values, and the open/closed state is kept across reloads. Images and files: the client sends `rich_output: true`. A ```` ```svg ```` block (or a fenced/unfenced block that starts
+values (Model: model, temperature, "think on"/"think off", JSON), and the open/closed state is kept across reloads. Images and files: the client sends `rich_output: true`. A ```` ```svg ```` block (or a fenced/unfenced block that starts
 with `<svg`) is shown as image (`<img>` with a data URL – no scripts, no external loads) with "Open" (the image alone
 in a new tab), "Download .svg" and a collapsible "Source"; a block that is still being written stays code. If the answer links an `.svg` in the workspace (shown as
 preview below the link), its SVG blocks are left out, so the image is not shown twice. A
@@ -118,7 +136,8 @@ it under its name; a linked image (`.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`) is 
 link (previews are reloaded after every request, as the model may have changed the file). Only linked files are offered for
 download (file names in the text or in code blocks are not turned into links). Images the model looked at with `view_image` or generated with `generate_image` but did not link are listed
 once below the answer with previews ("Images generated in this request", "Images the model looked at", or
-"Images generated and looked at by the model" for an image that is both); linked images are not repeated there. "Attach files" in the Prompt section (or dropping files on the
+"Images generated and looked at by the model" for an image that is both); linked images are not repeated there.
+"Images the model looked at (n)" is collapsed by default, with an (i) icon in front (click to show the previews). "Attach files" in the Prompt section (or dropping files on the
 prompt) adds files, shown as removable chips with their size; on Send they are uploaded with `POST /upload` first
 (nothing is sent if an upload fails) and passed as `attachments`. The button is disabled, with the reason as tooltip
 and hint, unless `GET /mcp/tools` lists `write_file` for the MCP key (checked on page load and when a key changes),
@@ -135,23 +154,35 @@ The proxy accepts a valid test session token (signature with `TEST_SESSION_SECRE
 reports `test_session: true/false`.
 A pulse icon at the right of the "Connection" header runs the deep health check (`GET /health?deep=1`, without
 toggling the section): it pulses while checking, then turns green (proxy, Ollama and MCP fine) or red (see the raw
-response). An (i) icon next to each key field explains on mouse-over where the key comes from
+response). A document icon at the right of the "Prompt" header opens a dialog with the assembled system prompt
+(`POST /system-prompt` with the form's current settings; character count, tools on/off, offered skills and skill
+warnings below it; *Copy*, *Close*). An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
 from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
 (levels below the second start collapsed); every line is cut to the column width with "…" (no horizontal
 scrolling), and a click on a string shows it in full, wrapped. Its header shows "Last update: HH:MM:SS" (the time the
 shown response arrived, kept across reloads).
-The column headers "Answer (Markdown)" and "Raw response" look like the form's section headers. The download icon
+The column headers "Answer (Markdown)" and "Raw response" look like the form's section headers. The answer column keeps the end of the answer in view – also while it streams and when images
+load after it was rendered – until the user scrolls up; scrolling back to the end follows again. The download icon
 in the "Answer (Markdown)" header ("Save as Markdown"; disabled while there is nothing to save) downloads the shown exchanges (the whole session, or
 the last answer without one) as `chat-<date>-<time>.md`: each question with its thinking (as quotes), interim texts,
 tool calls (name, arguments, ok/error – no results) and the answer, including the not-finished warning. Failed requests are not added; the oldest exchanges are left out when
 the limits would be exceeded. All form fields (incl. the keys and the chosen model), the last raw response and the
 conversation are kept in `sessionStorage` across reloads of the tab; closing the tab clears them. With a key
-present, the model list is loaded automatically on page load.
+present, the model list is loaded automatically on page load. The same download icon in the "Raw response" header ("Download protocol", right of "Last update"; disabled while
+there is nothing to save) saves a technical protocol of the same exchanges as `protocol-<date>-<time>.md`: per
+question the time, the settings (model, temperature, think, JSON, tools, skills, own system prompt, location
+shared), the question, the steps (model calls, tool calls with arguments and result excerpts as the live view
+received them – as ```` ```json ```` block, indented when the result is complete JSON –, notes such as the link check, interim texts of tool rounds) and the complete JSON response incl.
+`information` (tokens, timings, tool calls, thinking). Without live view only the response's `tool_calls` (name,
+arguments, status, duration) are known. The client keeps the complete response with each exchange in
+`sessionStorage`; if the storage is full, older exchanges are stored without it (until a reload they stay complete
+in memory) and their protocol shows the answer and key figures instead.
 
 ## Tool loop
 
-1. System prompt = guard (`guard_prompt.md`) + tool rules (`tools_prompt.md`, only with tools) + skill rules and
+1. System prompt = guard (`guard_prompt.md`) + current date (weekday, ISO date, `PROMPT_TIMEZONE`) + tool rules (`tools_prompt.md`, only with tools: check the
+   available tools – and research on the web if a web tool is available – before answering; never invent results) + skill rules and
    index (`skills_prompt.md`, only with active skills) + chat output rules (`rich_output_prompt.md`, only with
    `rich_output`) + completion report
    rule (`unfinished_prompt.md`, only with `mark_unfinished`) + the workflow
@@ -217,6 +248,23 @@ must be PNG, JPEG or WebP by their content, at most `PROXY_IMAGE_MAX_BYTES` each
   attachments as thumbnails in the question and the image of a successful `view_image` call in its tool step
   (click opens it), shows previews for `[name](workspace:…)` links to images, and warns when images are attached
   for a model without vision.
+
+## Location
+
+`get_location` – a tool of the proxy: offered with tools only when the request has a `location` (with a `tools` list
+only if the list names `get_location`; otherwise a `note` says why). It returns
+`{"latitude", "longitude", "accuracy_m"?, "age_seconds"?, "source", "note"}`; the note tells the model to pass the
+coordinates explicitly to other tools, with example URLs for weather (wttr.in, Open-Meteo) and the place name
+(Nominatim) – services called without a location locate the server by its IP address, not the user. The proxy
+itself does no geocoding and sends the position nowhere. So "Where is it warmer right now, in Hamburg or here?" works with
+`get_location` + web tools. The position is not logged and not part of `information` (the call appears in
+`tool_calls`, without result).
+
+Test client: "Share my location" in Tools & limits (off by default, only with MCP tools). Turning it on asks the
+browser for permission; then each request gets the current position (cached by the browser for up to 5 minutes,
+10 s timeout; if that fails, the request is sent without it and the reason is shown below the option). Browsers
+offer geolocation only in a secure context – the client on `http://localhost:8098` works, on
+`http://<LAN address>:8098` the option is disabled (use https, e.g. a reverse proxy).
 
 ## n8n
 

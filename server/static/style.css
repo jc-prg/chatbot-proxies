@@ -171,3 +171,6 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 #view-overview h3 { margin: 0; }
 #view-overview .card > .toolbar { margin-bottom: 8px; }
 #view-overview .kv { margin-bottom: 10px; }
+.server-tools { max-width: 360px; }
+.server-tools .tool-name { display: inline-block; margin: 0 4px 3px 0; padding: 0 5px; border: 1px solid var(--line);
+  border-radius: 4px; font-size: 12px; cursor: help; }

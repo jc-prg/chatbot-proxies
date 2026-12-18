@@ -48,8 +48,11 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   limits.
   On creation and on *Rotate key* the secret is shown **once** with a copy button.
 - **MCP servers**: other MCP servers whose tools are passed on to keys: name, URL, header names (values are never
-  shown again; "from environment" for `${VAR}` values), status and the keys that use it. *Test* connects and lists
-  the tools with the names the keys see (`<server>__<tool>`) or shows the error (unreachable, credentials rejected).
+  shown again; "from environment" for `${VAR}` values), status, its tools and the keys that use it. *Tools* lists the
+  names of the server's tools (from the cached tool list, loaded after the table; the description on mouseover; red:
+  name too long, not offered; "not reachable" with the error on mouseover). *Test* connects and lists the tools with
+  the names the keys see (`<server>__<tool>`) or shows the error (unreachable, credentials rejected), and refreshes
+  the *Tools* column.
   *New / Edit*: name (fixed after creation), URL, description, timeout, enabled, headers (an empty value keeps the
   stored one); saving runs the test. Deleting removes the server from all keys.
 - **Logs**: filter by key (or unauthenticated attempts), status and tool; 100 entries per page, failed entries

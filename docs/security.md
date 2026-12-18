@@ -40,6 +40,10 @@
   sent as `attachment` with `nosniff` and a sandbox CSP. The test client shows SVGs (from the answer or from the
   workspace) only through `<img>`, which runs no scripts and loads no external resources; "Open" shows the image in
   a new page as `<img>` too, never as a document of the proxy's origin.
+- **Location** (`/run` field `location`, test client option "Share my location"): sent only after the user turned it
+  on and the browser granted permission; reaches the model only through the proxy tool `get_location`, is never
+  logged and not returned in `information`. When the model uses the coordinates in a web request (e.g. a weather
+  service), that service sees them, and the URL is in the MCP access log like any `fetch_url` call.
 - **Images for vision models** (image attachments, the proxy tool `view_image`): read through the MCP tool
   `read_file` with the request's MCP key (rights, excludes and access log apply), checked by their magic bytes
   (PNG, JPEG, WebP) and limited in size and number. Text inside an image can carry instructions like any tool

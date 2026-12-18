@@ -113,6 +113,7 @@ services:
       IMAGE_OLLAMA_URL: ${IMAGE_OLLAMA_URL:-}
       IMAGE_MODEL: ${IMAGE_MODEL:-x/z-image-turbo}
       IMAGE_TIMEOUT: ${IMAGE_TIMEOUT:-300}
+      PROMPT_TIMEZONE: ${PROMPT_TIMEZONE:-UTC}
     # optional: mount your own prompts
     #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro

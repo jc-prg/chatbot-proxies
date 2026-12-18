@@ -648,7 +648,7 @@ async function loadServers() {
   const body = $("servers-body");
   body.replaceChildren();
   if (!state.servers.length) {
-    body.append(el("tr", {}, el("td", { colspan: 6, class: "muted" }, "No MCP servers yet. Add one with “New MCP server”.")));
+    body.append(el("tr", {}, el("td", { colspan: 7, class: "muted" }, "No MCP servers yet. Add one with “New MCP server”.")));
   }
   for (const s of state.servers) {
     body.append(el("tr", {},
@@ -657,11 +657,30 @@ async function loadServers() {
       el("td", {}, s.headers.length ? s.headers.map((h) => el("div", {}, el("code", {}, h.name),
         el("span", { class: "muted small" }, h.env ? " (from environment)" : " (stored)"))) : el("span", { class: "muted" }, "–")),
       el("td", {}, s.enabled ? el("span", { class: "badge ok" }, "enabled") : el("span", { class: "badge off" }, "disabled")),
+      serverToolsCell(s),
       el("td", {}, s.keys.length ? s.keys.map((k) => k.name).join(", ") : el("span", { class: "muted" }, "none")),
       el("td", {},
         el("button", { onclick: () => testServer(s) }, "Test"), " ",
         el("button", { onclick: () => openServerEditor(s) }, "Edit"))));
   }
+}
+
+// tool names of a server (description on mouseover), filled in once the cached tool list has arrived
+function serverToolsCell(s) {
+  const cell = el("td", { class: "server-tools" }, el("span", { class: "muted small" }, "loading…"));
+  api("GET", `/api/mcp-servers/${encodeURIComponent(s.name)}/tools`).then((res) => {
+    if (!res.ok) {
+      cell.replaceChildren(el("span", { class: "error small", title: res.error }, "not reachable"));
+    } else if (!res.tools.length) {
+      cell.replaceChildren(el("span", { class: "muted" }, "none"));
+    } else {
+      cell.replaceChildren(...res.tools.map((t) => el("code", {
+        class: t.exposed_as ? "tool-name" : "tool-name error",
+        title: (t.description || "(no description)") + (t.exposed_as ? "" : "\n\nName too long – not offered"),
+      }, t.name)));
+    }
+  }).catch((e) => cell.replaceChildren(el("span", { class: "error small", title: e.message }, "error")));
+  return cell;
 }
 
 function renderServerChecks(selected) {
@@ -692,6 +711,7 @@ async function testServer(s) {
         t.exposed_as ? el("code", {}, t.exposed_as) : el("span", { class: "error" }, `${t.name} (name too long – not offered)`),
         t.read_only ? el("span", { class: "muted small" }, " read-only") : null,
         t.description ? el("div", { class: "muted small" }, t.description) : null))));
+    loadServers();   // the test refreshed the cached tool list: update the "Tools" column
   } catch (e) {
     box.replaceChildren(el("strong", { class: "error" }, e.message));
   }

@@ -6,7 +6,7 @@ import json
 from starlette.testclient import TestClient
 
 from app.jsonfix import extract_json, format_answer
-from app.main import build_app, build_system_prompt, split_unfinished
+from app.main import build_app, build_system_prompt, current_date, split_unfinished
 from conftest import API_KEY, FakeBridge
 
 H = {"X-API-Key": API_KEY}
@@ -73,6 +73,83 @@ def test_tool_loop(client, ollama, bridge):
     last = ollama.requests[2]["messages"]
     assert last[-1] == {"role": "tool", "tool_name": "read_file", "content": "result of read_file(a.txt)"}
     assert last[-2]["role"] == "assistant" and last[-2]["tool_calls"]
+
+
+def test_get_location_only_with_a_location(client, ollama, bridge):
+    import time as _time
+    loc = {"latitude": 53.5511, "longitude": 9.9937, "accuracy": 35.4, "timestamp": (_time.time() - 60) * 1000}
+    ollama.replies = [tool_call("get_location"), {"role": "assistant", "content": "You are in Hamburg."}]
+    data = client.post("/run", json={"prompt": "where am I?", "tools": True, "location": loc}, headers=H).json()
+    assert data["answer"] == "You are in Hamburg."
+    assert [t["function"]["name"] for t in ollama.requests[0]["tools"]] == ["list_dir", "read_file", "get_location"]
+    result = json.loads(ollama.requests[1]["messages"][-1]["content"])
+    assert result["latitude"] == 53.5511 and result["longitude"] == 9.9937 and result["accuracy_m"] == 35
+    assert 55 <= result["age_seconds"] <= 120
+    assert "wttr.in/53.5511,9.9937" in result["note"] and "IP address" in result["note"]
+    assert data["information"]["tool_calls"][0]["name"] == "get_location" and bridge.calls == []
+    assert "53.5511" not in ollama.requests[0]["messages"][0]["content"]       # not in the system prompt
+    # without a location the tool is not offered; with a tool list only if listed
+    ollama.requests.clear()
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    client.post("/run", json={"prompt": "x", "tools": True}, headers=H)
+    assert "get_location" not in [t["function"]["name"] for t in ollama.requests[0]["tools"]]
+    ollama.requests.clear()
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    client.post("/run", json={"prompt": "x", "tools": ["read_file"], "location": loc}, headers=H)
+    assert [t["function"]["name"] for t in ollama.requests[0]["tools"]] == ["read_file"]
+
+
+@pytest.mark.parametrize("location", ["here", {"latitude": 91, "longitude": 0}, {"latitude": 1},
+                                      {"latitude": 1, "longitude": True}, {"latitude": 1, "longitude": 2, "accuracy": -1}])
+def test_invalid_location(client, location):
+    r = client.post("/run", json={"prompt": "x", "location": location}, headers=H)
+    assert r.status_code == 400 and r.json()["code"] == "invalid_location"
+
+
+def test_copied_tools_notes_are_removed(client, ollama):
+    from app.main import strip_tools_notes
+    assert strip_tools_notes("Done.\n\n[Tools used in this turn: generate_image (a.png)]") == "Done."
+    assert strip_tools_notes("a [Tools used in this turn: x] b") == "a [Tools used in this turn: x] b"   # not a line
+    ollama.replies = [{"role": "assistant", "content": "Hi.\n[Tools used in this turn: list_dir (.)]\n"}]
+    assert client.post("/run", json={"prompt": "x"}, headers=H).json()["answer"] == "Hi."
+
+
+def test_workspace_links_are_parsed():
+    from app.main import workspace_links
+    text = ("[a](workspace:images/a%20b.png) [b](workspace:./x.md) [a again](workspace:/images/a%20b.png) "
+            "[web](https://x/y.png) [c](workspace:c.png#top)")
+    assert workspace_links(text) == ["images/a b.png", "x.md", "c.png"]
+
+
+def test_link_to_missing_file_asks_once_and_is_corrected(cfg, ollama):
+    bridge = FakeBridge(("list_dir", "read_file", "file_info", "write_file"))
+    client = TestClient(build_app(cfg, bridge=bridge))
+    ollama.replies = [{"role": "assistant", "content": "Here it is: [Tiger](workspace:images/tiger.png)"},
+                      tool_call("write_file", path="images/tiger.png", content="aGk=", encoding="base64"),
+                      {"role": "assistant", "content": "Done: [Tiger](workspace:images/tiger.png)"}]
+    data = client.post("/run", json={"prompt": "make it", "tools": True}, headers=H).json()
+    assert data["answer"] == "Done: [Tiger](workspace:images/tiger.png)"
+    nudge = ollama.requests[1]["messages"][-1]
+    assert nudge["role"] == "user" and "images/tiger.png" in nudge["content"] and "do not exist" in nudge["content"]
+    assert ollama.requests[1]["messages"][-2] == {"role": "assistant", "content": "Here it is: [Tiger](workspace:images/tiger.png)"}
+    assert data["information"]["link_check"] == {"retried_for": ["images/tiger.png"]}
+    assert [c["name"] for c in data["information"]["tool_calls"]] == ["write_file"]   # file_info is not traced
+
+
+def test_link_still_missing_is_reported_and_existing_links_pass(cfg, ollama):
+    bridge = FakeBridge(("read_file", "file_info"))
+    client = TestClient(build_app(cfg, bridge=bridge))
+    ollama.replies = [{"role": "assistant", "content": "[x](workspace:x.png)"},
+                      {"role": "assistant", "content": "Still [x](workspace:x.png)"}]
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    assert data["information"]["link_check"] == {"retried_for": ["x.png"], "missing": ["x.png"]}
+    assert len(ollama.requests) == 2                                       # asked only once
+    # an existing file: no retry
+    ollama.requests.clear()
+    bridge.files["old.png"] = b"png"
+    ollama.replies = [{"role": "assistant", "content": "[old](workspace:old.png)"}]
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    assert "link_check" not in data["information"] and len(ollama.requests) == 1
 
 
 def test_history_is_sent_between_system_and_prompt(client, ollama):
@@ -256,8 +333,16 @@ def test_jsonfix():
 
 
 def test_system_prompt_order():
-    s = build_system_prompt("GUARD", "task", "TOOLS")
-    assert s.index("GUARD") < s.index("TOOLS") < s.index("<n8n_systemprompt>") < s.index("Reminder")
+    s = build_system_prompt("GUARD", "task", "TOOLS", date_line="DATE")
+    assert s.index("GUARD") < s.index("DATE") < s.index("TOOLS") < s.index("<n8n_systemprompt>") < s.index("Reminder")
+
+
+def test_current_date_in_time_zone():
+    from datetime import datetime, timezone
+    late = datetime(2026, 12, 18, 23, 30, tzinfo=timezone.utc)
+    assert current_date("UTC", late) == "Current date: Friday, 2026-12-18 (time zone UTC)."
+    assert current_date("Europe/Berlin", late) == "Current date: Saturday, 2026-12-19 (time zone Europe/Berlin)."
+    assert current_date("Nowhere/Nope", late) == "Current date: Friday, 2026-12-18 (time zone UTC)."
 
 
 # ---------------------------------------------------------------- skills
@@ -289,6 +374,22 @@ def test_skill_index_in_system_prompt(skill_client, ollama):
     assert offered(ollama.requests[0]) == ["list_dir", "read_file", "write_file", "load_skill", "read_skill_file"]
     assert data["information"]["skills"] == {"offered": ["pdf", "notes", "odd"], "loaded": [],
                                              "warnings": SKILLS["warnings"]}
+
+
+def test_system_prompt_endpoint_matches_run(skill_client, ollama):
+    client, bridge = skill_client
+    assert client.post("/system-prompt", json={}).status_code == 401
+    body = {"tools": True, "systemprompt": "Answer briefly.", "rich_output": True}
+    r = client.post("/system-prompt", json=body, headers=H)        # no 'prompt' needed
+    data = r.json()
+    assert r.status_code == 200 and data["tools"] is True and data["skills"] == ["notes", "odd", "pdf"]
+    assert ollama.requests == []                                    # no model call
+    client.post("/run", json={**body, "prompt": "x"}, headers=H)
+    assert data["system_prompt"] == ollama.requests[0]["messages"][0]["content"]
+    plain = client.post("/system-prompt", json={"tools": False}, headers=H).json()
+    assert "skills" not in plain and "Tool use:" not in plain["system_prompt"]
+    assert plain["system_prompt"].startswith("You are a language model")
+    assert client.post("/system-prompt", json={"tools": "yes"}, headers=H).json()["code"] == "invalid_tools"
 
 
 def test_skills_off_and_validation(skill_client, ollama):

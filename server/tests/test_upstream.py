@@ -121,6 +121,19 @@ def test_test_endpoint_lists_tools_or_reports_errors(stack):
     assert "Bearer bad" in stack["seen"]["auth"]
 
 
+def test_tools_endpoint_lists_cached_tools(stack):
+    add_server(stack)
+    add_server(stack, name="wrong", token="bad")
+    status, ok = admin(stack["admin"], "GET", "/api/mcp-servers/kanban/tools")
+    assert status == 200 and ok["ok"]
+    assert [(t["name"], t["exposed_as"]) for t in ok["tools"]][:2] == [
+        ("list_boards", "kanban__list_boards"), ("get_board", "kanban__get_board")]
+    assert all("description" in t for t in ok["tools"])
+    _, bad = admin(stack["admin"], "GET", "/api/mcp-servers/wrong/tools")
+    assert not bad["ok"] and "rejected the stored credentials" in bad["error"]
+    assert admin(stack["admin"], "GET", "/api/mcp-servers/none/tools")[0] == 404
+
+
 def test_only_granted_keys_see_and_call_upstream_tools(stack):
     add_server(stack)
     key_id, granted = create_key(stack["admin"], mode="read_only", tools=["list_dir"], mcp_servers=["kanban"])
