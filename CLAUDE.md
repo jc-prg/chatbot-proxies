@@ -40,7 +40,10 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
 - **MCP profiles** (Kanban): the app sends its own access key in the internal header `X-Chat-Mcp-Key` with every
   request (Kanban: `internalKey()`, memory only). The service keeps the latest one in memory (`mcp_state`, never
   logged) and sends `mcp_config` (`{"mcpServers": {"kanban": {type: http, url, headers: {Authorization}}}}`) +
-  `tools` + `isolated` with every `/run`. `CHATBOT_MCP_URL` = where Claude **on the host** reaches the app
+  `tools` + `isolated` with every `/run`. **Static key** (`mcp.key_env`, CV-App → Kanban): the key comes from
+  that env var at start (`KANBAN_MCP_KEY`, a Kanban access key limited to board `jobs` / cards), the header is
+  ignored; MCP is then optional (`_mcp_enabled()`): without key or URL Claude runs without the server, the `mcp`
+  stage reports „nicht eingerichtet“ instead of an error. CV-App keeps its shell tools and workdir (`api_client.py`). `CHATBOT_MCP_URL` = where Claude **on the host** reaches the app
   (config `mcp_url` overrides); `CHATBOT_MCP_URL_INTERNAL` = where the service checks it (diagnosis stage `mcp`,
   `tools/list`).
 - **Proxy `/run`**: `prompt`, `claude_session_id` (→ `--resume`), `system_prompt` (first message only →
@@ -69,7 +72,7 @@ Classic script, no build. The host app sets `window.ChatbotHost` **before** load
 `chat-widget.js`): `apiBase`, `storagePrefix`, `lang` + `strings`, `brandHtml`, `bubbleSvg`, `classes` (the app's own
 panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()`, `viewContext()`, `idPattern` +
 `lookupIds()` + `idTypeLabels` (record ids in answers become links), `onAiActivity()`, `confirm()`, `dock`
-(`minViewport`, `reserve`, `extraReserve()`, `changeEvent`), `settingsPath`, `composeDir`. Hosts: CV-App
+(`minViewport`, `reserve`, `extraReserve()`, `changeEvent`, `maxFraction` — share of the window width), `settingsPath`, `composeDir`. Hosts: CV-App
 `frontend/src/js/chatbot-host.js`, Kanban `app/frontend/chatbot-host.js`.
 
 - **Look**: every colour / radius / font is a `--chat-*` token; defaults (CV-App look) on `:where(:root)` (zero
@@ -86,6 +89,8 @@ panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()
   `--chat-dock-top` = where the column starts. Phones: `layoutPanel()` keeps the panel inside the visual viewport
   and below the safe area. Markdown: `renderMarkdown()` / `renderLists()` / tables with `.cv-nw` / `.cv-table-wrap`.
   Session timer (`timeout_s` from the service), slow-request hint with cancel after 120 s, ESC cancels (confirm).
+- Keys typed in the panel stay in the chat (`keydown` / `keyup` / `keypress` stop at `#cv-chat-panel`): the host's shortcuts (Kanban: Enter = save + close the card dialog, Esc = close a dialog) never see them, an open dialog stays open; Esc in the chat only cancels a running request (`askCancel`).
+- View context: the host's `viewContext()` (copied, never changed); `url` added as origin + path + hash (no query string — may hold tokens) when the host gives none. The service drops URLs over 300 chars instead of cutting them.
 - localStorage only `<prefix>_ui` and `<prefix>_draft` (every access in try/catch).
 
 ## Rules

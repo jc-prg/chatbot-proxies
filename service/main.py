@@ -69,6 +69,15 @@ active_model   = os.environ.get("CLAUDE_MODEL", "sonnet")
 MCP_URL_DEFAULT  = os.environ.get("CHATBOT_MCP_URL", "").strip()
 MCP_URL_INTERNAL = os.environ.get("CHATBOT_MCP_URL_INTERNAL", "").strip()
 mcp_state: dict = {"key": None}   # zuletzt von der App gemeldeter Schlüssel (nur im Speicher)
+MCP_KEY_RE = r"[\w.~+/=-]{16,512}"
+# "key_env" im Profil (CV-App → Kanban-MCP): fester Schlüssel aus der Umgebung statt X-Chat-Mcp-Key der App.
+# MCP ist dann optional: ohne Schlüssel oder URL läuft Claude ohne den MCP-Server statt mit einem Fehler.
+MCP_KEY_ENV: str = (MCP_PROFILE or {}).get("key_env") or ""
+if MCP_KEY_ENV:
+    _static = os.environ.get(MCP_KEY_ENV, "").strip()
+    mcp_state["key"] = _static if re.fullmatch(MCP_KEY_RE, _static) else None
+    if _static and not mcp_state["key"]:
+        print(f"{MCP_KEY_ENV} hat kein gültiges Schlüsselformat — MCP aus")
 
 # Protokoll-Log
 logs: list[dict] = []
@@ -111,6 +120,7 @@ TEXTS = {
         "claude_not_runnable": "Claude lässt sich nicht ausführen.",
         "mcp_ok": "{n} Werkzeuge ({url})",
         "mcp_no_key": "noch nicht prüfbar: die App hat noch keinen Schlüssel gemeldet",
+        "mcp_env_off": "nicht eingerichtet ({env} oder CHATBOT_MCP_URL fehlt) — Claude arbeitet ohne MCP-Werkzeuge",
         "mcp_no_internal": "nicht prüfbar (CHATBOT_MCP_URL_INTERNAL fehlt), Claude nutzt {url}",
         "mcp_failed": "Der MCP-Endpunkt der App antwortet nicht richtig.",
         "mcp_hint": "Läuft die App und ist CHATBOT_MCP_URL_INTERNAL richtig (Compose-Netz)?\n"
@@ -178,6 +188,7 @@ TEXTS = {
         "claude_not_runnable": "Claude cannot be run.",
         "mcp_ok": "{n} tools ({url})",
         "mcp_no_key": "not checkable yet: the app has not sent a key",
+        "mcp_env_off": "not set up ({env} or CHATBOT_MCP_URL missing) — Claude works without MCP tools",
         "mcp_no_internal": "not checkable (CHATBOT_MCP_URL_INTERNAL missing), Claude uses {url}",
         "mcp_failed": "The app's MCP endpoint does not answer correctly.",
         "mcp_hint": "Is the app running and CHATBOT_MCP_URL_INTERNAL correct (compose network)?\n"
@@ -297,6 +308,14 @@ def _mcp_url() -> str:
     return (config.get("mcp_url") or MCP_URL_DEFAULT) if MCP_PROFILE else ""
 
 
+def _mcp_enabled() -> bool:
+    """MCP-Server an Claude übergeben? Profile mit App-Schlüssel immer (fehlt er, scheitert der Lauf sauber),
+    Profile mit key_env nur, wenn Schlüssel und URL da sind."""
+    if not MCP_PROFILE:
+        return False
+    return not MCP_KEY_ENV or bool(mcp_state["key"] and _mcp_url())
+
+
 def _proxy_client(proxy: str, timeout: float) -> httpx.AsyncClient:
     """HTTP-Client für den Claude-Proxy: Unix-Socket oder http(s)-URL."""
     target = proxy or CLAUDE_PROXY_SOCKET
@@ -310,8 +329,12 @@ _load_config()
 
 # Optionale /run-Felder, die dieses Profil braucht. Ein älterer Proxy ignoriert unbekannte Felder still — Claude
 # liefe dann mit den Standard-Werkzeugen im CLAUDE_WORKDIR statt nur mit den MCP-Tools: darum vorher prüfen.
-REQUIRED_FEATURES = [f for f, on in (("mcp_config", bool(MCP_PROFILE)), ("tools", PROFILE.get("tools") is not None),
-                                     ("isolated", bool(PROFILE.get("isolated")))) if on]
+# Je Aufruf berechnet: bei key_env-Profilen hängt mcp_config an Schlüssel + URL (mcp_url per PUT /api/chat/config).
+def _required_features() -> list:
+    return [f for f, on in (("mcp_config", _mcp_enabled()), ("tools", PROFILE.get("tools") is not None),
+                            ("isolated", bool(PROFILE.get("isolated")))) if on]
+
+
 FEATURES_TTL = 60
 _features_cache: dict = {"ts": 0.0, "proxy": None, "features": None}
 
@@ -331,7 +354,7 @@ async def _proxy_features() -> list:
 
 
 def _missing_features(features) -> list:
-    return [f for f in REQUIRED_FEATURES if f not in (features or [])]
+    return [f for f in _required_features() if f not in (features or [])]
 
 
 def _normalize_app_url(url: Optional[str]) -> str:
@@ -602,7 +625,7 @@ def _check_auth(x_api_key: Optional[str]):
 
 def _remember_mcp_key(value: Optional[str]) -> None:
     """Schlüssel für den MCP-Server der App (Header X-Chat-Mcp-Key, von der App gesetzt). Nur im Speicher."""
-    if MCP_PROFILE and value and re.fullmatch(r"[\w.~+/=-]{16,512}", value):
+    if MCP_PROFILE and not MCP_KEY_ENV and value and re.fullmatch(MCP_KEY_RE, value):
         mcp_state["key"] = value
 
 
@@ -612,7 +635,7 @@ class ChatRequest(BaseModel):
     message: str
     session_id: Optional[str] = None
     app_url: Optional[str] = None   # Seite, aus der gechattet wird (Basis für {{app_url}}/{{api_url}})
-    context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note
+    context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note, url
 
 
 def _ctx_text(value, limit: int) -> str:
@@ -623,9 +646,9 @@ def _ctx_text(value, limit: int) -> str:
 
 CTX_WORDS = {
     "de": {"head": "Ansicht", "area": "Bereich", "record": "Datensatz", "tabs": "Reiter", "note": "offene Notiz",
-           "board": "Board", "fallback": "Datensatz"},
+           "board": "Board", "fallback": "Datensatz", "url": "URL"},
     "en": {"head": "View", "area": "Area", "record": "Record", "tabs": "Tabs", "note": "open note",
-           "board": "Board", "fallback": "record"},
+           "board": "Board", "fallback": "record", "url": "URL"},
 }
 
 
@@ -658,6 +681,11 @@ def _context_line(ctx: Optional[dict]) -> str:
     note = _ctx_text(ctx.get("note"), 200)
     if note:
         parts.append(f"{w['note']} {note}")
+    # URL der Seite bzw. des offenen Objekts (Deep Link mit dessen ID); nur http(s), ohne Leerzeichen
+    # zu lange URLs ganz weglassen statt abschneiden (ein abgeschnittener Link führt ins Leere)
+    url = _ctx_text(ctx.get("url"), 301)
+    if len(url) <= 300 and re.match(r"https?://\S+$", url):
+        parts.append(f"{w['url']} {url}")
     return f"[{w['head']}: {' · '.join(parts)}]" if parts else ""
 
 
@@ -745,7 +773,7 @@ def _run_payload(prompt: str, claude_session_id: Optional[str], system_prompt: O
         payload["tools"] = PROFILE["tools"]
     if PROFILE.get("isolated"):
         payload["isolated"] = True   # leeres Arbeitsverzeichnis statt CLAUDE_WORKDIR (Proxy)
-    if MCP_PROFILE:
+    if _mcp_enabled():
         payload["mcp_config"] = _mcp_config(mcp_state["key"], _mcp_url())
     return payload
 
@@ -783,13 +811,13 @@ async def _run_claude(job_id: str, message: str, session: dict, session_id: str,
         log_entry["elapsed_ms"] = round((time.time() - t0) * 1000)
 
     try:
-        if MCP_PROFILE and not mcp_state["key"]:
+        if MCP_PROFILE and not MCP_KEY_ENV and not mcp_state["key"]:
             fail(_t("mcp_key_missing"), "MCP key missing")
             return
-        if MCP_PROFILE and not _mcp_url():
+        if MCP_PROFILE and not MCP_KEY_ENV and not _mcp_url():
             fail(_t("mcp_url_missing"), "MCP URL missing")
             return
-        if REQUIRED_FEATURES:
+        if _required_features():
             missing = _missing_features(await _proxy_features())
             if missing:
                 fail(_t("proxy_outdated", missing=", ".join(missing), restart=PROXY_RESTART), "Proxy outdated")
@@ -997,6 +1025,8 @@ async def _check_mcp() -> dict:
     """MCP-Stufe: tools/list gegen den MCP-Server der App (aus dem Container, CHATBOT_MCP_URL_INTERNAL)."""
     url = _mcp_url()
     check = {"key": "mcp", "label": _t("c_mcp")}
+    if MCP_KEY_ENV and not (mcp_state["key"] and url):   # optional: nicht eingerichtet ist kein Fehler
+        return {**check, "ok": None, "detail": _t("mcp_env_off", env=MCP_KEY_ENV)}
     if not url:
         return {**check, "ok": False, "detail": _t("mcp_url_missing"), "hint": _t("mcp_url_missing")}
     if not mcp_state["key"]:
@@ -1072,7 +1102,7 @@ async def _diagnose(proxy: str, fresh: bool = False) -> dict:
         checks.append({"key": "claude", "label": _t("c_claude"), "ok": None, "detail": _t("not_checked_proxy")})
         return await with_mcp(_t("proxy_down"), hint)
 
-    missing = _missing_features(info.get("features")) if REQUIRED_FEATURES else []
+    missing = _missing_features(info.get("features")) if _required_features() else []
     if missing:
         msg = _t("proxy_outdated", missing=", ".join(missing), restart=PROXY_RESTART)
         hint = _t("claude_update_proxy", restart=PROXY_RESTART)

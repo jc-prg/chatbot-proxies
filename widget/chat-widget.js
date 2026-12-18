@@ -9,12 +9,14 @@
  *   brandHtml      header title (HTML), default 'CV<span>AI</span>'; bubbleSvg: icon of the round button
  *   classes        {panel, header, title, bubble}: extra classes, so the app's own panel styles / skins apply
  *   appUrl()       base URL of the app (links into it open in the same window; sent as app_url)
- *   viewContext()  what is open right now → {view, area, board?, record?: {type, id, title}, tabs?, note?}
+ *   viewContext()  what is open right now → {view, area, board?, record?: {type, id, title}, tabs?, note?, url?}
+ *                  (url: deep link of the open object; the widget adds location.href when it is missing)
  *   lookupIds(ids) → {id: {route, type, label, block_type?}} for record ids in answers (idPattern: RegExp)
  *   idTypeLabels   {type: label} for the link titles
  *   onAiActivity({pending, answered})  the AI may have changed data (refresh / poll records)
  *   confirm(msg)   → Promise<boolean>, default window.showConfirm or window.confirm
- *   dock           {minViewport, reserve, extraReserve(), changeEvent} — docked column
+ *   dock           {minViewport, reserve, extraReserve(), changeEvent, maxFraction} — docked column
+ *                  (maxFraction: at most this share of the window width, e.g. 1/3)
  *   settingsPath, composeDir  texts in the diagnosis
  */
 (function () {
@@ -1065,7 +1067,11 @@
     function notesPushW() {
       try { return Number(DOCK.extraReserve ? DOCK.extraReserve() : 0) || 0; } catch (_) { return 0; }
     }
-    function dockMaxW() { return window.innerWidth - notesPushW() - DOCK_RESERVE; }
+    // Höchstens so breit, dass der App DOCK_RESERVE (+ Notizen-Leiste o.ä.) bleibt, und höchstens maxFraction des Fensters
+    function dockMaxW() {
+      const byReserve = window.innerWidth - notesPushW() - DOCK_RESERVE;
+      return DOCK.maxFraction ? Math.min(byReserve, Math.floor(window.innerWidth * DOCK.maxFraction)) : byReserve;
+    }
     function dockWidth(w) { return Math.round(Math.max(MIN_W, Math.min(w || DOCK_DEF_W, dockMaxW()))); }
 
     function setDockPush(side, w) {
@@ -1484,12 +1490,21 @@
     });
 
     // ESC → laufende Anfrage abbrechen (mit Bestätigung)
-    document.addEventListener('keydown', async (e) => {
-      if (e.key !== 'Escape' || !panel.classList.contains('open') || !pending) return;
+    async function askCancel() {
+      if (!panel.classList.contains('open') || !pending) return;
       const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
       if (!await ask(t('confirmCancel'))) return;
       cancelRequest();
-    });
+    }
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') askCancel(); });
+
+    // Tasten im Chatfenster gehören dem Chat: die Tastenkürzel der App (Kanban: Enter = Karte speichern und
+    // schließen, Esc = Dialog schließen, Strg+S …) sehen sie nicht, ein offener Dialog der App bleibt offen
+    const ownKeys = e => {
+      if (e.type === 'keydown' && e.key === 'Escape') askCancel();
+      e.stopPropagation();
+    };
+    ['keydown', 'keyup', 'keypress'].forEach(type => panel.addEventListener(type, ownKeys));
 
     // Draft-Text aus localStorage wiederherstellen
     const savedDraft = loadDraft();
@@ -1576,7 +1591,11 @@
     // Was der Nutzer gerade in der App geöffnet hat (Bereich, Datensatz, Reiter, Notiz) — liefert die App
     // (HOST.viewContext); geht mit jeder Nachricht an den Chatbot, der es als Kopfzeile vor die Nachricht setzt.
     function currentViewContext() {
-      return typeof HOST.viewContext === 'function' ? HOST.viewContext() : null;
+      const ctx = typeof HOST.viewContext === 'function' ? HOST.viewContext() : null;
+      if (!ctx || typeof ctx !== 'object' || ctx.url) return ctx;
+      // Page URL unless the app gives a better one — hash routes carry the open record's id; without the query
+      // string (it may hold tokens). A copy: the host's object stays untouched.
+      return { ...ctx, url: location.origin + location.pathname + location.hash };
     }
 
     sendBtn.addEventListener('click', async () => {

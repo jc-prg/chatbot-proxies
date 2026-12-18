@@ -2,7 +2,7 @@
   "app_name": "CV-App",
   "lang": "de",
   "provision": true,
-  "mcp": null,
+  "mcp": { "name": "kanban", "key_env": "KANBAN_MCP_KEY" },
   "tools": null,
   "compose_dir": "CV-App",
   "settings_path": "Einstellungen › Zugangsdaten › Chat-Bot",
