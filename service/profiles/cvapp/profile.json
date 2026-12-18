@@ -1,0 +1,16 @@
+{
+  "app_name": "CV-App",
+  "lang": "de",
+  "provision": true,
+  "mcp": null,
+  "tools": null,
+  "compose_dir": "CV-App",
+  "settings_path": "Einstellungen › Zugangsdaten › Chat-Bot",
+  "app_url_fallback": "http://localhost:3030/",
+  "api_client_default": "CV-App/modules/scripts/api_client.py",
+  "context_hash_routes": true,
+  "record_labels": {
+    "application": "Bewerbung", "cv": "Lebenslauf", "cover_letter": "Anschreiben", "anhang": "Anlagen-Paket",
+    "video": "Video", "block": "Baustein", "anhang_block": "Nachweis", "template": "CV-Template"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "app_name": "Kanban",
+  "lang": "en",
+  "provision": false,
+  "mcp": { "name": "kanban" },
+  "tools": "",
+  "isolated": true,
+  "compose_dir": "kanban",
+  "settings_path": "Settings › Chat bot",
+  "app_url_fallback": "http://localhost:3000/",
+  "context_hash_routes": false,
+  "record_labels": { "card": "card", "note": "note", "sticky": "sticky" }
+}

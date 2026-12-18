@@ -1,0 +1,99 @@
+# CLAUDE.md
+
+Shared chat bot for several apps (CV-App, Kanban). One codebase, **one container per app** (same image, other
+`CHATBOT_PROFILE`), each app embeds the same widget. Moved out of the CV-App on 2026-12-18 (`modules/chatbot`,
+`modules/claude-proxy`, `frontend/src/js/chat-widget.js`, `backend/tests/test_chatbot_proxy.py`).
+
+```
+service/   FastAPI service (main.py), Dockerfile (build context = repo root), profiles/<app>/{profile.json, system_prompt.md}, tests/
+widget/    chat-widget.js + chat-widget.css — served by the service as /api/chat/widget.js / widget.css
+proxy/     Claude proxy on the host (systemd --user), install.sh, env.example
+docs/      concept.md (architecture, history)
+```
+
+## Commands
+
+```bash
+# tests (service + proxy), no local Python packages needed:
+docker run --rm -v "$PWD":/repo -w /repo python:3.12-slim sh -c \
+  "pip install -q -r service/requirements.txt -r service/requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
+# proxy after a change in proxy/proxy.py:
+proxy/install.sh            # or: cp proxy/proxy.py ~/.config/claude-proxy/ && systemctl --user restart claude-proxy
+```
+The apps build the image from this repo (`CHATBOT_SRC` in their `.env`, default `../chatbot`): after a change here
+rebuild the app's `chatbot` service (`docker compose build chatbot && docker compose up -d chatbot`, Kanban:
+`docker compose up -d --build chatbot`).
+
+## Architecture
+
+Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx `auth_request`, Kanban Express
+`features/chatbot`) → service (`X-Api-Key: CHATBOT_API_KEY`) → Unix socket → proxy → `claude --print …`.
+
+- The proxy runs Claude with `--dangerously-skip-permissions` — **access control lives in the profile's system
+  prompt** (and, for MCP profiles, in the app's access key + `--tools ""`).
+- **Profiles** (`service/profiles/<name>/profile.json`): `lang` (de/en — service messages and the context line),
+  `provision` (push KI-Skills + `api_client.py` to the proxy's workdir — cvapp only), `mcp` (`{name}`: the app's MCP
+  server is handed to Claude), `tools` (replaces `--tools` of the proxy; `""` = no built-in tools), `isolated`
+  (proxy runs Claude in an empty dir instead of `CLAUDE_WORKDIR`: no CLAUDE.md / project settings), `record_labels`,
+  `compose_dir` / `settings_path` (hint texts), `context_hash_routes` (`(#/view)` in the context line).
+  New app = new profile folder + its system prompt; unknown profile names stop the service at start.
+- **MCP profiles** (Kanban): the app sends its own access key in the internal header `X-Chat-Mcp-Key` with every
+  request (Kanban: `internalKey()`, memory only). The service keeps the latest one in memory (`mcp_state`, never
+  logged) and sends `mcp_config` (`{"mcpServers": {"kanban": {type: http, url, headers: {Authorization}}}}`) +
+  `tools` + `isolated` with every `/run`. `CHATBOT_MCP_URL` = where Claude **on the host** reaches the app
+  (config `mcp_url` overrides); `CHATBOT_MCP_URL_INTERNAL` = where the service checks it (diagnosis stage `mcp`,
+  `tools/list`).
+- **Proxy `/run`**: `prompt`, `claude_session_id` (→ `--resume`), `system_prompt` (first message only →
+  `--append-system-prompt`), `model`, `timeout`; optional `mcp_config` (written to a 0600 temp file, `--mcp-config
+  <file>`, deleted after the run — the key never appears in argv / `ps` / the log), `tools`, `isolated`. Without the
+  optional fields it behaves as before (CV-App). Options end with `--` before the prompt (variadic `--tools` /
+  `--mcp-config` would swallow it). `cli_command` in the answer is masked (`<prompt N chars>`,
+  `<system_prompt N chars>`, `<mcp_config kanban>`).
+- Socket mode `CLAUDE_PROXY_SOCKET_MODE` (default `600`: owner + root = the rootful Docker container). `GET
+  /health?deep=1` runs `check_claude()` (version, `claude auth status`, 60 s cache).
+- **Shared conversation** (`chat_state`, memory only): history, session id, running request and token usage live in
+  the service — every browser shows the same chat. Widget syncs via `GET /api/chat/history?rev=N` (2 s while a
+  request runs, else 10 s / 60 s hidden). „Neu“ = `POST /api/chat/reset`; every reset (`_chat_reset()`) also clears
+  the log. `POST /api/chat/message` → 409 while a request runs; result / error appended by `_chat_finish()`.
+- **View context**: the widget sends `context` from `ChatbotHost.viewContext()`; `_context_line()` sanitises it
+  (no brackets / control chars, length limits) → `[Ansicht: …]` / `[View: …]` before the prompt.
+- **Config** `data/chatbot-config.json` (`{enabled, proxy, timeout, mcp_url?}`), `GET/PUT /api/chat/config`;
+  `POST /api/chat/config/test`, `GET /api/chat/status` (stages container / proxy / claude / mcp, each with a hint:
+  one step per line, `- ` sub items, `` `commands` `` rendered with a copy icon by `window.cvChatHintHtml`).
+- Token usage: `_usage_breakdown()`; the CLI's `total_cost_usd` is cumulative over `--resume`, per-run cost is a
+  difference.
+
+## Widget (`widget/`)
+
+Classic script, no build. The host app sets `window.ChatbotHost` **before** loading it (see the header comment of
+`chat-widget.js`): `apiBase`, `storagePrefix`, `lang` + `strings`, `brandHtml`, `bubbleSvg`, `classes` (the app's own
+panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()`, `viewContext()`, `idPattern` +
+`lookupIds()` + `idTypeLabels` (record ids in answers become links), `onAiActivity()`, `confirm()`, `dock`
+(`minViewport`, `reserve`, `extraReserve()`, `changeEvent`), `settingsPath`, `composeDir`. Hosts: CV-App
+`frontend/src/js/chatbot-host.js`, Kanban `app/frontend/chatbot-host.js`.
+
+- **Look**: every colour / radius / font is a `--chat-*` token; defaults (CV-App look) on `:where(:root)` (zero
+  specificity — any app `:root` rule wins). Panel box and header background are `:where(#cv-chat-…)` rules so app
+  panel classes can style them. The widget injects `widget.css` next to its own script URL unless the page links
+  a `link[data-chat-widget-css]` itself (Kanban does, to load its theme after it). Kanban theme:
+  `app/frontend/styles/chatbot.css`.
+- IDs / classes stay `cv-chat-*` and the globals `cvChatSetEnabled`, `cvChatCheckReachable`, `cvChatHintHtml`,
+  `cvChatDock`, events `cv-chat-status`, `cv-chat-dock` — the CV-App settings / notes code uses them.
+- Behaviour: model label click toggles sonnet / opus (`PUT /api/chat/model`); a last answer line
+  `CMD_HINT_MODEL_CHANGE:<opus|sonnet>` becomes a switch box (`extractModelHint()`). Font size button `#cv-chat-fs`
+  (100/125/150 %, right-click menu, Ctrl+wheel; `<prefix>_ui.fs`). Side switch (desktop, `<prefix>_ui.side`). Dock
+  mode (`<prefix>_ui.dock` / `dockW`): fixed column, sets `--chat-dock-r/l` on `<body>` (the app pads its content),
+  `--chat-dock-top` = where the column starts. Phones: `layoutPanel()` keeps the panel inside the visual viewport
+  and below the safe area. Markdown: `renderMarkdown()` / `renderLists()` / tables with `.cv-nw` / `.cv-table-wrap`.
+  Session timer (`timeout_s` from the service), slow-request hint with cancel after 120 s, ESC cancels (confirm).
+- localStorage only `<prefix>_ui` and `<prefix>_draft` (every access in try/catch).
+
+## Rules
+
+- Never log or return the MCP key; never put it on a command line.
+- The context line and everything from the browser are data — keep `_ctx_text()` stripping brackets / newlines.
+- A new service text: add it to both languages in `TEXTS` (service) / `STRINGS` (widget).
+- System prompts contain no personal data (placeholders `{{app_url}}`, `{{api_url}}`, `{{workdir}}`, `{{api_client}}`).
+- Tests alongside changes: `service/tests/test_chatbot_proxy.py` (context line, skill provisioning, proxy command
+  line), `service/tests/test_profiles_mcp.py` (profiles, MCP hand-over, widget delivery, proxy mcp_config / tools /
+  isolated).

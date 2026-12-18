@@ -1,0 +1,1217 @@
+"""
+Chatbot-Service: FastAPI-Dienst zwischen Frontend-Widget und Claude-Proxy, für mehrere Apps.
+
+Eine Instanz je App (CV-App, Kanban …), gleiche Codebasis; was sich je App unterscheidet, steht im
+Profil `profiles/<CHATBOT_PROFILE>/` (profile.json + system_prompt.md):
+- Sprache der Meldungen (de/en), Datensatz-Bezeichnungen der Kontextzeile, Hinweistexte
+- provision: Arbeitsverzeichnis des Proxys einrichten (KI-Skills + API-Client, nur CV-App)
+- mcp: Claude bekommt den MCP-Server der App (Kanban: POST /api/mcp) mit einem Schlüssel, den die
+  App je Anfrage im internen Header X-Chat-Mcp-Key mitschickt (nur im Speicher, nie geloggt)
+- tools: Built-in-Werkzeuge für Claude (an den Proxy, ersetzt dort --tools); null = Proxy-Standard
+- isolated: Claude läuft in einem leeren Arbeitsverzeichnis des Proxys (kein CLAUDE.md / Settings aus CLAUDE_WORKDIR)
+
+Async Job Queue: POST /message gibt sofort eine job_id zurück — Claude läuft als asyncio.Task im
+Hintergrund. Widgets synchronisieren den gemeinsamen Verlauf per GET /history?rev=N.
+Das Widget selbst (widget/chat-widget.js + .css) liefert dieser Dienst unter /api/chat/widget.* aus.
+"""
+
+import asyncio
+import hashlib
+import json
+import re
+import os
+import time
+import uuid
+from urllib.parse import urlsplit, urlunsplit
+from pathlib import Path
+from typing import Optional
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+HERE = Path(__file__).parent
+
+# --- Profil ---
+
+PROFILE_NAME = os.environ.get("CHATBOT_PROFILE", "cvapp").strip() or "cvapp"
+PROFILES_DIR = Path(os.environ.get("CHATBOT_PROFILES_DIR", str(HERE / "profiles")))
+PROFILE_DIR  = PROFILES_DIR / PROFILE_NAME
+if not re.fullmatch(r"[a-z0-9_-]+", PROFILE_NAME) or not PROFILE_DIR.is_dir():
+    raise SystemExit(f"CHATBOT_PROFILE '{PROFILE_NAME}' unbekannt (Ordner {PROFILE_DIR} fehlt)")
+PROFILE: dict = json.loads((PROFILE_DIR / "profile.json").read_text(encoding="utf-8"))
+LANG = PROFILE.get("lang", "de") if PROFILE.get("lang") in ("de", "en") else "de"
+PROVISION_ENABLED = bool(PROFILE.get("provision"))
+MCP_PROFILE: Optional[dict] = PROFILE.get("mcp") or None
+RECORD_LABELS: dict = PROFILE.get("record_labels") or {}
+
+# --- Config ---
+
+API_KEY             = os.environ.get("CHATBOT_API_KEY", "")
+CLAUDE_PROXY_SOCKET = os.environ.get("CLAUDE_PROXY_SOCKET", "/tmp/claude-proxy.sock")
+SESSION_TIMEOUT     = int(os.environ.get("SESSION_TIMEOUT_MINUTES", "30")) * 60
+JOB_RETENTION       = 7200  # 2h
+
+DATA_DIR            = Path(os.environ.get("CHATBOT_DATA_DIR", "/data"))
+CONFIG_FILE         = DATA_DIR / "chatbot-config.json"
+
+# Widget-Dateien: im Image /app/widget, im Repo ../widget
+WIDGET_DIR = Path(os.environ["CHATBOT_WIDGET_DIR"]) if os.environ.get("CHATBOT_WIDGET_DIR") else next(
+    (p for p in (HERE / "widget", HERE.parent / "widget") if p.is_dir()), HERE / "widget")
+
+ALLOWED_MODELS = {"sonnet", "opus"}
+active_model   = os.environ.get("CLAUDE_MODEL", "sonnet")
+
+# MCP (Profil mit "mcp"): URL, unter der Claude (auf dem Host!) den MCP-Server der App erreicht,
+# und die URL, unter der dieser Container ihn für die Diagnose erreicht (Compose-Netz)
+MCP_URL_DEFAULT  = os.environ.get("CHATBOT_MCP_URL", "").strip()
+MCP_URL_INTERNAL = os.environ.get("CHATBOT_MCP_URL_INTERNAL", "").strip()
+mcp_state: dict = {"key": None}   # zuletzt von der App gemeldeter Schlüssel (nur im Speicher)
+
+# Protokoll-Log
+logs: list[dict] = []
+MAX_LOGS = 100
+
+# --- Texte (Sprache aus dem Profil) ---
+
+TEXTS = {
+    "de": {
+        "disabled": "Der Chatbot ist in den Einstellungen deaktiviert.",
+        "message_required": "message is required",
+        "busy": "Es läuft bereits eine Anfrage (ggf. in einem anderen Browser).",
+        "cancelled": "Anfrage wurde abgebrochen.",
+        "proxy_unreachable": "Claude-Proxy nicht erreichbar.",
+        "timeout": "Claude hat zu lange gebraucht (Timeout nach {s} s).",
+        "timeout_settings": "Claude hat zu lange gebraucht (Timeout nach {s} s, einstellbar unter {settings}).",
+        "proxy_error": "Claude-Proxy Fehler: {detail}",
+        "empty_answer": "Leere Antwort von Claude.",
+        "mcp_key_missing": "Kein Zugriffsschlüssel der App für die Werkzeuge (Anfrage nicht über die App gestellt?).",
+        "mcp_url_missing": "Keine MCP-URL konfiguriert (CHATBOT_MCP_URL bzw. Einstellungen › Chat-Bot).",
+        "unknown_model": "Unbekanntes Modell: {model}",
+        "job_not_found": "Job nicht gefunden",
+        "proxy_invalid": "Proxy muss ein Socket-Pfad (/…, unix:/…) oder eine http(s)-URL sein",
+        "mcp_url_invalid": "MCP-URL muss eine http(s)-URL sein",
+        "timeout_range": "Timeout muss zwischen {min} und {max} s liegen",
+        "workdir_fallback": "dein aktuelles Arbeitsverzeichnis",
+        "c_container": "Chatbot-Container", "c_proxy": "Claude-Proxy", "c_claude": "Claude", "c_mcp": "MCP-Endpunkt",
+        "running": "läuft",
+        "socket_missing": "Socket fehlt im Container: {path}",
+        "invalid_answer": "Ungültige Antwort: {text}",
+        "no_connection": "Keine Verbindung ({e})",
+        "timeout_40": "Timeout (40 s)",
+        "not_checked_proxy": "nicht geprüft (Proxy fehlt)",
+        "proxy_down": "Der Claude-Proxy ist nicht erreichbar.",
+        "reachable": "erreichbar ({target})",
+        "claude_unverifiable": "nicht prüfbar: Proxy-Version ohne Claude-Prüfung",
+        "claude_update_proxy": "Proxy aktualisieren: `proxy/install.sh` im Chatbot-Repo\nDanach: {restart}",
+        "logged_in": "angemeldet ({method})",
+        "claude_not_logged_in": "Claude ist nicht angemeldet.",
+        "claude_not_runnable": "Claude lässt sich nicht ausführen.",
+        "mcp_ok": "{n} Werkzeuge ({url})",
+        "mcp_no_key": "noch nicht prüfbar: die App hat noch keinen Schlüssel gemeldet",
+        "mcp_no_internal": "nicht prüfbar (CHATBOT_MCP_URL_INTERNAL fehlt), Claude nutzt {url}",
+        "mcp_failed": "Der MCP-Endpunkt der App antwortet nicht richtig.",
+        "mcp_hint": "Läuft die App und ist CHATBOT_MCP_URL_INTERNAL richtig (Compose-Netz)?\n"
+                    "Claude selbst ruft {url} auf dem Host auf (CHATBOT_MCP_URL, Port der App).",
+        "proxy_log": "Log: `journalctl --user -u claude-proxy -n 50`",
+        "http_down": "Läuft der Proxy auf dem Host und lauscht er unter {target}?\nAuf dem Host neu starten: {restart}",
+        "sock_down": [
+            "Auf dem Host den Proxy starten: {restart}",
+            "- Status: `systemctl --user status claude-proxy`",
+            "Läuft er bereits, ist das Socket-Verzeichnis nicht (mehr) in den Container eingebunden, "
+            "z.B. nach einem Neustart. Im Ordner {compose_dir}: `docker compose up -d --force-recreate chatbot`",
+            "Startet der Proxy nicht (Log: PermissionError beim Binden), gehört das Socket-Verzeichnis auf dem Host root, "
+            "weil Docker es nach einem Neustart angelegt hat:",
+            "- `sudo chown $USER: /tmp/claude-sockets`, danach {restart}",
+            "- dauerhaft: `echo \"d /tmp/claude-sockets 0755 $USER $USER -\" | sudo tee /etc/tmpfiles.d/claude-proxy.conf` "
+            "(macht auch proxy/install.sh im Chatbot-Repo)",
+            "- Host-Verzeichnis = CLAUDE_PROXY_SOCKET_DIR in {compose_dir}/.env, muss zu CLAUDE_PROXY_SOCKET in "
+            "~/.config/claude-proxy/env passen",
+        ],
+        "dead_socket": "Der Socket existiert, aber niemand antwortet: Der Proxy ist abgestürzt oder gestoppt.\n"
+                       "Auf dem Host neu starten: {restart}",
+        "h_bin_not_found": "CLAUDE_BIN in ~/.config/claude-proxy/env prüfen, richtiger Pfad auf dem Host: `which claude`\nDanach: {restart}",
+        "h_bin_error": "Auf dem Host die Fehlermeldung prüfen: `claude --version`\nClaude Code aktualisieren oder neu installieren\nDanach: {restart}",
+        "h_workdir_missing": "CLAUDE_WORKDIR in ~/.config/claude-proxy/env prüfen (Ordner vorhanden, Laufwerk eingehängt?)\nDanach: {restart}",
+        "h_not_logged_in": "Auf dem Host als Proxy-Benutzer anmelden: `claude auth login`\n- oder `claude` starten und /login ausführen\nEin Neustart des Proxys ist nicht nötig.",
+        "h_timeout": "Claude reagiert nicht. Auf dem Host testen: `claude auth status`\nHängt es: Claude Code aktualisieren, dann {restart}",
+        "h_default": "Auf dem Host prüfen: `claude --version` und `claude auth status`",
+        "prov_no_endpoint": "Proxy-Version ohne /provision (install.sh ausführen)",
+        "prov_src_missing": "Quelle fehlt im Chatbot-Container: {path}",
+        "prov_not_placed": "API-Client nicht abgelegt",
+        "proxy_outdated": "Der Claude-Proxy ist zu alt für diesen Chatbot (fehlt: {missing}). Auf dem Host aktualisieren: "
+                          "`proxy/install.sh` im Chatbot-Repo, danach {restart}",
+    },
+    "en": {
+        "disabled": "The chat bot is switched off in the settings.",
+        "message_required": "message is required",
+        "busy": "A request is already running (possibly in another browser).",
+        "cancelled": "Request cancelled.",
+        "proxy_unreachable": "Claude proxy not reachable.",
+        "timeout": "Claude took too long (timeout after {s} s).",
+        "timeout_settings": "Claude took too long (timeout after {s} s, adjustable in {settings}).",
+        "proxy_error": "Claude proxy error: {detail}",
+        "empty_answer": "Empty answer from Claude.",
+        "mcp_key_missing": "No access key from the app for the tools (request not sent through the app?).",
+        "mcp_url_missing": "No MCP URL configured (CHATBOT_MCP_URL or Settings › Chat bot).",
+        "unknown_model": "Unknown model: {model}",
+        "job_not_found": "Job not found",
+        "proxy_invalid": "Proxy must be a socket path (/…, unix:/…) or an http(s) URL",
+        "mcp_url_invalid": "MCP URL must be an http(s) URL",
+        "timeout_range": "Timeout must be between {min} and {max} s",
+        "workdir_fallback": "your current working directory",
+        "c_container": "Chat bot container", "c_proxy": "Claude proxy", "c_claude": "Claude", "c_mcp": "MCP endpoint",
+        "running": "running",
+        "socket_missing": "Socket missing in the container: {path}",
+        "invalid_answer": "Invalid answer: {text}",
+        "no_connection": "No connection ({e})",
+        "timeout_40": "Timeout (40 s)",
+        "not_checked_proxy": "not checked (proxy missing)",
+        "proxy_down": "The Claude proxy is not reachable.",
+        "reachable": "reachable ({target})",
+        "claude_unverifiable": "cannot be checked: proxy version without Claude check",
+        "claude_update_proxy": "Update the proxy: `proxy/install.sh` in the chatbot repo\nThen: {restart}",
+        "logged_in": "logged in ({method})",
+        "claude_not_logged_in": "Claude is not logged in.",
+        "claude_not_runnable": "Claude cannot be run.",
+        "mcp_ok": "{n} tools ({url})",
+        "mcp_no_key": "not checkable yet: the app has not sent a key",
+        "mcp_no_internal": "not checkable (CHATBOT_MCP_URL_INTERNAL missing), Claude uses {url}",
+        "mcp_failed": "The app's MCP endpoint does not answer correctly.",
+        "mcp_hint": "Is the app running and CHATBOT_MCP_URL_INTERNAL correct (compose network)?\n"
+                    "Claude itself calls {url} on the host (CHATBOT_MCP_URL, the app's port).",
+        "proxy_log": "Log: `journalctl --user -u claude-proxy -n 50`",
+        "http_down": "Is the proxy running on the host and listening on {target}?\nRestart it on the host: {restart}",
+        "sock_down": [
+            "Start the proxy on the host: {restart}",
+            "- Status: `systemctl --user status claude-proxy`",
+            "If it is running, the socket directory is not (or no longer) mounted into the container, "
+            "e.g. after a reboot. In the {compose_dir} folder: `docker compose up -d --force-recreate chatbot`",
+            "If the proxy does not start (log: PermissionError on bind), the socket directory on the host belongs to root "
+            "because Docker created it after a reboot:",
+            "- `sudo chown $USER: /tmp/claude-sockets`, then {restart}",
+            "- permanently: `echo \"d /tmp/claude-sockets 0755 $USER $USER -\" | sudo tee /etc/tmpfiles.d/claude-proxy.conf` "
+            "(proxy/install.sh in the chatbot repo does this too)",
+            "- host directory = CLAUDE_PROXY_SOCKET_DIR in {compose_dir}/.env, must match CLAUDE_PROXY_SOCKET in "
+            "~/.config/claude-proxy/env",
+        ],
+        "dead_socket": "The socket exists but nobody answers: the proxy crashed or was stopped.\n"
+                       "Restart it on the host: {restart}",
+        "h_bin_not_found": "Check CLAUDE_BIN in ~/.config/claude-proxy/env, correct path on the host: `which claude`\nThen: {restart}",
+        "h_bin_error": "Check the error on the host: `claude --version`\nUpdate or reinstall Claude Code\nThen: {restart}",
+        "h_workdir_missing": "Check CLAUDE_WORKDIR in ~/.config/claude-proxy/env (folder present, drive mounted?)\nThen: {restart}",
+        "h_not_logged_in": "Log in on the host as the proxy user: `claude auth login`\n- or start `claude` and run /login\nNo proxy restart needed.",
+        "h_timeout": "Claude does not respond. Test on the host: `claude auth status`\nIf it hangs: update Claude Code, then {restart}",
+        "h_default": "Check on the host: `claude --version` and `claude auth status`",
+        "prov_no_endpoint": "Proxy version without /provision (run install.sh)",
+        "prov_src_missing": "Source missing in the chat bot container: {path}",
+        "prov_not_placed": "API client not placed",
+        "proxy_outdated": "The Claude proxy is too old for this chat bot (missing: {missing}). Update it on the host: "
+                          "`proxy/install.sh` in the chatbot repo, then {restart}",
+    },
+}
+
+
+def _t(key: str, **kw) -> str:
+    text = TEXTS[LANG].get(key, TEXTS["de"].get(key, key))
+    if isinstance(text, list):
+        text = "\n".join(text)
+    return text.format(**kw) if kw else text
+
+
+SETTINGS_PATH = PROFILE.get("settings_path") or ("Einstellungen › Chat-Bot" if LANG == "de" else "Settings › Chat bot")
+COMPOSE_DIR   = PROFILE.get("compose_dir") or PROFILE.get("app_name") or "App"
+
+# Systemprompt-Vorlage des Profils mit Platzhaltern, keine personenbezogenen Angaben:
+# {{app_url}}/{{api_url}} = URL der App, über die gechattet wird (vom Widget mitgeschickt, sonst
+# Referer, sonst APP_PUBLIC_URL), {{workdir}} aus dem /health des Claude-Proxys, {{api_client}} (CV-App).
+SYSTEM_PROMPT_TEMPLATE = (PROFILE_DIR / "system_prompt.md").read_text(encoding="utf-8")
+APP_URL_FALLBACK = (os.environ.get("APP_PUBLIC_URL") or os.environ.get("CV_APP_PUBLIC_URL")
+                    or PROFILE.get("app_url_fallback") or "http://localhost:3030/")
+# Backend der App (KI-Skills für die Einrichtung des Arbeitsverzeichnisses) und API-Key für .cv-app/.env
+BACKEND_URL     = os.environ.get("BACKEND_URL", "").rstrip("/")
+BACKEND_API_KEY = os.environ.get("BACKEND_API_KEY", "")
+# api_client.py: per Volume in den Container gebunden (CV-App: modules/scripts/api_client.py)
+API_CLIENT_SRC  = Path(os.environ.get("API_CLIENT_SRC", str(HERE / "api_client.py")))
+API_CLIENT_DEFAULT = PROFILE.get("api_client_default") or "CV-App/modules/scripts/api_client.py"
+PROMPT_CACHE_TTL = 300
+_prompt_cache: dict = {}   # (proxy, app_url) -> (ts, values)
+
+# --- Laufzeit-Konfiguration (Einstellungen der App) ---
+# enabled: Chatbot an/aus. proxy: leer = CLAUDE_PROXY_SOCKET aus der Umgebung,
+# sonst Socket-Pfad ("/pfad/proxy.sock" oder "unix:/pfad") oder "http(s)://host:port".
+# timeout: maximale Laufzeit einer Claude-Anfrage in Sekunden (an den Proxy übergeben)
+# mcp_url (nur Profile mit mcp): leer = CHATBOT_MCP_URL
+TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 180, 90, 600
+
+config: dict = {"enabled": True, "proxy": "", "timeout": TIMEOUT_DEFAULT}
+if MCP_PROFILE:
+    config["mcp_url"] = ""
+
+
+def _clamp_timeout(value) -> int:
+    try:
+        return max(TIMEOUT_MIN, min(TIMEOUT_MAX, int(value)))
+    except (TypeError, ValueError):
+        return TIMEOUT_DEFAULT
+
+
+def _load_config():
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        config["enabled"] = bool(data.get("enabled", True))
+        config["proxy"]   = str(data.get("proxy") or "").strip()
+        config["timeout"] = _clamp_timeout(data.get("timeout", TIMEOUT_DEFAULT))
+        if MCP_PROFILE:
+            config["mcp_url"] = str(data.get("mcp_url") or "").strip()
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"chatbot-config.json nicht lesbar: {e}")
+
+
+def _save_config():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
+
+
+def _validate_proxy(value: str) -> str:
+    value = value.strip()
+    if value and not value.startswith(("/", "unix:", "http://", "https://")):
+        raise HTTPException(status_code=400, detail=_t("proxy_invalid"))
+    return value
+
+
+def _validate_mcp_url(value: str) -> str:
+    value = value.strip()
+    if value and not value.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail=_t("mcp_url_invalid"))
+    return value
+
+
+def _mcp_url() -> str:
+    return (config.get("mcp_url") or MCP_URL_DEFAULT) if MCP_PROFILE else ""
+
+
+def _proxy_client(proxy: str, timeout: float) -> httpx.AsyncClient:
+    """HTTP-Client für den Claude-Proxy: Unix-Socket oder http(s)-URL."""
+    target = proxy or CLAUDE_PROXY_SOCKET
+    if target.startswith(("http://", "https://")):
+        return httpx.AsyncClient(base_url=target.rstrip("/"), timeout=timeout)
+    uds = target[len("unix:"):] if target.startswith("unix:") else target
+    return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=uds), base_url="http://proxy", timeout=timeout)
+
+
+_load_config()
+
+# Optionale /run-Felder, die dieses Profil braucht. Ein älterer Proxy ignoriert unbekannte Felder still — Claude
+# liefe dann mit den Standard-Werkzeugen im CLAUDE_WORKDIR statt nur mit den MCP-Tools: darum vorher prüfen.
+REQUIRED_FEATURES = [f for f, on in (("mcp_config", bool(MCP_PROFILE)), ("tools", PROFILE.get("tools") is not None),
+                                     ("isolated", bool(PROFILE.get("isolated")))) if on]
+FEATURES_TTL = 60
+_features_cache: dict = {"ts": 0.0, "proxy": None, "features": None}
+
+
+async def _proxy_features() -> list:
+    """features aus GET /health des Proxys (60 s gecacht je Proxy); [] bei älteren Versionen."""
+    now = time.time()
+    c = _features_cache
+    if c["features"] is not None and c["proxy"] == config["proxy"] and now - c["ts"] < FEATURES_TTL:
+        return c["features"]
+    async with _proxy_client(config["proxy"], 10) as client:
+        r = await client.get("/health")
+        r.raise_for_status()
+        feats = r.json().get("features") or []
+    c.update(ts=now, proxy=config["proxy"], features=list(feats))
+    return c["features"]
+
+
+def _missing_features(features) -> list:
+    return [f for f in REQUIRED_FEATURES if f not in (features or [])]
+
+
+def _normalize_app_url(url: Optional[str]) -> str:
+    """Basis-URL der App (Schema, Host, Pfad bis zum letzten "/"), ohne Query/Hash; "" wenn ungültig."""
+    if not url:
+        return ""
+    try:
+        u = urlsplit(str(url).strip())
+    except ValueError:
+        return ""
+    if u.scheme not in ("http", "https") or not u.netloc:
+        return ""
+    path = u.path or "/"
+    if not path.endswith("/"):
+        path = path.rsplit("/", 1)[0] + "/"
+    return urlunsplit((u.scheme, u.netloc, path, "", ""))
+
+
+async def _fetch_workdir() -> str:
+    async with _proxy_client(config["proxy"], 5) as client:
+        r = await client.get("/health")
+        r.raise_for_status()
+        return str(r.json().get("workdir") or "")
+
+
+async def _prompt_values(app_url: str) -> dict:
+    """Werte der Platzhalter (5 min gecacht je Proxy und App-URL); fehlende Werte bekommen Fallbacks."""
+    app_url = _normalize_app_url(app_url) or _normalize_app_url(APP_URL_FALLBACK)
+    key = (config["proxy"], app_url)
+    now = time.time()
+    hit = _prompt_cache.get(key)
+    if hit and now - hit[0] < PROMPT_CACHE_TTL:
+        return hit[1]
+    workdir = ""
+    if "{{workdir}}" in SYSTEM_PROMPT_TEMPLATE:
+        try:
+            workdir = await _fetch_workdir()
+        except Exception as e:
+            print(f"Systemprompt: Arbeitsverzeichnis nicht abrufbar: {e}")
+    values = {
+        "api_client": API_CLIENT_DEFAULT,
+        "app_url": app_url,
+        "api_url": app_url + "api",
+        "workdir": workdir or _t("workdir_fallback"),
+    }
+    _prompt_cache[key] = (now, values)
+    return values
+
+
+def _fill(template: str, values: dict) -> str:
+    for k, v in values.items():
+        template = template.replace("{{" + k + "}}", v)
+    return template
+
+
+async def _current_values(app_url: str) -> dict:
+    """Platzhalterwerte inkl. Pfad des API-Clients aus der letzten Einrichtung des Arbeitsverzeichnisses."""
+    if PROVISION_ENABLED and not provision_state["ok"] and time.time() - provision_state["ts"] > PROVISION_RETRY:
+        await _provision_once()
+    values = dict(await _prompt_values(app_url))
+    if PROVISION_ENABLED:
+        values["api_client"] = (provision_state["result"] or {}).get("api_client") or API_CLIENT_DEFAULT
+    return values
+
+
+async def _render_system_prompt(app_url: str = "") -> str:
+    return _fill(SYSTEM_PROMPT_TEMPLATE, await _current_values(app_url))
+
+
+# --- Arbeitsverzeichnis des Proxys einrichten: Skills aus der App, API-Client (Profil "provision") ---
+# Beim Start (und nach einem Proxy-Wechsel) bis zum Erfolg alle 60 s versucht. Der Proxy legt nur an,
+# was fehlt: .claude/skills/ (wenn der Ordner fehlt) und .cv-app/api_client.py (wenn
+# CV-App/modules/scripts/api_client.py fehlt). Gibt es .claude/skills/ schon, ersetzt der Proxy
+# Skill-Dateien, deren KI-Skill in der App neuer ist (updated_at > mtime), und legt fehlende an.
+provision_state: dict = {"ok": False, "result": None, "error": None, "ts": 0.0, "proxy": None}
+_provision_lock = asyncio.Lock()
+PROVISION_RETRY = 60
+
+
+def _skill_files(skills: list[dict]) -> list[dict]:
+    """KI-Skills der App → Dateien unter .claude/skills/.
+    Mit Frontmatter "name:" → <name>/SKILL.md. Ohne (z.B. „job-application – Gemeinsame Regeln (conventions.md)“)
+    → <skill>/references/<datei>, wobei <skill> der Skill ist, dessen Text auf .claude/skills/<skill>/references/<datei>
+    verweist, sonst der erste Skill, dessen Name mit dem Titelanfang vor „ – “ beginnt."""
+    files, docs, names = [], [], []
+    for sk in sorted(skills, key=lambda x: (x.get("sort_order") or 0, x.get("title") or "")):
+        content = sk.get("content") or ""
+        m = re.match(r"\s*---\s*\n(.*?)\n---", content, re.S)
+        name = None
+        if m:
+            nm = re.search(r"^name:\s*['\"]?([\w.-]+)['\"]?\s*$", m.group(1), re.M)
+            name = nm.group(1) if nm else None
+        if name:
+            files.append({"path": f"{name}/SKILL.md", "content": content, "updated_at": sk.get("updated_at")})
+            names.append(name)
+        else:
+            docs.append(sk)
+    all_text = "\n".join(f["content"] for f in files)
+    for d in docs:
+        title = (d.get("title") or "").strip()
+        fm = re.search(r"\(([\w.-]+\.md)\)\s*$", title)
+        fname = fm.group(1) if fm else (re.sub(r"[^\w.-]+", "-", title).strip("-").lower() or "doc") + ".md"
+        ref = re.search(r"\.claude/skills/([\w.-]+)/references/" + re.escape(fname), all_text)
+        prefix = title.split(" – ")[0].strip()
+        owner = (ref.group(1) if ref else None) \
+            or next((n for n in names if n == prefix), None) \
+            or next((n for n in names if prefix and n.startswith(prefix)), None) \
+            or "shared"
+        files.append({"path": f"{owner}/references/{fname}", "content": d.get("content") or "",
+                      "updated_at": d.get("updated_at")})
+    return files
+
+
+async def _provision_once() -> bool:
+    async with _provision_lock:
+        if provision_state["ok"] and provision_state["proxy"] == config["proxy"]:
+            return True
+        provision_state.update(ts=time.time(), proxy=config["proxy"])
+        try:
+            skills = []
+            if BACKEND_URL:
+                headers = {"x-api-key": BACKEND_API_KEY} if BACKEND_API_KEY else {}
+                async with httpx.AsyncClient(timeout=15) as client:
+                    r = await client.get(f"{BACKEND_URL}/api/ai-skills", headers=headers)
+                    r.raise_for_status()
+                    skills = r.json()
+            try:
+                api_client = API_CLIENT_SRC.read_text(encoding="utf-8")
+            except OSError:
+                api_client = ""
+            body = {"skills": _skill_files(skills), "api_client": api_client, "api_key": BACKEND_API_KEY}
+            async with _proxy_client(config["proxy"], 30) as client:
+                r = await client.post("/provision", json=body)
+            if r.status_code == 404:
+                provision_state.update(ok=False, error=_t("prov_no_endpoint"))
+                return False
+            r.raise_for_status()
+            result = r.json()
+            if not api_client and not result.get("api_client"):
+                result["api_client_error"] = _t("prov_src_missing", path=API_CLIENT_SRC)
+            if result.get("error"):
+                provision_state.update(ok=False, result=result, error=result["error"])
+                return False
+            if not result.get("api_client"):
+                provision_state.update(ok=False, result=result,
+                                       error=result.get("api_client_error") or _t("prov_not_placed"))
+                return False
+            provision_state.update(ok=True, result=result, error=None)
+            print(f"Arbeitsverzeichnis eingerichtet: skills={result.get('skills')}, api_client={result.get('api_client')}"
+                  + (f", aktualisiert: {', '.join(result['skills_written'])}" if result.get("skills_written") else ""))
+            return True
+        except Exception as e:
+            provision_state.update(ok=False, error=str(e) or type(e).__name__)
+            return False
+
+
+async def _provision_loop():
+    while True:
+        if config.get("enabled", True) and not (provision_state["ok"] and provision_state["proxy"] == config["proxy"]):
+            ok = await _provision_once()
+            if not ok:
+                print(f"Arbeitsverzeichnis nicht eingerichtet: {provision_state['error']}")
+        await asyncio.sleep(PROVISION_RETRY)
+
+
+# --- Stores ---
+
+# { session_id: { claude_session_id, last_active, pending_job_id } }
+sessions: dict[str, dict] = {}
+
+# { job_id: { status, response, error, session_id, created_at } }
+jobs: dict[str, dict] = {}
+
+# { job_id: asyncio.Task }  — für server-seitigen Abbruch
+tasks: dict[str, asyncio.Task] = {}
+
+
+def _cleanup():
+    now = time.time()
+    for sid in [s for s, v in list(sessions.items()) if v["last_active"] < now - SESSION_TIMEOUT]:
+        del sessions[sid]
+    for jid in [j for j, v in list(jobs.items()) if v["created_at"] < now - JOB_RETENTION]:
+        del jobs[jid]
+        tasks.pop(jid, None)
+
+
+# Aktuelles Gespräch, browserübergreifend für alle Widgets gleich (nur im Speicher, ein Neustart
+# des Dienstes beginnt leer). history: [{role: user|assistant|error, text, ts, meta?}];
+# rev steigt bei jeder Änderung (Widgets synchronisieren per GET /api/chat/history?rev=);
+# pending: laufende Anfrage {job_id, started}; last_active: letzte gesendete Nachricht.
+CHAT_MAX_HISTORY = 80
+chat_state: dict = {"session_id": None, "history": [], "rev": 0, "pending": None,
+                    "last_active": 0.0, "usage": None}
+
+
+def _chat_push(entry: dict) -> None:
+    chat_state["history"].append({**entry, "ts": time.time()})
+    del chat_state["history"][:-CHAT_MAX_HISTORY]
+    chat_state["rev"] += 1
+
+
+def _chat_out() -> dict:
+    now = time.time()
+    pending = chat_state["pending"]
+    return {
+        "rev":        chat_state["rev"],
+        "session_id": chat_state["session_id"],
+        "history":    chat_state["history"],
+        "usage":      chat_state["usage"],
+        # Zeitabstände statt Zeitpunkte, damit die Uhr des Browsers keine Rolle spielt
+        "idle_ms":    round((now - chat_state["last_active"]) * 1000) if chat_state["last_active"] else None,
+        "pending":    {"job_id": pending["job_id"], "elapsed_ms": round((now - pending["started"]) * 1000)}
+                      if pending else None,
+        "timeout_s":  SESSION_TIMEOUT,
+    }
+
+
+def _chat_finish(job_id: str, session_id: str, elapsed_ms: int) -> None:
+    """Ergebnis einer Anfrage in den Verlauf übernehmen (nur, wenn das Gespräch noch dasselbe ist)."""
+    pending = chat_state["pending"]
+    if not pending or pending["job_id"] != job_id:
+        return
+    chat_state["pending"] = None
+    job = jobs.get(job_id) or {}
+    if job.get("status") == "done" and job.get("response"):
+        _chat_push({"role": "assistant", "text": job["response"],
+                    "meta": {"session_id": session_id, "elapsed_ms": elapsed_ms,
+                             "total_tokens": job.get("total_tokens")}})
+        if job.get("session_usage"):
+            chat_state["usage"] = job["session_usage"]
+    else:
+        _chat_push({"role": "error", "text": job.get("error") or _t("empty_answer")})
+
+
+def _get_or_create(session_id: Optional[str]) -> tuple[str, dict]:
+    _cleanup()
+    if session_id and session_id in sessions:
+        sessions[session_id]["last_active"] = time.time()
+        return session_id, sessions[session_id]
+    new_id = session_id or str(uuid.uuid4())
+    sessions[new_id] = {"claude_session_id": None, "last_active": time.time(), "pending_job_id": None,
+                        "usage": _empty_usage()}
+    return new_id, sessions[new_id]
+
+
+# --- App ---
+
+app = FastAPI(title="Chatbot Service", version="3.0.0")
+
+
+@app.on_event("startup")
+async def _start_provisioning():
+    # Arbeitsverzeichnis des Proxys einrichten (Skills, API-Client), bis es klappt — nur Profile mit "provision"
+    if PROVISION_ENABLED:
+        asyncio.create_task(_provision_loop())
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["POST", "GET", "PUT", "DELETE"],
+    allow_headers=["*"],
+)
+
+
+def _check_auth(x_api_key: Optional[str]):
+    if API_KEY and x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def _remember_mcp_key(value: Optional[str]) -> None:
+    """Schlüssel für den MCP-Server der App (Header X-Chat-Mcp-Key, von der App gesetzt). Nur im Speicher."""
+    if MCP_PROFILE and value and re.fullmatch(r"[\w.~+/=-]{16,512}", value):
+        mcp_state["key"] = value
+
+
+# --- Schemas ---
+
+class ChatRequest(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+    app_url: Optional[str] = None   # Seite, aus der gechattet wird (Basis für {{app_url}}/{{api_url}})
+    context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note
+
+
+def _ctx_text(value, limit: int) -> str:
+    # Frontend-Angaben sind Daten: Zeilenumbrüche, eckige Klammern und Steuerzeichen raus, Länge begrenzen
+    text = re.sub(r"[\x00-\x1f\x7f\[\]]+", " ", str(value or ""))
+    return re.sub(r"\s+", " ", text).strip()[:limit]
+
+
+CTX_WORDS = {
+    "de": {"head": "Ansicht", "area": "Bereich", "record": "Datensatz", "tabs": "Reiter", "note": "offene Notiz",
+           "board": "Board", "fallback": "Datensatz"},
+    "en": {"head": "View", "area": "Area", "record": "Record", "tabs": "Tabs", "note": "open note",
+           "board": "Board", "fallback": "record"},
+}
+
+
+def _context_line(ctx: Optional[dict]) -> str:
+    """Eine Kopfzeile '[Ansicht: …]' / '[View: …]' aus dem vom Widget gemeldeten Kontext, leer ohne Kontext."""
+    if not isinstance(ctx, dict):
+        return ""
+    w = CTX_WORDS[LANG]
+    parts = []
+    area = _ctx_text(ctx.get("area"), 60)
+    view = _ctx_text(ctx.get("view"), 30)
+    if area or view:
+        hash_view = PROFILE.get("context_hash_routes", True)
+        parts.append(f"{w['area']} {area or view}" + (f" (#/{view})" if hash_view and view and view != "dashboard" else ""))
+    board = _ctx_text(ctx.get("board"), 64)
+    if board:
+        parts.append(f"{w['board']} {board}")
+    rec = ctx.get("record") if isinstance(ctx.get("record"), dict) else None
+    if rec and rec.get("id"):
+        rtype = _ctx_text(rec.get("type"), 20)
+        label = RECORD_LABELS.get(rtype, rtype or w["fallback"])
+        rid = _ctx_text(rec.get("id"), 64)
+        title = _ctx_text(rec.get("title"), 120)
+        q = ("„", "“") if LANG == "de" else ("\"", "\"")
+        parts.append(f"{w['record']} {label} {rid}" + (f" {q[0]}{title}{q[1]}" if title else ""))
+    tabs = ctx.get("tabs") if isinstance(ctx.get("tabs"), list) else []
+    tabs = [t for t in (_ctx_text(t, 40) for t in tabs[:3]) if t]
+    if tabs:
+        parts.append(f"{w['tabs']} " + " › ".join(tabs))
+    note = _ctx_text(ctx.get("note"), 200)
+    if note:
+        parts.append(f"{w['note']} {note}")
+    return f"[{w['head']}: {' · '.join(parts)}]" if parts else ""
+
+
+class JobStarted(BaseModel):
+    job_id: str
+    session_id: str
+
+
+class JobStatus(BaseModel):
+    status: str             # "pending" | "done" | "error"
+    response: Optional[str] = None
+    error: Optional[str]    = None
+    session_id: str
+    created_at: float
+    total_tokens: Optional[int] = None
+    usage: Optional[dict] = None          # Verbrauch dieses Aufrufs
+    session_usage: Optional[dict] = None  # Summe aller Aufrufe der Session
+
+
+USAGE_KEYS = ("input", "cache_write", "cache_read", "output", "total", "cost_usd", "api_calls", "calls")
+
+
+def _empty_usage() -> dict:
+    return {k: 0 for k in USAGE_KEYS}
+
+
+def _usage_breakdown(raw: dict | None, prev_cli_cost: float = 0) -> dict | None:
+    """Verbrauch eines claude --print-Laufs (alle API-Anfragen des Laufs zusammen).
+    Die Token-Werte gelten pro Lauf, total_cost_usd zählt bei --resume dagegen über die ganze
+    Claude-Session weiter. Kosten des Laufs = Differenz zum vorherigen Stand (prev_cli_cost)."""
+    if not raw or not raw.get("usage"):
+        return None
+    u = raw["usage"]
+    out = {
+        "input":       u.get("input_tokens", 0) or 0,
+        "cache_write": u.get("cache_creation_input_tokens", 0) or 0,
+        "cache_read":  u.get("cache_read_input_tokens", 0) or 0,
+        "output":      u.get("output_tokens", 0) or 0,
+        "cost_usd":    _run_cost(raw.get("total_cost_usd") or 0, prev_cli_cost),
+        "api_calls":   raw.get("num_turns") or len(u.get("iterations") or []),
+        "calls":       1,
+    }
+    out["total"] = out["input"] + out["cache_write"] + out["cache_read"] + out["output"]
+    return out
+
+
+def _run_cost(cli_cost: float, prev_cli_cost: float) -> float:
+    # Kleiner als vorher: neue Claude-Session, der Zähler hat neu angefangen
+    return round(cli_cost - prev_cli_cost if cli_cost >= prev_cli_cost else cli_cost, 6)
+
+
+def _add_usage(total: dict, usage: dict) -> None:
+    for k in USAGE_KEYS:
+        total[k] = total.get(k, 0) + usage.get(k, 0)
+    total["cost_usd"] = round(total["cost_usd"], 6)
+
+
+def _calc_tokens(raw: dict | None) -> int | None:
+    if not raw:
+        return None
+    usage = raw.get("usage") or {}
+    total = sum(usage.get(k, 0) or 0 for k in (
+        "input_tokens", "output_tokens",
+        "cache_creation_input_tokens", "cache_read_input_tokens",
+    ))
+    return total if total > 0 else None
+
+
+def _mcp_config(key: str, url: str) -> dict:
+    """MCP-Konfiguration für den Proxy (--mcp-config), Schlüssel als Bearer-Header."""
+    return {"mcpServers": {MCP_PROFILE.get("name") or "app": {
+        "type": "http", "url": url, "headers": {"Authorization": f"Bearer {key}"}}}}
+
+
+def _run_payload(prompt: str, claude_session_id: Optional[str], system_prompt: Optional[str], model: str) -> dict:
+    """Body für POST /run des Proxys; mcp_config/tools nur bei Profilen, die sie brauchen."""
+    payload = {
+        "prompt": prompt,
+        "claude_session_id": claude_session_id,
+        "system_prompt": system_prompt,
+        "model": model,
+        "timeout": config["timeout"],
+    }
+    if PROFILE.get("tools") is not None:
+        payload["tools"] = PROFILE["tools"]
+    if PROFILE.get("isolated"):
+        payload["isolated"] = True   # leeres Arbeitsverzeichnis statt CLAUDE_WORKDIR (Proxy)
+    if MCP_PROFILE:
+        payload["mcp_config"] = _mcp_config(mcp_state["key"], _mcp_url())
+    return payload
+
+
+# --- Background task ---
+
+async def _run_claude(job_id: str, message: str, session: dict, session_id: str, context_line: str = ""):
+    claude_session_id = session["claude_session_id"]
+    model_snapshot = active_model
+    log_entry: dict = {
+        "job_id":          job_id,
+        "session_id":      session_id,
+        "ts":              time.time(),
+        "model":           model_snapshot,
+        "request_message": message,
+        "request_context": context_line or None,
+        "claude_session_id_in": claude_session_id,
+        "has_system_prompt":    not bool(claude_session_id),
+        "response":        None,
+        "raw":             None,
+        "error":           None,
+        "elapsed_ms":      None,
+    }
+    logs.append(log_entry)
+    if len(logs) > MAX_LOGS:
+        logs.pop(0)
+
+    t0 = time.time()
+    timeout = config["timeout"]
+
+    def fail(user_msg: str, log_msg: str) -> None:
+        jobs[job_id]["status"] = "error"
+        jobs[job_id]["error"]  = user_msg
+        log_entry["error"]     = log_msg
+        log_entry["elapsed_ms"] = round((time.time() - t0) * 1000)
+
+    try:
+        if MCP_PROFILE and not mcp_state["key"]:
+            fail(_t("mcp_key_missing"), "MCP key missing")
+            return
+        if MCP_PROFILE and not _mcp_url():
+            fail(_t("mcp_url_missing"), "MCP URL missing")
+            return
+        if REQUIRED_FEATURES:
+            missing = _missing_features(await _proxy_features())
+            if missing:
+                fail(_t("proxy_outdated", missing=", ".join(missing), restart=PROXY_RESTART), "Proxy outdated")
+                return
+        payload = _run_payload(
+            f"{context_line}\n\n{message}" if context_line else message, claude_session_id,
+            await _render_system_prompt(session.get("app_url", "")) if not claude_session_id else None,
+            model_snapshot)
+        # Etwas Luft über dem Proxy-Timeout, damit dessen 504 mit Meldung ankommt
+        async with _proxy_client(config["proxy"], timeout + 30) as client:
+            r = await client.post("/run", json=payload)
+            r.raise_for_status()
+            data = r.json()
+        session["claude_session_id"] = data.get("claude_session_id") or claude_session_id
+        jobs[job_id]["status"]   = "done"
+        jobs[job_id]["response"] = data.get("response", "").strip()
+        total_tokens = _calc_tokens(data.get("raw"))
+        jobs[job_id]["total_tokens"] = total_tokens
+        raw = data.get("raw") or {}
+        usage = _usage_breakdown(raw, session.get("cli_cost", 0) if claude_session_id else 0)
+        if raw.get("total_cost_usd") is not None:
+            session["cli_cost"] = raw["total_cost_usd"]
+        if usage:
+            session_usage = session.setdefault("usage", _empty_usage())
+            _add_usage(session_usage, usage)
+            jobs[job_id]["usage"] = usage
+            jobs[job_id]["session_usage"] = dict(session_usage)
+        log_entry["response"]    = data.get("response", "").strip()
+        log_entry["raw"]         = data.get("raw")
+        log_entry["cli_command"] = data.get("cli_command")   # vom Proxy maskiert (Prompt, MCP-Konfiguration)
+        log_entry["total_tokens"] = total_tokens
+        log_entry["elapsed_ms"]  = round((time.time() - t0) * 1000)
+    except asyncio.CancelledError:
+        fail(_t("cancelled"), "Abgebrochen" if LANG == "de" else "Cancelled")
+        raise  # asyncio erwartet re-raise nach CancelledError
+    except httpx.ConnectError:
+        fail(_t("proxy_unreachable"), "Proxy nicht erreichbar" if LANG == "de" else "Proxy not reachable")
+    except httpx.TimeoutException:
+        fail(_t("timeout", s=timeout), "Timeout")
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 504:
+            fail(_t("timeout_settings", s=timeout, settings=SETTINGS_PATH), "Timeout")
+            return
+        fail(_t("proxy_error", detail=e.response.text[:200]), f"HTTP {e.response.status_code}")
+    except Exception as e:
+        fail(str(e), str(e))
+    finally:
+        session["pending_job_id"] = None
+        _chat_finish(job_id, session_id, round((time.time() - t0) * 1000))
+
+
+# --- Widget (ohne Auth: statische Dateien ohne Daten; die Apps binden sie same-origin ein) ---
+
+_widget_cache: dict = {}   # name -> (mtime, size, body, etag)
+WIDGET_FILES = {"widget.js": ("chat-widget.js", "text/javascript; charset=utf-8"),
+                "widget.css": ("chat-widget.css", "text/css; charset=utf-8")}
+
+
+def _widget_file(name: str):
+    fname, ctype = WIDGET_FILES[name]
+    path = WIDGET_DIR / fname
+    st = path.stat()
+    hit = _widget_cache.get(name)
+    if not hit or hit[0] != st.st_mtime or hit[1] != st.st_size:
+        body = path.read_bytes()
+        hit = (st.st_mtime, st.st_size, body, '"' + hashlib.sha1(body).hexdigest()[:16] + '"')
+        _widget_cache[name] = hit
+    return hit[2], hit[3], ctype
+
+
+@app.get("/api/chat/widget.js")
+@app.get("/api/chat/widget.css")
+async def get_widget(request: Request, if_none_match: Optional[str] = Header(default=None)):
+    name = request.url.path.rsplit("/", 1)[-1]
+    try:
+        body, etag, ctype = _widget_file(name)
+    except OSError:
+        raise HTTPException(status_code=404, detail="not found")
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if if_none_match and etag in [t.strip() for t in if_none_match.split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type=ctype, headers=headers)
+
+
+# --- Routes ---
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "profile": PROFILE_NAME, "sessions": len(sessions), "jobs": len(jobs)}
+
+
+@app.get("/api/chat/model")
+async def get_model():
+    return {"model": active_model}
+
+
+class ModelRequest(BaseModel):
+    model: str
+
+
+@app.put("/api/chat/model")
+async def set_model(req: ModelRequest):
+    global active_model
+    if req.model not in ALLOWED_MODELS:
+        raise HTTPException(status_code=400, detail=_t("unknown_model", model=req.model))
+    active_model = req.model
+    return {"model": active_model}
+
+
+class ConfigRequest(BaseModel):
+    enabled: Optional[bool] = None
+    proxy: Optional[str] = None
+    timeout: Optional[int] = None
+    mcp_url: Optional[str] = None
+
+
+def _config_out() -> dict:
+    out = {**config, "default_proxy": CLAUDE_PROXY_SOCKET, "profile": PROFILE_NAME,
+           "timeout_default": TIMEOUT_DEFAULT, "timeout_min": TIMEOUT_MIN, "timeout_max": TIMEOUT_MAX,
+           "provision": PROVISION_ENABLED, "mcp": bool(MCP_PROFILE)}
+    if MCP_PROFILE:
+        out["default_mcp_url"] = MCP_URL_DEFAULT
+    return out
+
+
+@app.get("/api/chat/config")
+async def get_config():
+    return _config_out()
+
+
+@app.put("/api/chat/config")
+async def set_config(req: ConfigRequest, x_api_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    if req.proxy is not None:
+        config["proxy"] = _validate_proxy(req.proxy)
+    if req.mcp_url is not None and MCP_PROFILE:
+        config["mcp_url"] = _validate_mcp_url(req.mcp_url)
+    if req.enabled is not None:
+        config["enabled"] = req.enabled
+    if req.timeout is not None:
+        if not TIMEOUT_MIN <= req.timeout <= TIMEOUT_MAX:
+            raise HTTPException(status_code=400, detail=_t("timeout_range", min=TIMEOUT_MIN, max=TIMEOUT_MAX))
+        config["timeout"] = req.timeout
+    _save_config()
+    if PROVISION_ENABLED and config["enabled"] and provision_state["proxy"] != config["proxy"]:
+        provision_state["ok"] = False
+        asyncio.create_task(_provision_once())
+    return _config_out()
+
+
+class ProxyTestRequest(BaseModel):
+    proxy: Optional[str] = None
+
+
+@app.post("/api/chat/config/test")
+async def test_proxy(req: ProxyTestRequest, x_api_key: Optional[str] = Header(default=None),
+                     x_chat_mcp_key: Optional[str] = Header(default=None)):
+    """Prüft den (angegebenen oder aktiven) Proxy samt Claude-CLI, immer frisch."""
+    _check_auth(x_api_key)
+    _remember_mcp_key(x_chat_mcp_key)
+    proxy = _validate_proxy(req.proxy) if req.proxy is not None else config["proxy"]
+    return await _diagnose(proxy, fresh=True)
+
+
+@app.get("/api/chat/system-prompt")
+async def get_system_prompt(app_url: Optional[str] = None, referer: Optional[str] = Header(default=None)):
+    """System-Prompt für die erste Nachricht einer Session: Vorlage mit Platzhaltern (template),
+    deren aktuelle Werte (values, App-URL aus ?app_url= bzw. Referer) und Länge nach dem Einsetzen."""
+    values = await _current_values(_normalize_app_url(app_url) or _normalize_app_url(referer))
+    prov = {k: provision_state[k] for k in ("ok", "result", "error")} if PROVISION_ENABLED else None
+    return {"template": SYSTEM_PROMPT_TEMPLATE, "values": values, "provision": prov, "profile": PROFILE_NAME,
+            "chars": len(_fill(SYSTEM_PROMPT_TEMPLATE, values)), "cache_ttl": PROMPT_CACHE_TTL}
+
+
+@app.get("/api/chat/status")
+async def chat_status(fresh: bool = False, x_chat_mcp_key: Optional[str] = Header(default=None)):
+    """Diagnose für Chat-Widget und Einstellungen: Container (= diese Antwort), Proxy, Claude-CLI, MCP.
+    Liefert je Stufe ok/detail/hint, damit die UI sagt, was zu tun ist."""
+    _remember_mcp_key(x_chat_mcp_key)
+    if not config.get("enabled", True):
+        return {"enabled": False, "ok": False, "checks": []}
+    return {"enabled": True, **await _diagnose(config["proxy"], fresh=fresh)}
+
+
+# Hinweise: eine Zeile pro Schritt, Zeilen mit "- " sind Unterpunkte, Befehle in `Backticks`
+# (das Frontend setzt sie als Code mit Kopier-Icon).
+PROXY_RESTART = "`systemctl --user restart claude-proxy`"
+
+
+def _proxy_down_hint(target: str, socket_missing: bool) -> str:
+    if target.startswith(("http://", "https://")):
+        return _t("http_down", target=target, restart=PROXY_RESTART) + "\n" + _t("proxy_log")
+    if socket_missing:
+        return _t("sock_down", restart=PROXY_RESTART, compose_dir=COMPOSE_DIR) + "\n" + _t("proxy_log")
+    return _t("dead_socket", restart=PROXY_RESTART) + "\n" + _t("proxy_log")
+
+
+def _claude_hint(code: Optional[str]) -> str:
+    if code in ("bin_not_found", "bin_error", "workdir_missing", "not_logged_in", "timeout"):
+        return _t("h_" + code, restart=PROXY_RESTART)
+    return _t("h_default") + "\n" + _t("proxy_log")
+
+
+async def _check_mcp() -> dict:
+    """MCP-Stufe: tools/list gegen den MCP-Server der App (aus dem Container, CHATBOT_MCP_URL_INTERNAL)."""
+    url = _mcp_url()
+    check = {"key": "mcp", "label": _t("c_mcp")}
+    if not url:
+        return {**check, "ok": False, "detail": _t("mcp_url_missing"), "hint": _t("mcp_url_missing")}
+    if not mcp_state["key"]:
+        return {**check, "ok": None, "detail": _t("mcp_no_key")}
+    if not MCP_URL_INTERNAL:
+        return {**check, "ok": None, "detail": _t("mcp_no_internal", url=url)}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(MCP_URL_INTERNAL, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+                                  headers={"Authorization": f"Bearer {mcp_state['key']}",
+                                           "Accept": "application/json, text/event-stream"})
+        data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        tools = (data.get("result") or {}).get("tools")
+        if r.status_code == 200 and isinstance(tools, list):
+            return {**check, "ok": True, "detail": _t("mcp_ok", n=len(tools), url=url)}
+        detail = (data.get("error") or {}).get("message") or f"HTTP {r.status_code}"
+    except Exception as e:
+        detail = str(e) or type(e).__name__
+    return {**check, "ok": False, "detail": detail, "hint": _t("mcp_hint", url=url)}
+
+
+async def _diagnose(proxy: str, fresh: bool = False) -> dict:
+    """Stufen: container (immer ok, sonst käme keine Antwort), proxy, claude, bei MCP-Profilen mcp."""
+    target = proxy or CLAUDE_PROXY_SOCKET
+    checks = [{"key": "container", "label": _t("c_container"), "ok": True, "detail": _t("running")}]
+
+    def result(message: str = "", hint: str = "") -> dict:
+        ok = all(c["ok"] is not False for c in checks)  # None = nicht prüfbar, kein Fehler
+        return {"ok": ok, "target": target, "checks": checks,
+                "message": "" if ok else message, "hint": "" if ok else hint}
+
+    async def with_mcp(message: str = "", hint: str = "") -> dict:
+        if MCP_PROFILE:
+            mcp = await _check_mcp()
+            checks.append(mcp)
+            if mcp["ok"] is False and not message:
+                message, hint = _t("mcp_failed"), mcp.get("hint", "")
+        return result(message, hint)
+
+    is_http = target.startswith(("http://", "https://"))
+    uds = target[len("unix:"):] if target.startswith("unix:") else target
+    socket_missing = not is_http and not os.path.exists(uds)
+
+    info = None
+    if socket_missing:
+        detail = _t("socket_missing", path=uds)
+    else:
+        try:
+            async with _proxy_client(proxy, 40) as client:
+                r = await client.get("/health", params={"deep": "1", "fresh": "1" if fresh else "0"})
+                if r.status_code == 404:
+                    # Ältere proxy.py vergleicht den Pfad exakt ("/health") und kennt keine Query:
+                    # einfache Abfrage, Claude gilt dann als "nicht prüfbar"
+                    r = await client.get("/health")
+            if r.status_code == 200:
+                try:
+                    info = r.json()
+                except ValueError:
+                    info = None
+                detail = "" if isinstance(info, dict) else _t("invalid_answer", text=r.text[:200])
+            else:
+                detail = f"HTTP {r.status_code}: {r.text[:200]}"
+        except httpx.ConnectError as e:
+            detail = _t("no_connection", e=e)
+        except httpx.TimeoutException:
+            detail = _t("timeout_40")
+        except Exception as e:
+            detail = str(e)
+
+    if not isinstance(info, dict):
+        hint = _proxy_down_hint(target, socket_missing)
+        checks.append({"key": "proxy", "label": _t("c_proxy"), "ok": False, "detail": detail, "hint": hint})
+        checks.append({"key": "claude", "label": _t("c_claude"), "ok": None, "detail": _t("not_checked_proxy")})
+        return await with_mcp(_t("proxy_down"), hint)
+
+    missing = _missing_features(info.get("features")) if REQUIRED_FEATURES else []
+    if missing:
+        msg = _t("proxy_outdated", missing=", ".join(missing), restart=PROXY_RESTART)
+        hint = _t("claude_update_proxy", restart=PROXY_RESTART)
+        checks.append({"key": "proxy", "label": _t("c_proxy"), "ok": False, "detail": msg, "hint": hint})
+        checks.append({"key": "claude", "label": _t("c_claude"), "ok": None, "detail": _t("not_checked_proxy")})
+        return await with_mcp(msg, hint)
+    checks.append({"key": "proxy", "label": _t("c_proxy"), "ok": True, "detail": _t("reachable", target=target)})
+    cl = info.get("claude")
+    if not isinstance(cl, dict):
+        # Proxy ohne Diagnose (alte proxy.py): Claude nicht prüfbar, gilt nicht als Fehler
+        checks.append({"key": "claude", "label": _t("c_claude"), "ok": None, "detail": _t("claude_unverifiable"),
+                       "hint": _t("claude_update_proxy", restart=PROXY_RESTART)})
+        return await with_mcp()
+    if cl.get("ok"):
+        parts = [cl.get("version") or "claude"]
+        if cl.get("logged_in"):
+            parts.append(_t("logged_in", method=cl.get("auth_method") or "?"))
+        elif cl.get("detail"):
+            parts.append(cl["detail"])
+        checks.append({"key": "claude", "label": _t("c_claude"), "ok": True, "detail": ", ".join(parts)})
+        return await with_mcp()
+    hint = _claude_hint(cl.get("error"))
+    checks.append({"key": "claude", "label": _t("c_claude"), "ok": False, "detail": cl.get("detail") or cl.get("error"), "hint": hint})
+    msg = _t("claude_not_logged_in") if cl.get("error") == "not_logged_in" else _t("claude_not_runnable")
+    return await with_mcp(msg, hint)
+
+
+@app.get("/api/chat/log")
+async def get_log():
+    return {"entries": logs}
+
+
+@app.post("/api/chat/message", response_model=JobStarted)
+async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None),
+               referer: Optional[str] = Header(default=None),
+               x_chat_mcp_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    _remember_mcp_key(x_chat_mcp_key)
+    if not config["enabled"]:
+        raise HTTPException(status_code=503, detail=_t("disabled"))
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail=_t("message_required"))
+
+    if chat_state["pending"]:
+        raise HTTPException(status_code=409, detail=_t("busy"))
+
+    # Abgelaufenes Gespräch: diese Nachricht beginnt ein neues (Verlauf leer, neue Session)
+    if chat_state["last_active"] and time.time() - chat_state["last_active"] > SESSION_TIMEOUT:
+        _chat_reset()
+    # Die Session des gemeinsamen Gesprächs gilt für alle Browser; eine neue entsteht erst mit der
+    # ersten Nachricht (nach „Neu“ bzw. Ablauf ist session_id None)
+    session_id, session = _get_or_create(chat_state["session_id"])
+    if not session.get("app_url"):
+        session["app_url"] = _normalize_app_url(req.app_url) or _normalize_app_url(referer)
+    job_id = str(uuid.uuid4())
+    chat_state["session_id"] = session_id
+    chat_state["last_active"] = time.time()
+    chat_state["pending"] = {"job_id": job_id, "started": time.time()}
+    _chat_push({"role": "user", "text": req.message.strip()})
+    jobs[job_id] = {
+        "status":       "pending",
+        "response":     None,
+        "error":        None,
+        "session_id":   session_id,
+        "created_at":   time.time(),
+        "total_tokens": None,
+    }
+    session["pending_job_id"] = job_id
+    task = asyncio.create_task(_run_claude(job_id, req.message.strip(), session, session_id,
+                                           _context_line(req.context)))
+    tasks[job_id] = task
+    return JobStarted(job_id=job_id, session_id=session_id)
+
+
+@app.get("/api/chat/job/{job_id}", response_model=JobStatus)
+async def get_job(job_id: str, x_api_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=_t("job_not_found"))
+    return JobStatus(**job)
+
+
+@app.delete("/api/chat/job/{job_id}")
+async def cancel_job(job_id: str, x_api_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=_t("job_not_found"))
+    task = tasks.get(job_id)
+    if task and not task.done():
+        task.cancel()
+    return {"cancelled": True}
+
+
+@app.get("/api/chat/session/{session_id}/pending")
+async def get_pending(session_id: str, x_api_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    session = sessions.get(session_id)
+    return {"job_id": session.get("pending_job_id") if session else None}
+
+
+@app.delete("/api/chat/session/{session_id}")
+def clear_session(session_id: str, x_api_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    sessions.pop(session_id, None)
+    if chat_state["session_id"] == session_id:
+        _chat_reset()
+    return {"cleared": True}
+
+
+def _chat_reset() -> None:
+    """Neues Gespräch („Neu“, Ablauf, Session gelöscht): Verlauf und Protokoll bleiben deckungsgleich,
+    beide werden geleert."""
+    pending = chat_state["pending"]
+    if pending:
+        task = tasks.get(pending["job_id"])
+        if task and not task.done():
+            task.cancel()
+    if chat_state["session_id"]:
+        sessions.pop(chat_state["session_id"], None)
+    logs.clear()   # eine abgebrochene Anfrage schreibt danach nur noch in ihren (entfernten) Eintrag
+    chat_state.update(session_id=None, history=[], pending=None, last_active=0.0, usage=None,
+                      rev=chat_state["rev"] + 1)
+
+
+@app.get("/api/chat/history")
+async def get_history(rev: Optional[int] = None, x_api_key: Optional[str] = Header(default=None)):
+    """Gemeinsamer Chatverlauf. Mit ?rev=N nur {rev, unchanged} solange sich nichts geändert hat."""
+    _check_auth(x_api_key)
+    _cleanup()
+    if rev is not None and rev == chat_state["rev"]:
+        return {"rev": rev, "unchanged": True}
+    return _chat_out()
+
+
+@app.post("/api/chat/reset")
+async def reset_chat(x_api_key: Optional[str] = Header(default=None)):
+    """„Neu“: Verlauf leeren (bricht eine laufende Anfrage ab); die neue Session beginnt erst mit der ersten Nachricht."""
+    _check_auth(x_api_key)
+    _chat_reset()
+    return _chat_out()
