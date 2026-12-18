@@ -6,6 +6,7 @@ Run from the repo root: `pytest` (needs service/requirements.txt + pytest).
 import asyncio
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -315,3 +316,15 @@ def test_required_features_follow_mcp_url(cvapp_mcp, monkeypatch):
     assert cvapp_mcp._required_features() == []
     monkeypatch.setitem(cvapp_mcp.config, "mcp_url", "https://k/api/mcp")
     assert cvapp_mcp._required_features() == ["mcp_config"]
+
+
+# ── version ───────────────────────────────────────────────────────────────────
+
+def test_version_from_file(kanban):
+    root = Path(__file__).resolve().parents[2]
+    assert kanban.VERSION == (root / "VERSION").read_text().strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", kanban.VERSION)
+    from fastapi.testclient import TestClient
+    client = TestClient(kanban.app)
+    assert client.get("/health").json()["version"] == kanban.VERSION
+    assert client.get("/api/chat/config").json()["version"] == kanban.VERSION

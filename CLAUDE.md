@@ -93,6 +93,22 @@ panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()
 - View context: the host's `viewContext()` (copied, never changed); `url` added as origin + path + hash (no query string — may hold tokens) when the host gives none. The service drops URLs over 300 chars instead of cutting them.
 - localStorage only `<prefix>_ui` and `<prefix>_draft` (every access in try/catch).
 
+## Version / Release
+
+`VERSION` (repo root, SemVer `X.Y.Z`, copied into the image) is the only source: the service reads it
+(`_read_version()`) and reports it in `/health`, `/api/chat/config`, `/api/chat/status` (+ container stage
+`läuft (vX.Y.Z)`); the widget shows it as tooltip of the header title. History in `CHANGELOG.md`, tags `vX.Y.Z`.
+
+When the user says **„release“**:
+1. Working tree must be clean (else ask whether to commit first). Look at the commits since the last tag
+   (`git log $(git describe --tags --abbrev=0)..HEAD`); none → no release.
+2. Bump: any `feat` → minor (`0.1.0` → `0.2.0`), otherwise patch (`0.1.0` → `0.1.1`); major only when the user
+   asks for it („release major“; also „release minor/patch“ overrides).
+3. Write the new number to `VERSION`, add a `## vX.Y.Z — <date>` section on top of `CHANGELOG.md` (user-facing
+   summary of those commits), run the tests.
+4. Commit `release: vX.Y.Z`, annotated tag `git tag -a vX.Y.Z -m "vX.Y.Z"`. Push only when asked.
+5. Remind: rebuild the apps' `chatbot` container; after a `proxy/` change also `proxy/install.sh`.
+
 ## Rules
 
 - Never log or return the MCP key; never put it on a command line.

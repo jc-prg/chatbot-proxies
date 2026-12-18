@@ -34,6 +34,21 @@ from pydantic import BaseModel
 
 HERE = Path(__file__).parent
 
+
+def _read_version() -> str:
+    """Version aus VERSION (Image: /app/VERSION, Checkout: Repo-Wurzel); wird bei jedem Release hochgezählt."""
+    for p in (HERE / "VERSION", HERE.parent / "VERSION"):
+        try:
+            v = p.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if re.fullmatch(r"\d+\.\d+\.\d+", v):
+            return v
+    return "0.0.0"
+
+
+VERSION = _read_version()
+
 # --- Profil ---
 
 PROFILE_NAME = os.environ.get("CHATBOT_PROFILE", "cvapp").strip() or "cvapp"
@@ -602,7 +617,7 @@ def _get_or_create(session_id: Optional[str]) -> tuple[str, dict]:
 
 # --- App ---
 
-app = FastAPI(title="Chatbot Service", version="3.0.0")
+app = FastAPI(title="Chatbot Service", version=VERSION)
 
 
 @app.on_event("startup")
@@ -906,7 +921,7 @@ async def get_widget(request: Request, if_none_match: Optional[str] = Header(def
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "profile": PROFILE_NAME, "sessions": len(sessions), "jobs": len(jobs)}
+    return {"status": "ok", "version": VERSION, "profile": PROFILE_NAME, "sessions": len(sessions), "jobs": len(jobs)}
 
 
 @app.get("/api/chat/model")
@@ -937,7 +952,7 @@ class ConfigRequest(BaseModel):
 def _config_out() -> dict:
     out = {**config, "default_proxy": CLAUDE_PROXY_SOCKET, "profile": PROFILE_NAME,
            "timeout_default": TIMEOUT_DEFAULT, "timeout_min": TIMEOUT_MIN, "timeout_max": TIMEOUT_MAX,
-           "provision": PROVISION_ENABLED, "mcp": bool(MCP_PROFILE)}
+           "provision": PROVISION_ENABLED, "mcp": bool(MCP_PROFILE), "version": VERSION}
     if MCP_PROFILE:
         out["default_mcp_url"] = MCP_URL_DEFAULT
     return out
@@ -1051,11 +1066,11 @@ async def _check_mcp() -> dict:
 async def _diagnose(proxy: str, fresh: bool = False) -> dict:
     """Stufen: container (immer ok, sonst käme keine Antwort), proxy, claude, bei MCP-Profilen mcp."""
     target = proxy or CLAUDE_PROXY_SOCKET
-    checks = [{"key": "container", "label": _t("c_container"), "ok": True, "detail": _t("running")}]
+    checks = [{"key": "container", "label": _t("c_container"), "ok": True, "detail": f"{_t('running')} (v{VERSION})"}]
 
     def result(message: str = "", hint: str = "") -> dict:
         ok = all(c["ok"] is not False for c in checks)  # None = nicht prüfbar, kein Fehler
-        return {"ok": ok, "target": target, "checks": checks,
+        return {"ok": ok, "version": VERSION, "target": target, "checks": checks,
                 "message": "" if ok else message, "hint": "" if ok else hint}
 
     async def with_mcp(message: str = "", hint: str = "") -> dict:

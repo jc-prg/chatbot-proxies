@@ -6,7 +6,7 @@ WORKDIR /app
 COPY service/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
-COPY service/main.py ./
+COPY VERSION service/main.py ./
 COPY service/profiles/ ./profiles/
 COPY widget/ ./widget/
 
