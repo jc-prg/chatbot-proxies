@@ -891,3 +891,9 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 .cv-user-files { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
 .cv-msg.user a.cv-ws-link { background: rgba(255,255,255,.18); color: inherit; border-color: rgba(255,255,255,.4); }
 .cv-steps-details .cv-steps-details { margin-left: 10px; }
+/* Kompletter Denkprozess unter der Antwort: nicht auf 6 Zeilen begrenzen, nur bei sehr langem Text scrollen */
+.cv-step-excerpt.cv-thinking-full { max-height: 70vh; font-size: 12px; line-height: 1.45; }
+/* Live-Ansicht: abgeschlossene Schritte eingeklappt unter kleiner Überschrift */
+.cv-step-done { font-size: 11px; color: var(--chat-muted); }
+.cv-step-done > summary { cursor: pointer; user-select: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-step-done > .cv-steps { margin: 2px 0 4px 10px; }

@@ -415,3 +415,10 @@ def test_env_defaults_for_timeout_and_tool_budget(tmp_path, monkeypatch):
 def test_tool_budget_unset_by_default(svc):
     p = svc.ollama_backend.run_payload("q", "s", "m", [], svc._ollama_cfg())
     assert "max_tool_rounds" not in p and p["timeout"] == 300
+
+
+def test_full_thinking_kept_in_history(svc, monkeypatch):
+    long = "gedanke " * 10_000   # 80k Zeichen, mehr als das frühere Limit von 20k
+    svc.think_enabled = True
+    _run(svc, monkeypatch, lambda r: httpx.Response(200, json={"answer": "ok", "information": {"thinking": long}}))
+    assert svc.chat_state["history"][-1]["meta"]["thinking"] == long

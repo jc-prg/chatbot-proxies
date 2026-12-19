@@ -800,6 +800,39 @@
     return ul;
   }
 
+  // Live-Ansicht: nur der aktuelle Schritt ist offen sichtbar, abgeschlossene stehen eingeklappt unter einer kleinen
+  // Überschrift. Welche der eingeklappten der Nutzer geöffnet hat, merkt sich liveOpen (die Ansicht wird oft neu gezeichnet).
+  const liveOpen = new Set();
+
+  function stepHeading(s) {
+    if (s.kind === 'thinking') return '💭 ' + t('thinkingTitle') + ' – ' + (s.text || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+    if (s.kind === 'tool') return (s.ok === false ? '✗ ' : '✓ ') + s.name + (s.ms != null ? ` (${s.ms} ms)` : '');
+    return 'ℹ ' + (s.text || '').slice(0, 60);
+  }
+
+  function renderLiveSteps(steps, mode, answering) {
+    const shown = steps.map((s, i) => ({ s, key: i + ':' + s.kind + ':' + (s.call ?? '') }))
+      .filter(x => mode !== 'thinking' || x.s.kind === 'thinking');
+    const wrap = document.createElement('div');
+    wrap.className = 'cv-steps';
+    // die Antwort wird schon geschrieben → alle Schritte sind abgeschlossen; sonst ist der letzte der aktuelle
+    const current = answering ? null : shown[shown.length - 1];
+    shown.forEach(x => {
+      if (x === current) { wrap.appendChild(renderSteps([x.s], { live: true, mode })); return; }
+      const d = document.createElement('details');
+      d.className = 'cv-step-done';
+      d.open = liveOpen.has(x.key);
+      d.addEventListener('toggle', () => { d.open ? liveOpen.add(x.key) : liveOpen.delete(x.key); });
+      const sum = document.createElement('summary');
+      sum.textContent = stepHeading(x.s);
+      d.appendChild(sum);
+      const body = renderSteps([x.s], { live: true, mode: 'steps' });
+      d.appendChild(body);
+      wrap.appendChild(d);
+    });
+    return wrap;
+  }
+
   // Unter einer fertigen Ollama-Antwort: eingeklappte Zeitleiste, Gedanken, Hinweis „unvollständig“
   function appendAnswerExtras(div, extra) {
     if (!extra) return;
@@ -817,7 +850,7 @@
       d.className = 'cv-steps-details';
       d.innerHTML = `<summary>${escapeHtml(t('thinkingTitle'))}</summary>`;
       const pre = document.createElement('div');
-      pre.className = 'cv-step-excerpt';
+      pre.className = 'cv-step-excerpt cv-thinking-full';
       pre.textContent = extra.thinking;
       d.appendChild(pre);
       if (steps.length) d.appendChild(stepsDetails());
@@ -1691,6 +1724,7 @@
     const fileInput  = panel.querySelector('#cv-chat-file');
 
     function clearTyping() {
+      if (!pending) liveOpen.clear();
       clearTimeout(slowTimer);
       if (typingEl) typingEl.remove();
       typingEl = null;
@@ -1720,7 +1754,7 @@
       });
       box.appendChild(head);
       if (mode !== 'off') {
-        box.appendChild(renderSteps(steps, { live: true, mode }));
+        box.appendChild(renderLiveSteps(steps, mode, !!partial));
         if (partial && mode === 'steps') {
           const p = document.createElement('div');
           p.className = 'cv-live-partial';

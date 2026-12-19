@@ -83,6 +83,7 @@ WIDGET_DIR = Path(os.environ["CHATBOT_WIDGET_DIR"]) if os.environ.get("CHATBOT_W
 ALLOWED_MODELS = {"sonnet", "opus"}
 active_model   = os.environ.get("CLAUDE_MODEL", "sonnet")
 think_enabled  = True    # Ollama: Denkmodus (PUT /api/chat/think), Standard an; gilt für alle Browser wie das Modell
+THINKING_MAX_CHARS = 500_000   # kompletter Denkprozess im Verlaufseintrag (Verlauf liegt nur im Speicher)
 no_think_models: set = set()   # Ollama-Modelle, die "think" ablehnen (der Proxy meldet das nicht vorab): ohne Denken laufen
 
 # MCP (Profil mit "mcp"): URL, unter der Claude (auf dem Host!) den MCP-Server der App erreicht,
@@ -1148,7 +1149,7 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
         if rec.steps:
             meta["steps"] = rec.compact()
         if payload.get("think") and info.get("thinking"):
-            meta["thinking"] = str(info["thinking"])[:20_000]
+            meta["thinking"] = str(info["thinking"])[:THINKING_MAX_CHARS]
         tokens = (info.get("tokens") or {}).get("total")
         jobs[job_id].update(status="done", response=text, total_tokens=tokens or None, meta=meta)
         usage = ollama_backend.usage_of(info)
