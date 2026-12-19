@@ -7,6 +7,7 @@ COPY service/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY VERSION service/main.py ./
+COPY service/backends/ ./backends/
 COPY service/profiles/ ./profiles/
 COPY widget/ ./widget/
 

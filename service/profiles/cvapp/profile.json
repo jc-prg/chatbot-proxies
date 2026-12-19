@@ -4,6 +4,7 @@
   "provision": true,
   "mcp": { "name": "kanban", "key_env": "KANBAN_MCP_KEY" },
   "tools": null,
+  "backends": { "ollama": { "system_prompt": "system_prompt.ollama.md" } },
   "compose_dir": "CV-App",
   "settings_path": "Einstellungen › Zugangsdaten › Chat-Bot",
   "app_url_fallback": "http://localhost:3030/",

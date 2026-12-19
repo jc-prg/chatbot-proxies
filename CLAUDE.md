@@ -54,6 +54,22 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   `<system_prompt N chars>`, `<mcp_config kanban>`).
 - Socket mode `CLAUDE_PROXY_SOCKET_MODE` (default `600`: owner + root = the rootful Docker container). `GET
   /health?deep=1` runs `check_claude()` (version, `claude auth status`, 60 s cache).
+- **Ollama backend** (second backend, `service/backends/ollama.py`, concept `docs/ollama-concept.md`, phase 1 done):
+  model ids `sonnet` / `opus` = Claude, `ollama:<id>` = Ollama proxy (mcp.sicher, `POST /run`, stateless: `history` +
+  `systemprompt` with every call, `stream:false`). Config block `config["ollama"]` (`enabled, url, model,
+  models_allowed, timeout, tools, skills`; PUT `/api/chat/config` field `ollama`); keys only from env
+  (`OLLAMA_PROXY_KEY`, `OLLAMA_MCP_KEY`, URL default `OLLAMA_PROXY_URL`) — `/api/chat/config` reports only
+  `*_key_set`, the log stores the payload via `loggable()` (no `mcp_key`). `GET /api/chat/models` (Ollama models
+  without tool support hidden); `PUT /api/chat/model` → 409 on a backend change with a non-empty history (the widget
+  asks, calls `POST /api/chat/reset`, then sets the model). Prompt `profiles/<app>/system_prompt.ollama.md`
+  (`profile.json` → `backends.ollama.system_prompt`). Diagnosis adds stages `ollama_proxy / ollama_model / ollama_mcp`
+  (`POST /api/chat/config/test` accepts `ollama_url`). Phase 2 (live): the service reads the proxy's NDJSON stream
+  (`run_stream()`), `StepRecorder` condenses it into `chat_state.pending.steps` / `partial` (rev bump ≤ 2/s, shown by
+  the normal history polling), the finished entry keeps `meta.steps` (no excerpts), `meta.thinking`,
+  `meta.request_not_finished`; `PUT /api/chat/think` (global, in `features.think`). Widget: live view
+  steps / thinking / off (`<prefix>_ui.live`), collapsed timeline, „unvollständig“ box with finish button, Retry /
+  Proceed on the last error. Not yet: files, uploads (phases 3–4); the
+  apps' settings pages (other repos) still need the Ollama section. Tests: `service/tests/test_ollama_backend.py`.
 - **Shared conversation** (`chat_state`, memory only): history, session id, running request and token usage live in
   the service — every browser shows the same chat. Widget syncs via `GET /api/chat/history?rev=N` (2 s while a
   request runs, else 10 s / 60 s hidden). „Neu“ = `POST /api/chat/reset`; every reset (`_chat_reset()`) also clears

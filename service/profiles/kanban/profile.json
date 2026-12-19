@@ -5,6 +5,7 @@
   "mcp": { "name": "kanban" },
   "tools": "",
   "isolated": true,
+  "backends": { "ollama": { "system_prompt": "system_prompt.ollama.md" } },
   "compose_dir": "kanban",
   "settings_path": "Settings › Chat bot",
   "app_url_fallback": "http://localhost:3000/",
