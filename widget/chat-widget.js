@@ -28,7 +28,7 @@
     de: {
       copyCmd: 'Befehl kopieren', copied: 'Kopiert', copyFailed: 'Kopieren nicht möglich', copy: 'Kopieren',
       open: 'Assistent öffnen', dragWidth: 'Breite ziehen', resetTitle: 'Gespräch zurücksetzen', resetBtn: 'Neu',
-      close: 'Schließen', log: 'Protokoll', inputGrip: 'Höhe des Eingabefelds ziehen (Doppelklick: zurücksetzen)',
+      close: 'Schließen', menu: 'Menü', log: 'Protokoll', inputGrip: 'Höhe des Eingabefelds ziehen (Doppelklick: zurücksetzen)',
       placeholder: 'Nachricht eingeben…', send: 'Senden', logTitle: 'Kommunikationsprotokoll',
       modelActive: '<b>{label}</b> ist aktiv – empfohlenes Modell für diesen Schritt.',
       modelRecommend: '<b>Modellwechsel empfohlen:</b> Für diesen Schritt {label} verwenden.',
@@ -70,7 +70,7 @@
     en: {
       copyCmd: 'Copy command', copied: 'Copied', copyFailed: 'Copying not possible', copy: 'Copy',
       open: 'Open assistant', dragWidth: 'Drag to resize', resetTitle: 'Start a new conversation', resetBtn: 'New',
-      close: 'Close', log: 'Log', inputGrip: 'Drag to resize the input (double-click: reset)',
+      close: 'Close', menu: 'Menu', log: 'Log', inputGrip: 'Drag to resize the input (double-click: reset)',
       placeholder: 'Type a message…', send: 'Send', logTitle: 'Communication log',
       modelActive: '<b>{label}</b> is active – the recommended model for this step.',
       modelRecommend: '<b>Model change recommended:</b> use {label} for this step.',
@@ -223,6 +223,7 @@
       <div id="cv-chat-dock-resizer" title="${escapeHtml(t('dragWidth'))}"></div>
       <div id="cv-chat-header">
         <div><span class="cv-chat-brand">${HOST.brandHtml || 'CV<span class="cv-chat-brand-accent">AI</span>'}</span> <span id="cv-chat-model">Claude</span><span id="cv-chat-timeout"></span></div>
+        <button id="cv-chat-burger" type="button" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(t('menu'))}" aria-label="${escapeHtml(t('menu'))}"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
         <div class="cv-chat-hactions">
           <button id="cv-chat-export" class="cv-chat-hbtn" type="button" hidden title="${escapeHtml(t('exportTitle'))}">⤓</button>
           <button id="cv-chat-clear" title="${escapeHtml(t('resetTitle'))}">${escapeHtml(t('resetBtn'))}</button>
@@ -1394,12 +1395,9 @@
     if (ui.w) panel.style.width  = Math.max(ui.w, MIN_W) + 'px';
     if (ui.h) panel.style.height = Math.max(ui.h, MIN_H) + 'px';
 
-    // Smartphone-Layout: Fenster im sichtbaren Bereich (visualViewport) halten. Ist die Tastatur
-    // offen, füllt es den Bereich darüber (das Icon darf darunter verschwinden), sonst bleibt
-    // unten Platz für das Icon.
+    // Smartphone-Layout: Vollbild im sichtbaren Bereich (visualViewport) — bei eingeblendeter
+    // Tastatur endet das Fenster über ihr. Header: alles außer der Modellauswahl im Burger-Menü.
     const compactMq = window.matchMedia('(max-width: 600px), (pointer: coarse) and (max-height: 640px)');
-    const GAP = 8;
-    const BUBBLE_SPACE = 84;
 
     // Seite (links/rechts) gilt nur auf dem Desktop; auf dem Smartphone immer rechts
     function updateSide() {
@@ -1639,12 +1637,11 @@
       const vv = window.visualViewport;
       const visibleH = vv ? vv.height : window.innerHeight;
       const offsetTop = vv ? vv.offsetTop : 0;
-      const keyboardOpen = document.activeElement === inputEl || window.innerHeight - visibleH > 120;
-      const bottomSpace = keyboardOpen ? GAP : BUBBLE_SPACE;
-      const atBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
+            const atBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
+      // Fullscreen: exactly the visible area (visualViewport) — with the keyboard open it ends above the keyboard.
       // viewport-fit=cover (iPhone): stay below the status bar (safe area; 0 elsewhere)
-      panel.style.top    = `calc(${offsetTop + GAP}px + env(safe-area-inset-top, 0px))`;
-      panel.style.height = `calc(${Math.max(160, Math.round(visibleH - GAP - bottomSpace))}px - env(safe-area-inset-top, 0px))`;
+      panel.style.top    = `calc(${offsetTop}px + env(safe-area-inset-top, 0px))`;
+      panel.style.height = `calc(${Math.max(160, Math.round(visibleH))}px - env(safe-area-inset-top, 0px))`;
       if (atBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
@@ -1661,6 +1658,22 @@
       inputEl.blur();
       if (panel.classList.contains('open')) bubble.click();
     });
+    // Burger menu (compact layout): the header actions open as a dropdown
+    const burgerBtn = panel.querySelector('#cv-chat-burger');
+    function setBurger(open) {
+      panel.classList.toggle('cv-burger-open', open);
+      burgerBtn.setAttribute('aria-expanded', String(open));
+    }
+    burgerBtn.addEventListener('click', e => { e.stopPropagation(); setBurger(!panel.classList.contains('cv-burger-open')); });
+    // an action closes the menu (the info entry only shows its text); a tap elsewhere as well
+    panel.querySelector('.cv-chat-hactions').addEventListener('click', e => {
+      if (e.target.closest('button')) setBurger(false);
+    });
+    document.addEventListener('pointerdown', e => {
+      if (panel.classList.contains('cv-burger-open') && !e.target.closest('#cv-chat-burger, .cv-chat-hactions')) setBurger(false);
+    });
+    panel.addEventListener('keydown', e => { if (e.key === 'Escape') setBurger(false); });
+    compactMq.addEventListener('change', () => setBurger(false));
     if (ui.open) panel.classList.add('open');
     layoutPanel();
 

@@ -161,17 +161,50 @@ body.cv-chat-left #cv-chat-resize-handle::after {
 /* Smartphone: Position und Höhe setzt layoutPanel() aus dem visualViewport,
    damit das Fenster bei eingeblendeter Tastatur vollständig sichtbar bleibt */
 #cv-chat-panel.cv-compact {
-  z-index: 9001;          /* über dem Icon (9000): bei offener Tastatur rutscht es dahinter */
-  left: 8px;
-  right: 8px;
+  z-index: 9001;          /* über dem Icon (9000) */
+  left: 0;
+  right: 0;
   bottom: auto;
   width: auto !important;
   max-width: none;
   max-height: none;
+  border: none;
+  border-radius: 0;
 }
 #cv-chat-panel.cv-compact #cv-chat-resize-handle { display: none; }
 #cv-chat-panel.cv-compact #cv-chat-close { display: block; }
-#cv-chat-panel.cv-compact #cv-chat-header { padding: 8px 12px; }
+#cv-chat-panel.cv-compact #cv-chat-header { padding: 8px 12px; position: relative; }
+
+/* Burger menu: only the model selection stays in the header; all other actions drop down from the burger */
+#cv-chat-burger { display: none; }
+#cv-chat-panel.cv-compact #cv-chat-burger {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  background: none; border: none; padding: 6px; margin-left: 8px; border-radius: 6px; cursor: pointer;
+  color: color-mix(in srgb, var(--chat-header-fg) 75%, transparent);
+}
+#cv-chat-burger svg { width: 20px; height: 20px; fill: none; }
+#cv-chat-burger:hover, #cv-chat-burger:focus-visible, #cv-chat-panel.cv-burger-open #cv-chat-burger {
+  color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 12%, transparent);
+}
+#cv-chat-panel.cv-compact .cv-chat-hactions {
+  display: none; position: absolute; top: 100%; right: 8px; z-index: 20;
+  flex-direction: column; align-items: stretch; gap: 2px; min-width: 220px; max-width: calc(100vw - 16px); padding: 6px;
+  background: var(--chat-bg); border: 1px solid var(--chat-border); border-radius: var(--chat-radius); box-shadow: var(--chat-shadow);
+}
+#cv-chat-panel.cv-compact.cv-burger-open .cv-chat-hactions { display: flex; }
+#cv-chat-panel.cv-compact .cv-chat-hactions > * {
+  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px;
+  border-radius: 6px; font: inherit; font-size: 14px; line-height: 1.3; text-align: left; color: var(--chat-fg); opacity: 1;
+}
+#cv-chat-panel.cv-compact .cv-chat-hactions > [hidden] { display: none; }
+#cv-chat-panel.cv-compact .cv-chat-hactions > .cv-chat-hbtn:not(#cv-chat-fs) { display: none; }   /* dock / side: desktop only */
+#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-export:not([hidden]) { display: flex; }
+#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-info { white-space: pre-line; font-size: 12px; color: var(--chat-muted); }
+#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-info::after { content: attr(title); }
+#cv-chat-panel.cv-compact .cv-chat-hactions > .cv-chat-hbtn::after,
+#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-close::after { content: attr(title); font-size: 14px; }
+#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-close { display: flex; font-size: 22px; }
+#cv-chat-panel.cv-compact #cv-chat-close::after { margin-left: 2px; }
 #cv-chat-panel.cv-compact #cv-chat-messages { padding: 10px; }
 /* unter 16px zoomt iOS beim Fokussieren in das Feld */
 #cv-chat-panel.cv-compact #cv-chat-input { font-size: max(16px, calc(13px * var(--cv-chat-fs, 1))); }
