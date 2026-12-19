@@ -2,6 +2,19 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.0 — 2026-12-20
+
+Ollama as a second backend next to Claude.
+
+- Ollama proxy as a backend: model menu (Claude / Ollama) in the widget, conversation switch with confirmation on a backend change, models without tool support hidden, short model names with the full name as tooltip
+- Settings: `ollama` config block (URL, model filter, timeout, tool budget, tools / skills, file mode); keys, `OLLAMA_TIMEOUT` and `OLLAMA_MAX_TOOL_ROUNDS` from the `.env`; diagnosis stages Ollama proxy / Ollama + model / Ollama MCP server
+- Live view of a running request (current step open, finished steps collapsed), thinking mode (default on), complete thinking process and steps under the answer, “unfinished” notice with a finish button, Retry / Continue after an error
+- Files: SVG and workspace links with preview and download, one session folder per conversation, uploads (📎 / drag & drop) with links in the question, generated images
+- Optional location sharing, session archive API, Markdown export of the conversation
+- Protocol: tool calls, tokens/s; “Ollama is thinking…”
+- Browser remembers model and thinking mode; mobile: full-screen chat with burger menu for the header actions
+- System prompts for Ollama (`system_prompt.ollama.md`) per app; setup guide `docs/ollama-setup.md`
+
 ## v0.1.0 — 2026-12-18
 
 First versioned state of the shared chat bot (moved out of the CV-App).
