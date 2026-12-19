@@ -762,7 +762,7 @@ async def _start_provisioning():
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["POST", "GET", "PUT", "DELETE"],
+    allow_methods=["POST", "GET", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -784,6 +784,7 @@ class ChatRequest(BaseModel):
     message: str
     session_id: Optional[str] = None
     app_url: Optional[str] = None   # Seite, aus der gechattet wird (Basis für {{app_url}}/{{api_url}})
+    location: Optional[dict] = None     # Ollama: Standort des Browsers (nur mit Zustimmung; wird nie gespeichert oder geloggt)
     attachments: Optional[list] = None  # Ollama: zuvor per POST /api/chat/upload hochgeladene Dateien [{path, name, size}]
     context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note, url
 
@@ -1020,7 +1021,7 @@ async def _run_claude(job_id: str, message: str, session: dict, session_id: str,
 
 
 async def _run_ollama(job_id: str, message: str, session: dict, session_id: str, context_line: str = "",
-                      attachments: Optional[list] = None):
+                      attachments: Optional[list] = None, location: Optional[dict] = None):
     """Anfrage an den Ollama-Proxy (zustandslos: Verlauf + Systemprompt bei jedem Aufruf)."""
     ocfg = config["ollama"]
     model = active_model[len("ollama:"):] if active_model.startswith("ollama:") else active_model
@@ -1050,7 +1051,8 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
             f"{context_line}\n\n{message}" if context_line else message,
             await _render_ollama_prompt(session.get("app_url", "")), model, history, ocfg,
             f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=think_enabled,
-            session_id=(chat_state["ollama_session"] or {}).get("id"), attachments=attachments)
+            session_id=(chat_state["ollama_session"] or {}).get("id"), attachments=attachments,
+            location=location)
         log_entry["request"] = ollama_backend.loggable(payload)
         rec = ollama_backend.StepRecorder()
         last_bump = 0.0
@@ -1554,7 +1556,8 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
     if _backend_of(active_model) == "ollama":
         task = asyncio.create_task(_run_ollama(job_id, req.message.strip(), session, session_id,
                                                _context_line(req.context),
-                                               ollama_backend.clean_attachments(req.attachments)))
+                                               ollama_backend.clean_attachments(req.attachments),
+                                               ollama_backend.clean_location(req.location)))
     else:
         task = asyncio.create_task(_run_claude(job_id, req.message.strip(), session, session_id,
                                                _context_line(req.context)))
@@ -1664,6 +1667,74 @@ async def upload_file(request: Request, name: str = "file", x_api_key: Optional[
                                                 (chat_state["ollama_session"] or {}).get("id"))
     except ollama_backend.OllamaError as e:
         raise HTTPException(status_code=502, detail=e.detail if e.kind == "http" and e.detail else _ollama_error_text(e, 60))
+
+
+def _sessions_ready() -> None:
+    if not _ollama_active():
+        raise HTTPException(status_code=400, detail=_t("ollama_off"))
+
+
+def _session_id_ok(session_id: str) -> str:
+    if not re.fullmatch(ollama_backend.SESSION_ID_RE, session_id):
+        raise HTTPException(status_code=400, detail=_t("file_path_invalid"))
+    return session_id
+
+
+class SessionPatch(BaseModel):
+    ttl_days: Optional[int] = None
+    title: Optional[str] = None
+
+
+async def _sessions(method: str, session_id: Optional[str] = None, body: Optional[dict] = None):
+    try:
+        return await ollama_backend.sessions_call(_ollama_client, _ollama_url(), method, session_id, body)
+    except ollama_backend.OllamaError as e:
+        raise HTTPException(status_code=404 if e.status == 404 else 502, detail=_ollama_error_text(e, 20))
+
+
+@app.get("/api/chat/sessions")
+async def list_sessions(x_api_key: Optional[str] = Header(default=None)):
+    """Session-Ordner des Ollama-Schlüssels (Archiv für die Einstellungsseite); `current` = Ordner des Gesprächs."""
+    _check_auth(x_api_key)
+    _sessions_ready()
+    data = await _sessions("GET")
+    return {**(data if isinstance(data, dict) else {"sessions": data}),
+            "current": (chat_state["ollama_session"] or {}).get("id")}
+
+
+@app.patch("/api/chat/sessions/{session_id}")
+async def patch_session(session_id: str, req: SessionPatch, x_api_key: Optional[str] = Header(default=None)):
+    """Aufbewahrung verlängern (ttl_days) oder umbenennen (title)."""
+    _check_auth(x_api_key)
+    _sessions_ready()
+    body = {k: v for k, v in req.dict().items() if v is not None}
+    return await _sessions("PATCH", _session_id_ok(session_id), body)
+
+
+@app.delete("/api/chat/sessions/{session_id}")
+async def delete_session(session_id: str, x_api_key: Optional[str] = Header(default=None)):
+    _check_auth(x_api_key)
+    _sessions_ready()
+    data = await _sessions("DELETE", _session_id_ok(session_id))
+    cur = chat_state["ollama_session"]
+    if cur and cur.get("id") == session_id:
+        chat_state["ollama_session"] = None   # der nächste Lauf legt einen neuen Ordner an
+    return data
+
+
+@app.get("/api/chat/export")
+async def export_chat(x_api_key: Optional[str] = Header(default=None)):
+    """Gespräch als Markdown-Datei (Anfragen und Antworten, ohne Kontextzeilen und Schritte)."""
+    _check_auth(x_api_key)
+    names = {"user": "**Du**" if LANG == "de" else "**You**", "assistant": "**" + (PROFILE.get("app_name") or "Chat") + "**",
+             "error": "_Fehler_" if LANG == "de" else "_Error_"}
+    lines = [f"# {PROFILE.get('app_name') or 'Chat'}", ""]
+    for e in chat_state["history"]:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(e.get("ts") or 0))
+        lines += [f"{names.get(e.get('role'), e.get('role'))} · {when}", "", str(e.get("text") or ""), ""]
+    stamp = time.strftime("%Y%m%d-%H%M")
+    return Response(content="\n".join(lines), media_type="text/markdown; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="chat-{stamp}.md"', "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/chat/history")

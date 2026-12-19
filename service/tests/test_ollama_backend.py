@@ -312,3 +312,54 @@ def test_attach_feature_flag(svc):
     assert svc._chat_out()["features"]["attach"] is True
     svc.active_model = "sonnet"
     assert svc._chat_out()["features"]["attach"] is False
+
+
+def test_clean_location(svc):
+    b = svc.ollama_backend
+    assert b.clean_location({"latitude": 52.123456, "longitude": 13.4, "accuracy": 20, "timestamp": 1e12,
+                             "x": 1}) == {"latitude": 52.12346, "longitude": 13.4, "accuracy": 20.0, "timestamp": 1e12}
+    for bad in (None, "x", {"latitude": 99, "longitude": 1}, {"latitude": 1}, {"latitude": True, "longitude": 1}):
+        assert b.clean_location(bad) is None
+
+
+def test_location_goes_to_proxy_but_not_into_log(svc, monkeypatch):
+    sid, session = svc._get_or_create(None)
+    svc.chat_state["session_id"] = sid
+    svc._chat_push({"role": "user", "text": "Wetter?"})
+    svc.chat_state["pending"] = {"job_id": "j9", "started": 0}
+    svc.jobs["j9"] = {"status": "pending", "response": None, "error": None, "session_id": sid,
+                      "created_at": 0, "total_tokens": None}
+    svc.active_model = "ollama:qwen:35b"
+    seen = mock(svc, monkeypatch, lambda r: httpx.Response(200, json={"answer": "ok"}))
+    asyncio.run(svc._run_ollama("j9", "Wetter?", session, sid, "", None, {"latitude": 1.0, "longitude": 2.0}))
+    assert json.loads(seen[0].content)["location"] == {"latitude": 1.0, "longitude": 2.0}
+    assert "latitude" not in json.dumps(svc.logs)
+    svc.active_model = "sonnet"
+
+
+def test_sessions_api(svc, monkeypatch):
+    sid = "20261219-101010-abcdefghij"
+    calls = []
+
+    def handler(r):
+        calls.append((r.method, r.url.path, r.content))
+        return httpx.Response(200, json={"sessions": [{"id": sid}]} if r.method == "GET" else {"ok": True})
+    mock(svc, monkeypatch, handler)
+    svc.chat_state["ollama_session"] = {"id": sid}
+    c = TestClient(svc.app)
+    assert c.get("/api/chat/sessions").json()["current"] == sid
+    assert c.patch(f"/api/chat/sessions/{sid}", json={"ttl_days": 14}).status_code == 200
+    assert json.loads(calls[-1][2]) == {"ttl_days": 14}
+    assert c.patch("/api/chat/sessions/not-an-id", json={"ttl_days": 1}).status_code == 400
+    assert c.delete(f"/api/chat/sessions/{sid}").status_code == 200
+    assert svc.chat_state["ollama_session"] is None
+    svc.config["ollama"]["enabled"] = False
+    assert c.get("/api/chat/sessions").status_code == 400
+
+
+def test_export_markdown(svc):
+    svc._chat_push({"role": "user", "text": "Hallo"})
+    svc._chat_push({"role": "assistant", "text": "Moin"})
+    r = TestClient(svc.app).get("/api/chat/export")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    assert "Hallo" in r.text and "Moin" in r.text and r.text.startswith("# Kanban")

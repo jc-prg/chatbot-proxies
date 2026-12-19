@@ -46,6 +46,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
+      exportTitle: 'Gespräch als Markdown speichern', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus',
@@ -87,6 +88,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
+      exportTitle: 'Save conversation as Markdown', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode',
@@ -222,6 +224,7 @@
       <div id="cv-chat-header">
         <div><span class="cv-chat-brand">${HOST.brandHtml || 'CV<span class="cv-chat-brand-accent">AI</span>'}</span> <span id="cv-chat-model">Claude</span><span id="cv-chat-timeout"></span></div>
         <div class="cv-chat-hactions">
+          <button id="cv-chat-export" class="cv-chat-hbtn" type="button" hidden title="${escapeHtml(t('exportTitle'))}">⤓</button>
           <button id="cv-chat-clear" title="${escapeHtml(t('resetTitle'))}">${escapeHtml(t('resetBtn'))}</button>
           <span id="cv-chat-info" title=""><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.5"/><rect x="7.25" y="7" width="1.5" height="5" rx="0.75" fill="currentColor"/><circle cx="8" cy="4.5" r="1" fill="currentColor"/></svg></span>
           <button id="cv-chat-fs" class="cv-chat-hbtn" type="button"><svg viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 11 4 3.5 7 11M2.2 8h3.6"/><path d="M8.5 11 12 1l3.5 10M9.9 7.5h4.2"/></svg></button>
@@ -1178,6 +1181,14 @@
           } catch (_) {}
         });
         menu.appendChild(tb);
+        if (window.isSecureContext && navigator.geolocation) {   // Standort: nur im sicheren Kontext, pro Browser, Standard aus
+          const lb = document.createElement('button');
+          lb.type = 'button';
+          lb.className = 'cv-model-item cv-model-think';
+          lb.textContent = (loadUi().loc ? '☑ ' : '☐ ') + t('locToggle');
+          lb.addEventListener('click', ev => { ev.stopPropagation(); closeModelMenu(); saveUi({ loc: !loadUi().loc }); });
+          menu.appendChild(lb);
+        }
       }
       const pr = panel.getBoundingClientRect(), mr = modelEl.getBoundingClientRect();
       menu.style.left = Math.max(4, mr.left - pr.left) + 'px';
@@ -1703,6 +1714,7 @@
         try { HOST.onAiActivity({ pending: !!pending, answered }); } catch (_) {}
       }
       renderChat();
+      exportBtn.hidden = !history.length;
       updateInfoTitle();
       refreshBusy();
       tickTimeout();
@@ -1982,11 +1994,13 @@
           pendingFiles.splice(pendingFiles.indexOf(f), 1);
         }
         renderAttach();
+        const geo = await currentLocation();
         // Job starten — kehrt sofort zurück; Nachricht und laufende Anfrage stehen dann im gemeinsamen Verlauf
         const res = errText ? null : await fetch(API + 'chat/message', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: text, app_url: appUrl(), ...(attachments.length ? { attachments } : {}),
+                                 ...(geo ? { location: geo } : {}),
                                  context: (() => { try { return currentViewContext(); } catch (_) { return null; } })() }),
         });
         if (res && !res.ok) {
@@ -2006,6 +2020,35 @@
       }
       refreshBusy();
       inputEl.focus();
+    });
+
+    // Standort des Browsers (nur Ollama, nur mit eingeschaltetem Schalter und Zustimmung des Browsers)
+    function currentLocation() {
+      if (!loadUi().loc || backendOf(currentModel) !== 'ollama' || !window.isSecureContext || !navigator.geolocation) {
+        return Promise.resolve(null);
+      }
+      return new Promise(resolve => {
+        navigator.geolocation.getCurrentPosition(
+          p => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude,
+                         accuracy: p.coords.accuracy, timestamp: p.timestamp }),
+          () => resolve(null), { timeout: 5000, maximumAge: 300000 });
+      });
+    }
+
+    // Export: Gespräch als Markdown-Datei
+    const exportBtn = panel.querySelector('#cv-chat-export');
+    exportBtn.addEventListener('click', async () => {
+      try {
+        const res = await fetch(API + 'chat/export', { cache: 'no-store' });
+        if (!res.ok) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await res.blob());
+        a.download = (/filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '') || [])[1] || 'chat.md';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      } catch (_) {}
     });
 
     // Anhänge: 📎 (nur wenn der Dienst features.attach meldet), Drag & Drop auf das Eingabefeld

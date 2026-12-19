@@ -20,7 +20,8 @@ Claude-Pfad bleibt unverändert in `main.py`, `_run_ollama` steht daneben). Offe
 CV-App und Kanban (andere Repos). Phase 2 (Live) ebenfalls umgesetzt: NDJSON-Stream → `pending.steps`/`partial`,
 Zeitleiste, Denkmodus, Unfinished-Box, Erneut/Fortsetzen. Phase 3 (Dateien) umgesetzt: `rich_output`, SVG als
 `<img>`, Workspace-Links mit `/api/chat/file`, Session-Ordner je Gespräch, Uploads (`/api/chat/upload`),
-Bildvorschau und Overlay. Phase 4 folgt (Abschnitt 6).
+Bildvorschau und Overlay. Phase 4 umgesetzt: Standort, Session-Archiv-API, Markdown-Export, Einrichtungsanleitung
+(`ollama-setup.md`, inkl. Kanban-Upstream). Das Archiv hat im Widget keine Oberfläche (Einstellungsseiten der Apps).
 
 ---
 

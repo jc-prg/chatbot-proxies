@@ -111,7 +111,7 @@ def build_history(history: list[dict], max_messages: int = HISTORY_MAX_MESSAGES,
 
 def run_payload(prompt: str, systemprompt: str, model: str, history: list[dict], cfg: dict,
                 session_title: Optional[str] = None, think: bool = False, session_id: Optional[str] = None,
-                attachments: Optional[list] = None) -> dict:
+                attachments: Optional[list] = None, location: Optional[dict] = None) -> dict:
     payload = {"prompt": prompt, "systemprompt": systemprompt, "model": model, "history": history,
                "stream": True, "timeout": cfg.get("timeout", 300),
                "tools": bool(cfg.get("tools", True)), "skills": bool(cfg.get("skills", True)),
@@ -121,6 +121,8 @@ def run_payload(prompt: str, systemprompt: str, model: str, history: list[dict],
         payload["session_id"] = session_id
     if attachments:
         payload["attachments"] = attachments
+    if location:
+        payload["location"] = location
     if mcp_key():
         payload["mcp_key"] = mcp_key()
     if session_title:
@@ -325,3 +327,32 @@ async def upload_file(client_factory, url: str, name: str, body: bytes, session_
     if not isinstance(data, dict) or "path" not in data:
         raise OllamaError("invalid", str(data)[:200])
     return data
+
+
+SESSION_ID_RE = r"\d{8}-\d{6}-[a-z2-7]{10}"
+
+
+def clean_location(raw) -> Optional[dict]:
+    """Standort aus dem Browser (Geolocation): {latitude, longitude, accuracy?, timestamp?} oder None."""
+    if not isinstance(raw, dict):
+        return None
+
+    def num(key, lo, hi):
+        v = raw.get(key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+    lat, lon = num("latitude", -90, 90), num("longitude", -180, 180)
+    if lat is None or lon is None:
+        return None
+    out = {"latitude": round(lat, 5), "longitude": round(lon, 5)}
+    for key, hi in (("accuracy", 1e7), ("timestamp", 1e14)):
+        if (v := num(key, 0, hi)) is not None:
+            out[key] = v
+    return out
+
+
+async def sessions_call(client_factory, url: str, method: str, session_id: Optional[str] = None,
+                        body: Optional[dict] = None) -> dict:
+    """Session-Archiv des MCP-Schlüssels über den Proxy: GET /sessions, PATCH|DELETE /sessions/<id>."""
+    path = "/sessions" + (f"/{session_id}" if session_id else "")
+    return await _call(client_factory, url, method, path, 20, **({"json": body} if body is not None else {}))

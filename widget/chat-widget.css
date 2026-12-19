@@ -854,3 +854,4 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 #cv-chat-attach-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; background: var(--chat-surface); border-top: 1px solid var(--chat-border); }
 .cv-attach-chip { font-size: 12px; padding: 1px 6px; border-radius: 10px; background: var(--chat-surface-2); color: var(--chat-fg); }
 .cv-attach-chip button { border: 0; background: transparent; cursor: pointer; color: inherit; }
+#cv-chat-export[hidden] { display: none; }

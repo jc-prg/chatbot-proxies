@@ -75,7 +75,10 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   `CHATBOT_UPLOAD_MAX_BYTES`, default 20 MB — the apps' nginx / Express body limits must allow it) pass through to
   the proxy; `attachments` of `/api/chat/message` only `uploads/…` paths. Widget: ```` ```svg ```` blocks as
   `<img data:>`, `[x](workspace:path)` → `a.cv-ws-link` chip + image thumb (blob via `chat/file`), overlay, 📎 +
-  drag & drop (`features.attach`), generated images as chips. Not yet: phase 4 (location, archive, export); the
+  drag & drop (`features.attach`), generated images as chips. Phase 4: `location` of `/api/chat/message` (checked by `clean_location()`, only to the proxy,
+  never logged; widget switch in the model menu, `<prefix>_ui.loc`, secure context only), `GET/PATCH/DELETE
+  /api/chat/sessions[/id]` (archive pass-through), `GET /api/chat/export` (Markdown; header button `#cv-chat-export`).
+  Setup steps incl. the Kanban upstream: `docs/ollama-setup.md`. Open: the
   apps' settings pages (other repos) still need the Ollama section. Tests: `service/tests/test_ollama_backend.py`.
 - **Shared conversation** (`chat_state`, memory only): history, session id, running request and token usage live in
   the service — every browser shows the same chat. Widget syncs via `GET /api/chat/history?rev=N` (2 s while a
