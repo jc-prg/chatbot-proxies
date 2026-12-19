@@ -1,17 +1,17 @@
-# Konzept: Ollama-Proxy (mcp.sicher) als zweites Backend des Chatbots
+# Konzept: Ollama-Proxy (mit MCP-Server) als zweites Backend des Chatbots
 
 ## Ausgangslage
 
 Der Chatbot spricht heute nur mit dem lokalen Claude-Proxy (Unix-Socket → `claude --print`). Auf einem anderen
-Server im LAN läuft der Ollama-Proxy aus `../mcp.sicher/proxy` (Port 8098, `POST /run`, Tool-Loop über den
-mcp.sicher-MCP-Server: Workspace, Web, Code-Sandbox, Skills, Bildgenerierung, Vision, Session-Ordner, Streaming).
+Server im LAN läuft der Ollama-Proxy aus dem Ollama-Proxy-Projekt (Port 8098, `POST /run`, Tool-Loop über den
+MCP-Server: Workspace, Web, Code-Sandbox, Skills, Bildgenerierung, Vision, Session-Ordner, Streaming).
 Sein Testclient (`proxy/static/client.html`) zeigt, was dieser Proxy kann. Das Ziel: Der Chatbot kann zusätzlich
 Ollama nutzen, und wenn Ollama aktiv ist, zeigt das Widget den größeren Funktionsumfang. Vorbild ist der
 Testclient, aber im Look des Widgets und an das gemeinsame Gespräch angepasst.
 
 **Entschieden:** (1) Beide Backends sind gleichzeitig konfiguriert, die Auswahl erfolgt im Widget über die
 Modellwahl; ein Backendwechsel startet ein neues Gespräch. (2) App-Daten (Kanban) erreicht Ollama über einen
-**Upstream-MCP-Server in mcp.sicher** (Tools `kanban__*`); am Ollama-Proxy ändert sich dafür nichts.
+**Upstream-MCP-Server im MCP-Server** (Tools `kanban__*`); am Ollama-Proxy ändert sich dafür nichts.
 
 Stand: 2026-12-19 – Phase 1 (Basis) im Chatbot-Repo umgesetzt: `service/backends/ollama.py` (Client, Verlauf,
 Payload), Config `ollama`, `/api/chat/models`, Modellwechsel mit Backend-Prüfung, Diagnose-Stufen,
@@ -31,20 +31,20 @@ Bildvorschau und Overlay. Phase 4 umgesetzt: Standort, Session-Archiv-API, Markd
 |---|---|---|---|
 | Transport | Unix-Socket oder http, ohne Auth | http(s) im LAN, `X-API-Key: PROXY_API_KEY` | Neuer Client in `service/`, Schlüssel nur aus env `OLLAMA_PROXY_KEY` (nie in config.json, nie zum Browser) |
 | Gesprächszustand | serverseitig in Claude (`claude_session_id` → `--resume`), System-Prompt nur beim 1. Aufruf | zustandslos: Client sendet `history` (max. 100 Nachr./200k Zeichen) + `systemprompt` **bei jedem** Aufruf | Service baut `history` aus `chat_state.history` (user/assistant, Fehler weglassen) und hängt wie der Testclient `[Tools used in this turn: …]` an Assistant-Einträge an (aus `information.tool_calls`) |
-| Zugriffskontrolle | System-Prompt + `--tools ""` + MCP-Key der App | Guard-Prompt des Proxys + **Rechte des mcp.sicher-Zugangsschlüssels** | Pro App ein eigener mcp.sicher-Schlüssel (env `OLLAMA_MCP_KEY`, per `mcp_key` gesendet) mit minimalen Rechten |
-| App-Daten | Kanban-MCP per `mcp_config` pro Anfrage (Kanban: dynamischer Key, CV-App: `KANBAN_MCP_KEY`) | nur der mcp.sicher-Server; Fremdserver als Upstream (`<server>__<tool>`) mit gespeicherten Zugangsdaten | Kanban im mcp.sicher-Admin als Upstream mit eigenem, eingeschränktem Kanban-Schlüssel eintragen und dem App-Schlüssel das Recht `mcp_servers` geben. Der per Header gesendete Kanban-Key spielt für Ollama keine Rolle. |
-| CV-App-Daten | Shell + `api_client.py` + KI-Skills im Workdir (`provision`) | keine Shell. Skills kommen aus `.claude/skills` im Key-Root auf dem mcp.sicher-Host (für Datei-Tools gesperrt, nicht per `write_file` provisionierbar) | Für Ollama vorerst **kein** Zugriff auf die CV-App-REST-API (es gibt dafür keinen MCP-Server). Kandidat für später: ein CV-App-MCP-Server, dann als Upstream. Skills bei Bedarf manuell bzw. per Skript auf dem mcp.sicher-Host ablegen. |
+| Zugriffskontrolle | System-Prompt + `--tools ""` + MCP-Key der App | Guard-Prompt des Proxys + **Rechte des MCP-Zugangsschlüssels** | Pro App ein eigener MCP-Schlüssel (env `OLLAMA_MCP_KEY`, per `mcp_key` gesendet) mit minimalen Rechten |
+| App-Daten | Kanban-MCP per `mcp_config` pro Anfrage (Kanban: dynamischer Key, CV-App: `KANBAN_MCP_KEY`) | nur der MCP-Server; Fremdserver als Upstream (`<server>__<tool>`) mit gespeicherten Zugangsdaten | Kanban im MCP-Server-Admin als Upstream mit eigenem, eingeschränktem Kanban-Schlüssel eintragen und dem App-Schlüssel das Recht `mcp_servers` geben. Der per Header gesendete Kanban-Key spielt für Ollama keine Rolle. |
+| CV-App-Daten | Shell + `api_client.py` + KI-Skills im Workdir (`provision`) | keine Shell. Skills kommen aus `.claude/skills` im Key-Root auf dem MCP-Server-Host (für Datei-Tools gesperrt, nicht per `write_file` provisionierbar) | Für Ollama vorerst **kein** Zugriff auf die CV-App-REST-API (es gibt dafür keinen MCP-Server). Kandidat für später: ein CV-App-MCP-Server, dann als Upstream. Skills bei Bedarf manuell bzw. per Skript auf dem MCP-Server-Host ablegen. |
 | System-Prompt | `profiles/<app>/system_prompt.md` (CV-App: Shell, Workdir, api_client) | Guard-Prompt hat Vorrang, der eigene Prompt landet in `<n8n_systemprompt>` | Je Profil eine zweite Datei `system_prompt.ollama.md` (ohne Shell-/Workdir-Anweisungen, mit App-URL, Kontextzeile und Kanban-Tools) |
 | Modelle | `sonnet`/`opus` (fest, `ALLOWED_MODELS`) | `GET /models` mit `tools`/`vision`-Flags, `ALLOWED_MODELS` am Proxy | Service liefert eine gemeinsame Modellliste `[{id, backend, label, tools, vision}]`; Ollama-Modelle ohne Tool-Support ausblenden oder markieren |
 | Laufzeit | `timeout` 90–600 s | 30–900 s für den ganzen Tool-Loop; `MAX_CONCURRENT` (Standard 1) → 429 `busy` (geteilt mit n8n!) | Timeout je Backend; 429 als eigene Meldung „Ollama ist gerade belegt“ |
 | Fortschritt | keiner (Polling auf Ergebnis) | NDJSON-Stream: `start`/`call`/`thinking`/`content`/`tool_call`/`tool_result`/`note`/`final`/`error`; Verbindungsabbruch = Abbruch | Service liest den Stream und legt Schritte in `chat_state.pending.steps` ab; die Widgets bekommen sie über das bestehende `rev`-Polling (siehe 3.2) |
 | Ergebnis | `response` + `raw.usage` + Kosten | `answer` (oder JSON) + `information` (Tokens, Zeiten, tool_calls, thinking, request_not_finished, images, session, link_check) | Ollama-Ergebnis auf `meta` des Verlaufseintrags abbilden: Tokens in/out, Token/s, Tool-Aufrufe, unfinished, Bilder, Session. Kosten entfallen. |
 | Abbruch | Task-Cancel → httpx schließt | Stream-Abbruch gibt den Ollama-Slot frei | gleiches Muster (`cancel_job` / `_chat_reset`) |
-| Diagnose | Stufen container/proxy/claude/mcp | `GET /health?deep=1` (Ollama + MCP), `/models/check`, `/mcp/tools` | Stufen für Ollama: container / ollama-proxy / ollama+modell / mcp.sicher (Tools, Dateimodi, Skills) |
+| Diagnose | Stufen container/proxy/claude/mcp | `GET /health?deep=1` (Ollama + MCP), `/models/check`, `/mcp/tools` | Stufen für Ollama: container / ollama-proxy / ollama+modell / MCP-Server (Tools, Dateimodi, Skills) |
 | Dateien/Bilder | keine | `rich_output`: SVG-Blöcke, `[name](workspace:pfad)`-Links, `GET /file`, `POST /upload`, `attachments`, Vision, `generate_image` | Der Service reicht `/file` und `/upload` durch (die Schlüssel bleiben im Service); das Widget rendert SVG sicher als `<img>`, Workspace-Links werden zu Download-Chips mit Vorschau |
-| Ablage | keine | Session-Ordner (`file_mode: session`, TTL 1–30 Tage, Transcript, Archiv) | **Ein mcp.sicher-Session-Ordner je gemeinsamem Gespräch**; „Neu“ startet einen neuen Ordner |
+| Ablage | keine | Session-Ordner (`file_mode: session`, TTL 1–30 Tage, Transcript, Archiv) | **Ein Session-Ordner je gemeinsamem Gespräch**; „Neu“ startet einen neuen Ordner |
 
-Wichtig: Der Ollama-Proxy darf an seiner `/run`-API nur optionale Felder ergänzen (Regel in mcp.sicher). Das
+Wichtig: Der Ollama-Proxy darf an seiner `/run`-API nur optionale Felder ergänzen (Regel im Ollama-Proxy-Projekt). Das
 Konzept braucht **keine** Proxy-Änderung. Optional und nur kosmetisch: Den Guard-Prompt neutral formulieren
 („automated interface“ statt „n8n workflow“), z. B. über `GUARD_PROMPT_FILE` des Proxys.
 
@@ -55,7 +55,7 @@ Konzept braucht **keine** Proxy-Änderung. Optional und nur kosmetisch: Den Guar
 ```
 Browser (Widget) → App (/api/chat/*, Login der App) → Chatbot-Service ─┬─ Unix-Socket → Claude-Proxy → claude --print
                                                                         └─ http(s) LAN  → Ollama-Proxy :8098 ─┬→ Ollama
-                                                                           X-API-Key, mcp_key                  └→ mcp.sicher-MCP ─┬→ Workspace/Web/Code
+                                                                           X-API-Key, mcp_key                  └→ MCP-Server ─┬→ Workspace/Web/Code
                                                                                                                                    └→ Upstream kanban__*
 ```
 
@@ -102,12 +102,12 @@ Payload ohne `mcp_key` und `location`.
   `key_set: true/false`.
 - Datei-Endpunkte des Service (`GET /api/chat/file`, `POST /api/chat/upload`) laufen hinter dem App-Login, prüfen
   den Pfad (relativ, kein `..`) und leiten mit Content-Disposition `attachment` + `nosniff` weiter, wie der Proxy
-  selbst. Die eigentliche Rechteprüfung leistet der mcp.sicher-Key.
+  selbst. Die eigentliche Rechteprüfung leistet der MCP-Key.
 - SVG wird nur als `<img src="data:image/svg+xml…">` angezeigt (keine Skripte, keine externen Loads), so wie im
   Testclient.
 - Transport im LAN: Der Proxy-Key reist im Header. Empfehlung: TLS-Reverse-Proxy (vorhanden: `../proxy.sicher`)
   oder ein privates Netz; der Diagnosehinweis nennt das, wenn die URL `http://` und nicht lokal ist.
-- Die Rechte des mcp.sicher-Schlüssels sind die eigentliche Grenze (Prompt-Injection). Empfehlung je App:
+- Die Rechte des MCP-Schlüssels sind die eigentliche Grenze (Prompt-Injection). Empfehlung je App:
   Kanban-Schlüssel mit `read_write` in eigenem `subdir`, Web-Tools mit Allow-Liste nach Bedarf, `run_code` ohne
   Netz/Workspace-Grant, `mcp_servers` nur mit dem eingeschränkten Kanban-Upstream.
 
@@ -170,7 +170,7 @@ CV-App: `Einstellungen › Zugangsdaten › Chat-Bot` (`cvapp/frontend/src/js/vi
 
 **Ollama (Server)**
 - aktiv (ja/nein); nur wenn aktiv, erscheinen Ollama-Modelle im Widget
-- Proxy-URL (`http(s)://host:8098`) + „Verbindung testen“ (Stufen Proxy / Ollama + Modell / mcp.sicher)
+- Proxy-URL (`http(s)://host:8098`) + „Verbindung testen“ (Stufen Proxy / Ollama + Modell / MCP-Server)
 - Schlüsselstatus (nur Anzeige): Proxy-Key gesetzt, MCP-Key gesetzt (Quelle env)
 - Standardmodell (Dropdown aus `/models`, markiert tools/vision) und optional eine Auswahl, welche Modelle das
   Widget anbietet
@@ -201,10 +201,10 @@ Einträgen aus 4.2 (außer Anhängen) und 4.3. Das Modell-Label bleibt als Kurza
 
 ---
 
-## 5. Einrichtung auf der mcp.sicher-Seite (ohne Code-Änderung)
+## 5. Einrichtung auf der MCP-Server-Seite (ohne Code-Änderung)
 1. Pro App einen Zugangsschlüssel anlegen (`scripts/create-key.sh chatbot-kanban read_write chatbot/kanban`), Rechte
    im Admin eingrenzen (Tools, URL-Allow-Liste, Dateimodus `session`, ggf. Skills).
-2. Kanban als „anderen MCP-Server“ eintragen: URL = Kanban-MCP vom mcp.sicher-Host aus erreichbar, Header
+2. Kanban als „anderen MCP-Server“ eintragen: URL = Kanban-MCP vom MCP-Server-Host aus erreichbar, Header
    `Authorization: Bearer ${KANBAN_UPSTREAM_KEY}` (Kanban-Schlüssel nur für die benötigten Boards/Karten).
    Danach dem App-Schlüssel `mcp_servers: [kanban]` geben.
 3. `CORS_ORIGINS` bleibt leer, weil der Service serverseitig zugreift.

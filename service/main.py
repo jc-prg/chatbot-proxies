@@ -82,7 +82,8 @@ WIDGET_DIR = Path(os.environ["CHATBOT_WIDGET_DIR"]) if os.environ.get("CHATBOT_W
 
 ALLOWED_MODELS = {"sonnet", "opus"}
 active_model   = os.environ.get("CLAUDE_MODEL", "sonnet")
-think_enabled  = False   # Ollama: Denkmodus (PUT /api/chat/think), gilt für alle Browser wie das Modell
+think_enabled  = True    # Ollama: Denkmodus (PUT /api/chat/think), Standard an; gilt für alle Browser wie das Modell
+no_think_models: set = set()   # Ollama-Modelle, die "think" ablehnen (der Proxy meldet das nicht vorab): ohne Denken laufen
 
 # MCP (Profil mit "mcp"): URL, unter der Claude (auf dem Host!) den MCP-Server der App erreicht,
 # und die URL, unter der dieser Container ihn für die Diagnose erreicht (Compose-Netz)
@@ -125,21 +126,24 @@ TEXTS = {
         "upload_too_large": "Die Datei ist größer als {mb} MB.",
         "ollama_url_invalid": "Ollama-URL muss mit http:// oder https:// beginnen",
         "ollama_timeout_range": "Ollama-Timeout muss zwischen {min} und {max} s liegen",
+        "ollama_rounds_range": "Tool-Budget (max. Tool-Runden) muss zwischen {min} und {max} liegen",
         "ollama_no_url": "Keine Ollama-Proxy-URL eingetragen (Einstellungen oder OLLAMA_PROXY_URL).",
         "ollama_unreachable": "Ollama-Proxy nicht erreichbar.",
         "ollama_timeout": "Ollama hat zu lange gebraucht (Timeout nach {s} s).",
         "ollama_auth": "Ollama-Proxy lehnt den Schlüssel ab (OLLAMA_PROXY_KEY prüfen).",
         "ollama_busy": "Ollama ist gerade belegt, bitte gleich noch einmal versuchen.",
         "ollama_error": "Ollama-Proxy: {detail}",
-        "c_ollama_proxy": "Ollama-Proxy", "c_ollama_model": "Ollama + Modell", "c_ollama_mcp": "mcp.sicher",
+        "c_ollama_proxy": "Ollama-Proxy", "c_ollama_model": "Ollama + Modell", "c_ollama_mcp": "Ollama-MCP-Server",
         "ollama_proxy_ok": "erreichbar ({url})",
         "ollama_no_key": "OLLAMA_PROXY_KEY ist nicht gesetzt",
+        "claude_off": "Claude ist in den Einstellungen abgeschaltet.",
+        "one_backend": "Mindestens ein Backend muss aktiv sein (Ollama braucht URL und Aktivierung).",
         "ollama_model_ok": "{n} Modelle mit Werkzeugen, Ollama {version}",
         "ollama_model_bad": "Ollama meldet einen Fehler",
         "ollama_mcp_ok": "erreichbar",
         "ollama_mcp_no_key": "OLLAMA_MCP_KEY nicht gesetzt — Ollama läuft ohne Werkzeuge der App",
         "ollama_failed": "Der Ollama-Proxy ist nicht in Ordnung.",
-        "ollama_hint": "Läuft der Ollama-Proxy (`../mcp.sicher/proxy`) und stimmt die URL?\n"
+        "ollama_hint": "Läuft der Ollama-Proxy und stimmt die URL?\n"
                        "- `OLLAMA_PROXY_KEY` muss dem PROXY_API_KEY des Proxys entsprechen",
         "ollama_tls_hint": "Der Schlüssel geht unverschlüsselt über {url}: besser TLS-Reverse-Proxy oder privates Netz.",
         "job_not_found": "Job nicht gefunden",
@@ -216,21 +220,24 @@ TEXTS = {
         "upload_too_large": "The file is larger than {mb} MB.",
         "ollama_url_invalid": "Ollama URL must start with http:// or https://",
         "ollama_timeout_range": "Ollama timeout must be between {min} and {max} s",
+        "ollama_rounds_range": "Tool budget (max tool rounds) must be between {min} and {max}",
         "ollama_no_url": "No Ollama proxy URL set (settings or OLLAMA_PROXY_URL).",
         "ollama_unreachable": "Ollama proxy not reachable.",
         "ollama_timeout": "Ollama took too long (timeout after {s} s).",
         "ollama_auth": "The Ollama proxy rejects the key (check OLLAMA_PROXY_KEY).",
         "ollama_busy": "Ollama is busy right now, please try again in a moment.",
         "ollama_error": "Ollama proxy: {detail}",
-        "c_ollama_proxy": "Ollama proxy", "c_ollama_model": "Ollama + model", "c_ollama_mcp": "mcp.sicher",
+        "c_ollama_proxy": "Ollama proxy", "c_ollama_model": "Ollama + model", "c_ollama_mcp": "Ollama-MCP-Server",
         "ollama_proxy_ok": "reachable ({url})",
         "ollama_no_key": "OLLAMA_PROXY_KEY is not set",
+        "claude_off": "Claude is switched off in the settings.",
+        "one_backend": "At least one backend must stay active (Ollama needs a URL and to be enabled).",
         "ollama_model_ok": "{n} models with tools, Ollama {version}",
         "ollama_model_bad": "Ollama reports an error",
         "ollama_mcp_ok": "reachable",
         "ollama_mcp_no_key": "OLLAMA_MCP_KEY not set — Ollama runs without the app's tools",
         "ollama_failed": "The Ollama proxy is not healthy.",
-        "ollama_hint": "Is the Ollama proxy (`../mcp.sicher/proxy`) running and the URL correct?\n"
+        "ollama_hint": "Is the Ollama proxy running and the URL correct?\n"
                        "- `OLLAMA_PROXY_KEY` must equal the proxy's PROXY_API_KEY",
         "ollama_tls_hint": "The key travels unencrypted over {url}: prefer a TLS reverse proxy or a private network.",
         "job_not_found": "Job not found",
@@ -323,16 +330,32 @@ _prompt_cache: dict = {}   # (proxy, app_url) -> (ts, values)
 # mcp_url (nur Profile mit mcp): leer = CHATBOT_MCP_URL
 TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 180, 90, 600
 
-config: dict = {"enabled": True, "proxy": "", "timeout": TIMEOUT_DEFAULT}
+config: dict = {"enabled": True, "claude_enabled": True, "proxy": "", "timeout": TIMEOUT_DEFAULT}
 if MCP_PROFILE:
     config["mcp_url"] = ""
 
-# Ollama (zweites Backend, Ollama-Proxy aus mcp.sicher): nur ohne Schlüssel hier — OLLAMA_PROXY_KEY / OLLAMA_MCP_KEY
+# Ollama (zweites Backend, Ollama-Proxy): nur ohne Schlüssel hier — OLLAMA_PROXY_KEY / OLLAMA_MCP_KEY
 # kommen aus der Umgebung. url leer = OLLAMA_PROXY_URL; model leer = Standardmodell des Proxys.
 OLLAMA_URL_DEFAULT = os.environ.get("OLLAMA_PROXY_URL", "").strip()
-OLLAMA_TIMEOUT_DEFAULT, OLLAMA_TIMEOUT_MIN, OLLAMA_TIMEOUT_MAX = 300, 30, 900
+OLLAMA_TIMEOUT_MIN, OLLAMA_TIMEOUT_MAX = 30, 900
+OLLAMA_ROUNDS_MIN, OLLAMA_ROUNDS_MAX = 1, 100
+
+
+def _env_int(name: str, lo: int, hi: int, default=None):
+    """Ganzzahl aus der Umgebung (.env), auf lo..hi begrenzt; leer/ungültig → default."""
+    try:
+        return max(lo, min(hi, int(os.environ.get(name, "").strip())))
+    except ValueError:
+        return default
+
+
+# .env: OLLAMA_TIMEOUT (s, ganzer Tool-Loop; Standard 300) und OLLAMA_MAX_TOOL_ROUNDS (Tool-Budget; leer = Standard des
+# Proxys). Wert aus den Einstellungen (config["ollama"]) hat Vorrang; leer dort = .env
+OLLAMA_TIMEOUT_DEFAULT = _env_int("OLLAMA_TIMEOUT", OLLAMA_TIMEOUT_MIN, OLLAMA_TIMEOUT_MAX, 300)
+OLLAMA_ROUNDS_DEFAULT = _env_int("OLLAMA_MAX_TOOL_ROUNDS", OLLAMA_ROUNDS_MIN, OLLAMA_ROUNDS_MAX)
 OLLAMA_CFG_DEFAULT = {"enabled": False, "url": "", "model": "", "models_allowed": [],
-                      "timeout": OLLAMA_TIMEOUT_DEFAULT, "tools": True, "skills": True, "file_mode": "session"}
+                      "timeout": None, "max_tool_rounds": None, "tools": True, "skills": True,
+                      "file_mode": "session"}
 config["ollama"] = dict(OLLAMA_CFG_DEFAULT)
 _ollama_prompt_file = PROFILE_DIR / ((PROFILE.get("backends") or {}).get("ollama", {}).get("system_prompt")
                                      or "system_prompt.ollama.md")
@@ -350,6 +373,7 @@ def _load_config():
     try:
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         config["enabled"] = bool(data.get("enabled", True))
+        config["claude_enabled"] = bool(data.get("claude_enabled", True))
         config["proxy"]   = str(data.get("proxy") or "").strip()
         config["timeout"] = _clamp_timeout(data.get("timeout", TIMEOUT_DEFAULT))
         if MCP_PROFILE:
@@ -362,7 +386,9 @@ def _load_config():
             "model": str(o.get("model") or "").strip()[:100],
             "models_allowed": [str(m)[:100] for m in (o.get("models_allowed") or []) if m][:50]
                               if isinstance(o.get("models_allowed"), list) else [],
-            "timeout": max(OLLAMA_TIMEOUT_MIN, min(OLLAMA_TIMEOUT_MAX, int(o.get("timeout") or OLLAMA_TIMEOUT_DEFAULT))),
+            "timeout": max(OLLAMA_TIMEOUT_MIN, min(OLLAMA_TIMEOUT_MAX, int(o["timeout"]))) if o.get("timeout") else None,
+            "max_tool_rounds": max(OLLAMA_ROUNDS_MIN, min(OLLAMA_ROUNDS_MAX, int(o["max_tool_rounds"])))
+                               if o.get("max_tool_rounds") else None,
             "tools": bool(o.get("tools", True)),
             "skills": bool(o.get("skills", True)),
             "file_mode": "directory" if o.get("file_mode") == "directory" else "session",
@@ -420,12 +446,38 @@ def _ollama_client(url: str, timeout: float) -> httpx.AsyncClient:
     return ollama_backend.make_client(url, timeout)
 
 
+def _ollama_cfg() -> dict:
+    """config["ollama"] mit den wirksamen Werten: Einstellung, sonst .env (OLLAMA_TIMEOUT / OLLAMA_MAX_TOOL_ROUNDS)."""
+    c = dict(config["ollama"])
+    c["timeout"] = c["timeout"] or OLLAMA_TIMEOUT_DEFAULT
+    c["max_tool_rounds"] = c["max_tool_rounds"] or OLLAMA_ROUNDS_DEFAULT
+    return c
+
+
 def _ollama_url() -> str:
     return config["ollama"]["url"] or OLLAMA_URL_DEFAULT
 
 
 def _ollama_active() -> bool:
     return bool(config["ollama"]["enabled"] and _ollama_url())
+
+
+async def _ensure_model() -> None:
+    """Ist das aktive Modell eines abgeschalteten Backends, auf ein Modell des anderen wechseln."""
+    global active_model
+    if _backend_of(active_model) == "claude" and not config.get("claude_enabled", True) and _ollama_active():
+        try:
+            models = await _ollama_models()
+        except ollama_backend.OllamaError:
+            return
+        want = config["ollama"]["model"]
+        pick = next((m["id"] for m in models if m["id"] == want), models[0]["id"] if models else None)
+        if pick:
+            active_model = "ollama:" + pick
+
+
+def _model_name(model: str) -> str:
+    return model[len("ollama:"):] if str(model).startswith("ollama:") else str(model)
 
 
 def _backend_of(model: str) -> str:
@@ -717,6 +769,7 @@ def _chat_out() -> dict:
         "timeout_s":  SESSION_TIMEOUT,
         "model":      active_model,
         "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": think_enabled,
+                       "think_ok": _model_name(active_model) not in no_think_models,
                        "attach": _backend_of(active_model) == "ollama" and bool(config["ollama"]["tools"])},
     }
 
@@ -1023,7 +1076,7 @@ async def _run_claude(job_id: str, message: str, session: dict, session_id: str,
 async def _run_ollama(job_id: str, message: str, session: dict, session_id: str, context_line: str = "",
                       attachments: Optional[list] = None, location: Optional[dict] = None):
     """Anfrage an den Ollama-Proxy (zustandslos: Verlauf + Systemprompt bei jedem Aufruf)."""
-    ocfg = config["ollama"]
+    ocfg = _ollama_cfg()
     model = active_model[len("ollama:"):] if active_model.startswith("ollama:") else active_model
     log_entry: dict = {"job_id": job_id, "session_id": session_id, "ts": time.time(), "backend": "ollama",
                        "model": model, "request_message": message, "request_context": context_line or None,
@@ -1050,7 +1103,7 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
         payload = ollama_backend.run_payload(
             f"{context_line}\n\n{message}" if context_line else message,
             await _render_ollama_prompt(session.get("app_url", "")), model, history, ocfg,
-            f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=think_enabled,
+            f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=think_enabled and model not in no_think_models,
             session_id=(chat_state["ollama_session"] or {}).get("id"), attachments=attachments,
             location=location)
         log_entry["request"] = ollama_backend.loggable(payload)
@@ -1070,7 +1123,17 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
                 last_bump = now
                 chat_state["rev"] += 1
 
-        data = await ollama_backend.run_stream(_ollama_client, _ollama_url(), payload, on_event)
+        try:
+            data = await ollama_backend.run_stream(_ollama_client, _ollama_url(), payload, on_event)
+        except ollama_backend.OllamaError as e:
+            # Modell kann nicht denken: merken und einmal ohne Denkmodus wiederholen
+            if not (payload.get("think") and e.kind == "http" and "think" in e.detail.lower()):
+                raise
+            no_think_models.add(model)
+            payload["think"] = False
+            rec = ollama_backend.StepRecorder()
+            log_entry["request"] = ollama_backend.loggable(payload)
+            data = await ollama_backend.run_stream(_ollama_client, _ollama_url(), payload, on_event)
         info = data.get("information") if isinstance(data.get("information"), dict) else (
             data.get("_information") if isinstance(data.get("_information"), dict) else {})
         text = ollama_backend.answer_text(data)
@@ -1084,7 +1147,7 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
             meta["images"] = info["images"]
         if rec.steps:
             meta["steps"] = rec.compact()
-        if think_enabled and info.get("thinking"):
+        if payload.get("think") and info.get("thinking"):
             meta["thinking"] = str(info["thinking"])[:20_000]
         tokens = (info.get("tokens") or {}).get("total")
         jobs[job_id].update(status="done", response=text, total_tokens=tokens or None, meta=meta)
@@ -1168,11 +1231,13 @@ async def set_model(req: ModelRequest):
         try:
             known = [m["id"] for m in await _ollama_models()]
         except ollama_backend.OllamaError as e:
-            raise HTTPException(status_code=502, detail=_ollama_error_text(e, config["ollama"]["timeout"]))
+            raise HTTPException(status_code=502, detail=_ollama_error_text(e, _ollama_cfg()["timeout"]))
         if req.model[len("ollama:"):] not in known:
             raise HTTPException(status_code=400, detail=_t("unknown_model", model=req.model))
     elif req.model not in ALLOWED_MODELS:
         raise HTTPException(status_code=400, detail=_t("unknown_model", model=req.model))
+    elif not config.get("claude_enabled", True) and _ollama_active():
+        raise HTTPException(status_code=400, detail=_t("claude_off"))
     if _backend_of(req.model) != _backend_of(active_model) and chat_state["history"]:
         raise HTTPException(status_code=409, detail=_t("backend_switch"))
     active_model = req.model
@@ -1194,7 +1259,9 @@ async def set_think(req: ThinkRequest):
 @app.get("/api/chat/models")
 async def get_models(fresh: bool = False):
     """Alle wählbaren Modelle: Claude immer, Ollama nur wenn aktiv und erreichbar (sonst `ollama_error`)."""
-    models = [{"id": m, "backend": "claude", "label": m, "tools": True, "vision": True} for m in sorted(ALLOWED_MODELS)]
+    await _ensure_model()
+    models = [{"id": m, "backend": "claude", "label": m, "tools": True, "vision": True} for m in sorted(ALLOWED_MODELS)] \
+        if config.get("claude_enabled", True) else []
     out = {"current": active_model, "models": models, "ollama": _ollama_active(), "ollama_error": None}
     if _ollama_active():
         try:
@@ -1202,12 +1269,13 @@ async def get_models(fresh: bool = False):
                 models.append({"id": "ollama:" + m["id"], "backend": "ollama", "label": m["label"],
                                "tools": m["tools"], "vision": m["vision"]})
         except ollama_backend.OllamaError as e:
-            out["ollama_error"] = _ollama_error_text(e, config["ollama"]["timeout"])
+            out["ollama_error"] = _ollama_error_text(e, _ollama_cfg()["timeout"])
     return out
 
 
 class ConfigRequest(BaseModel):
     enabled: Optional[bool] = None
+    claude_enabled: Optional[bool] = None
     proxy: Optional[str] = None
     timeout: Optional[int] = None
     mcp_url: Optional[str] = None
@@ -1221,7 +1289,10 @@ def _config_out() -> dict:
            # nur ob Schlüssel da sind, nie ihr Wert
            "ollama_default_url": OLLAMA_URL_DEFAULT, "ollama_key_set": bool(ollama_backend.proxy_key()),
            "ollama_mcp_key_set": bool(ollama_backend.mcp_key()), "ollama_available": bool(OLLAMA_PROMPT_TEMPLATE),
-           "ollama_timeout_min": OLLAMA_TIMEOUT_MIN, "ollama_timeout_max": OLLAMA_TIMEOUT_MAX}
+           "ollama_timeout_min": OLLAMA_TIMEOUT_MIN, "ollama_timeout_max": OLLAMA_TIMEOUT_MAX,
+           "ollama_timeout_default": OLLAMA_TIMEOUT_DEFAULT, "ollama_rounds_default": OLLAMA_ROUNDS_DEFAULT,
+           "ollama_rounds_min": OLLAMA_ROUNDS_MIN, "ollama_rounds_max": OLLAMA_ROUNDS_MAX,
+           "ollama_effective": {k: _ollama_cfg()[k] for k in ("timeout", "max_tool_rounds")}}
     if MCP_PROFILE:
         out["default_mcp_url"] = MCP_URL_DEFAULT
     return out
@@ -1237,15 +1308,19 @@ def _apply_ollama_config(patch: dict) -> None:
     new = dict(config["ollama"])
     if "url" in patch:
         new["url"] = _validate_ollama_url(str(patch["url"] or ""))
-    if "timeout" in patch:
-        try:
-            t = int(patch["timeout"])
-        except (TypeError, ValueError):
-            t = -1
-        if not OLLAMA_TIMEOUT_MIN <= t <= OLLAMA_TIMEOUT_MAX:
-            raise HTTPException(status_code=400, detail=_t("ollama_timeout_range", min=OLLAMA_TIMEOUT_MIN,
-                                                           max=OLLAMA_TIMEOUT_MAX))
-        new["timeout"] = t
+    for key, lo, hi, msg in (("timeout", OLLAMA_TIMEOUT_MIN, OLLAMA_TIMEOUT_MAX, "ollama_timeout_range"),
+                             ("max_tool_rounds", OLLAMA_ROUNDS_MIN, OLLAMA_ROUNDS_MAX, "ollama_rounds_range")):
+        if key in patch:
+            if patch[key] in (None, "", 0):   # leer = Wert aus der .env
+                new[key] = None
+                continue
+            try:
+                v = int(patch[key])
+            except (TypeError, ValueError):
+                v = -1
+            if not lo <= v <= hi:
+                raise HTTPException(status_code=400, detail=_t(msg, min=lo, max=hi))
+            new[key] = v
     for k in ("enabled", "tools", "skills"):
         if k in patch:
             new[k] = bool(patch[k])
@@ -1265,7 +1340,9 @@ def _apply_ollama_config(patch: dict) -> None:
 
 @app.put("/api/chat/config")
 async def set_config(req: ConfigRequest, x_api_key: Optional[str] = Header(default=None)):
+    global active_model
     _check_auth(x_api_key)
+    before = (config.get("claude_enabled", True), dict(config["ollama"]), active_model)
     if req.proxy is not None:
         config["proxy"] = _validate_proxy(req.proxy)
     if req.mcp_url is not None and MCP_PROFILE:
@@ -1276,8 +1353,14 @@ async def set_config(req: ConfigRequest, x_api_key: Optional[str] = Header(defau
         if not TIMEOUT_MIN <= req.timeout <= TIMEOUT_MAX:
             raise HTTPException(status_code=400, detail=_t("timeout_range", min=TIMEOUT_MIN, max=TIMEOUT_MAX))
         config["timeout"] = req.timeout
+    if req.claude_enabled is not None:
+        config["claude_enabled"] = req.claude_enabled
     if req.ollama is not None:
         _apply_ollama_config(req.ollama)
+    if not config.get("claude_enabled", True) and not _ollama_active():
+        config["claude_enabled"], config["ollama"], active_model = before   # mindestens ein Backend bleibt aktiv
+        raise HTTPException(status_code=400, detail=_t("one_backend"))
+    await _ensure_model()
     _save_config()
     if PROVISION_ENABLED and config["enabled"] and provision_state["proxy"] != config["proxy"]:
         provision_state["ok"] = False
@@ -1287,6 +1370,7 @@ async def set_config(req: ConfigRequest, x_api_key: Optional[str] = Header(defau
 
 class ProxyTestRequest(BaseModel):
     proxy: Optional[str] = None
+    claude_test: Optional[bool] = None   # Claude-Stufen auch bei abgeschaltetem Claude prüfen
     ollama_url: Optional[str] = None   # Ollama-Proxy mitprüfen (auch wenn noch nicht gespeichert)
 
 
@@ -1298,7 +1382,7 @@ async def test_proxy(req: ProxyTestRequest, x_api_key: Optional[str] = Header(de
     _remember_mcp_key(x_chat_mcp_key)
     proxy = _validate_proxy(req.proxy) if req.proxy is not None else config["proxy"]
     ollama_url = (_validate_ollama_url(req.ollama_url) or _ollama_url()) if req.ollama_url is not None else None
-    return await _diagnose(proxy, fresh=True, ollama_url=ollama_url)
+    return await _diagnose(proxy, fresh=True, ollama_url=ollama_url, proxy_test=req.proxy is not None and bool(req.claude_test))
 
 
 @app.get("/api/chat/system-prompt")
@@ -1414,9 +1498,13 @@ async def _check_ollama(url: str, fresh: bool = False) -> list:
     return checks
 
 
-async def _diagnose(proxy: str, fresh: bool = False, ollama_url: Optional[str] = None) -> dict:
+async def _diagnose(proxy: str, fresh: bool = False, ollama_url: Optional[str] = None, proxy_test: bool = False) -> dict:
     """Claude-Stufen plus (wenn Ollama aktiv bzw. eine URL zum Testen übergeben wurde) die Ollama-Stufen."""
-    result = await _diagnose_claude(proxy, fresh)
+    if config.get("claude_enabled", True) or proxy_test:
+        result = await _diagnose_claude(proxy, fresh)
+    else:   # Claude abgeschaltet: nur der Container, dann die Ollama-Stufen
+        result = {"ok": True, "version": VERSION, "target": "", "message": "", "hint": "", "checks": [
+            {"key": "container", "label": _t("c_container"), "ok": True, "detail": f"{_t('running')} (v{VERSION})"}]}
     url = ollama_url if ollama_url is not None else (_ollama_url() if config["ollama"]["enabled"] else None)
     if url is None:
         return result
@@ -1526,8 +1614,11 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
     if not req.message.strip():
         raise HTTPException(status_code=400, detail=_t("message_required"))
 
+    await _ensure_model()
     if _backend_of(active_model) == "ollama" and not _ollama_active():
         raise HTTPException(status_code=503, detail=_t("ollama_off"))
+    if _backend_of(active_model) == "claude" and not config.get("claude_enabled", True):
+        raise HTTPException(status_code=503, detail=_t("claude_off"))
     if chat_state["pending"]:
         raise HTTPException(status_code=409, detail=_t("busy"))
 
@@ -1543,7 +1634,12 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
     chat_state["session_id"] = session_id
     chat_state["last_active"] = time.time()
     chat_state["pending"] = {"job_id": job_id, "started": time.time()}
-    _chat_push({"role": "user", "text": req.message.strip()})
+    use_ollama = _backend_of(active_model) == "ollama"
+    attachments = ollama_backend.clean_attachments(req.attachments) if use_ollama else []
+    # Anhänge im Verlaufseintrag: das Widget zeigt sie als Links unter der Frage (in allen Browsern)
+    _chat_push({"role": "user", "text": req.message.strip(),
+                **({"attachments": [{"path": a["path"], "name": a.get("name") or a["path"].rsplit("/", 1)[-1]}
+                                    for a in attachments]} if attachments else {})})
     jobs[job_id] = {
         "status":       "pending",
         "response":     None,
@@ -1556,7 +1652,7 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
     if _backend_of(active_model) == "ollama":
         task = asyncio.create_task(_run_ollama(job_id, req.message.strip(), session, session_id,
                                                _context_line(req.context),
-                                               ollama_backend.clean_attachments(req.attachments),
+                                               attachments,
                                                ollama_backend.clean_location(req.location)))
     else:
         task = asyncio.create_task(_run_claude(job_id, req.message.strip(), session, session_id,

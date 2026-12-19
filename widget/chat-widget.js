@@ -49,7 +49,7 @@
       exportTitle: 'Gespräch als Markdown speichern', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
-      liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus',
+      liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
       retry: 'Erneut', proceed: 'Fortsetzen', proceedPrompt: 'Bitte fahre fort.',
@@ -62,7 +62,7 @@
       fsTitle: 'Schriftgröße {cur} % – klicken für {next} %, Rechtsklick: Größe wählen, Strg+Mausrad: stufenweise',
       resetFailed: 'Zurücksetzen fehlgeschlagen (Fehler {status}).', connError: 'Verbindungsfehler. Läuft der Chatbot-Service?',
       logEmpty: 'Noch keine Kommunikation protokolliert.', noData: '(keine Daten)',
-      lTime: 'Zeit', lModel: 'Modell', lDuration: 'Dauer', lTokens: 'Tokens', lSysPrompt: 'System-Prompt', yes: 'ja',
+      lTime: 'Zeit', lModel: 'Modell', lDuration: 'Dauer', lTokens: 'Tokens', lTps: 'Leistung', tokPerSec: 'Tokens/s', lSysPrompt: 'System-Prompt', yes: 'ja',
       lSessionIn: 'Session in', lSessionClaude: 'Session Claude', lNew: 'neu', lError: 'Fehler', lCli: 'CLI-Befehl',
       lRequest: 'Anfrage', lContext: 'Kontext (vor der Anfrage mitgeschickt)', lResponse: 'Antwort (formatiert)',
       lRaw: 'Raw Output (Claude JSON)', lRawOllama: 'Raw Output (Ollama JSON)', lTools: 'Tool-Aufrufe ({n})', confirmCancel: 'Aktuelle Anfrage wirklich abbrechen?', errStatus: 'Fehler {status}',
@@ -91,7 +91,7 @@
       exportTitle: 'Save conversation as Markdown', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
-      liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode',
+      liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
       retry: 'Retry', proceed: 'Continue', proceedPrompt: 'Please continue.',
@@ -104,7 +104,7 @@
       fsTitle: 'Font size {cur} % – click for {next} %, right-click: choose size, Ctrl+wheel: step by step',
       resetFailed: 'Reset failed (error {status}).', connError: 'Connection error. Is the chat bot service running?',
       logEmpty: 'Nothing logged yet.', noData: '(no data)',
-      lTime: 'Time', lModel: 'Model', lDuration: 'Duration', lTokens: 'Tokens', lSysPrompt: 'System prompt', yes: 'yes',
+      lTime: 'Time', lModel: 'Model', lDuration: 'Duration', lTokens: 'Tokens', lTps: 'Speed', tokPerSec: 'tokens/s', lSysPrompt: 'System prompt', yes: 'yes',
       lSessionIn: 'Session in', lSessionClaude: 'Claude session', lNew: 'new', lError: 'Error', lCli: 'CLI command',
       lRequest: 'Request', lContext: 'Context (sent before the request)', lResponse: 'Answer (formatted)',
       lRaw: 'Raw output (Claude JSON)', lRawOllama: 'Raw output (Ollama JSON)', lTools: 'Tool calls ({n})', confirmCancel: 'Really cancel the current request?', errStatus: 'Error {status}',
@@ -640,12 +640,18 @@
     }
   }
 
+  // Ollama-Modellname gekürzt auf den ersten Teil („qwen4_moe:35b-a3b“ → „qwen4_moe“); die volle Bezeichnung steht
+  // im Tooltip. Gibt es mehrere Varianten desselben Namens, bleibt das Tag dran, damit man sie unterscheiden kann.
+  function shortModel(modelId) {
+    const full = String(modelId).replace(/^ollama:/, '');
+    const [base, ...tag] = full.split(':');
+    const same = (modelList || []).filter(m => m.backend === 'ollama' && m.id.replace(/^ollama:/, '').split(':')[0] === base);
+    return same.length > 1 && tag.length ? full : base;
+  }
+
   function formatModelLabel(modelId) {
     if (!modelId || modelId === '(default)') return 'Claude';
-    if (String(modelId).startsWith('ollama:')) {
-      const known = (modelList || []).find(m => m.id === modelId);
-      return known ? known.label : modelId.slice(7);
-    }
+    if (String(modelId).startsWith('ollama:')) return shortModel(modelId);
     if (modelId === 'sonnet') return 'Claude Sonnet';
     if (modelId === 'opus')   return 'Claude Opus';
     // Fallback für vollständige IDs: "claude-opus-4-6" → "Claude Opus 4.6"
@@ -797,14 +803,15 @@
   function appendAnswerExtras(div, extra) {
     if (!extra) return;
     const steps = (extra.steps || []).filter(s => s.kind !== 'thinking');
-    if (steps.length) {
-      const d = document.createElement('details');
+    const stepsDetails = () => {
+      const d = document.createElement('details');   // eingeklappt
       d.className = 'cv-steps-details';
       d.innerHTML = `<summary>${escapeHtml(t('stepsTitle', { n: steps.length }))}</summary>`;
       d.appendChild(renderSteps(steps));
-      div.appendChild(d);
-    }
+      return d;
+    };
     if (extra.thinking) {
+      // Gedanken eingeklappt; die Schritte stehen darin unter dem Denktext, ebenfalls eingeklappt
       const d = document.createElement('details');
       d.className = 'cv-steps-details';
       d.innerHTML = `<summary>${escapeHtml(t('thinkingTitle'))}</summary>`;
@@ -812,7 +819,10 @@
       pre.className = 'cv-step-excerpt';
       pre.textContent = extra.thinking;
       d.appendChild(pre);
+      if (steps.length) d.appendChild(stepsDetails());
       div.appendChild(d);
+    } else if (steps.length) {
+      div.appendChild(stepsDetails());
     }
     if (extra.generated && extra.generated.length) {   // erzeugte Bilder, die die Antwort nicht selbst verlinkt
       const g = document.createElement('div');
@@ -890,6 +900,21 @@
     } else {
       div.textContent = text;
       div.appendChild(makeCopyBtn(text));
+      if (role === 'user' && extra && extra.attachments && extra.attachments.length) {
+        // hochgeladene Dokumente als Links unten in der Frage (Download über chat/file)
+        const bar = document.createElement('div');
+        bar.className = 'cv-user-files';
+        extra.attachments.forEach(a => {
+          const l = document.createElement('a');
+          l.href = '#';
+          l.className = 'cv-ws-link';
+          l.dataset.wsPath = encodeURIComponent(a.path).replace(/%2F/g, '/');
+          l.textContent = a.name || a.path.split('/').pop();
+          bar.appendChild(l);
+        });
+        wireWorkspaceContent(bar);
+        div.appendChild(bar);
+      }
       if (role === 'error' && extra && extra.actions) appendErrorActions(div);
     }
     container.appendChild(div);
@@ -1088,6 +1113,13 @@
 
     const backendOf = m => String(m).startsWith('ollama:') ? 'ollama' : 'claude';
 
+    // Label im Header: gekürzter Name, Tooltip = volle Bezeichnung (bei Ollama)
+    function refreshModelLabel() {
+      modelEl.textContent = formatModelLabel(currentModel);
+      modelEl.title = backendOf(currentModel) === 'ollama'
+        ? currentModel.slice(7) + ' – ' + t('modelClick') : t('modelClick');
+    }
+
     // Modellliste: nur wenn Ollama aktiv ist, wird aus dem Klick-Toggle sonnet/opus ein Menü (Claude + Ollama)
     function loadModels(fresh) {
       return fetch(API + 'chat/models' + (fresh ? '?fresh=1' : ''))
@@ -1096,23 +1128,30 @@
           if (!data) return;
           modelList = data.ollama ? data.models : null;
           modelOllamaError = data.ollama_error || '';
-          if (data.current) { currentModel = data.current; modelEl.textContent = formatModelLabel(currentModel); }
+          if (data.current) { currentModel = data.current; refreshModelLabel(); }
           updateModelHints();
         })
         .catch(() => {});
     }
     let modelOllamaError = '';
-    let thinkOn = false;
+    let thinkOn = true;
+    let thinkOk = true;
+    let prefsRestored = false;
     loadModels();
 
     // Anderer Browser hat das Modell gewechselt: Label nachziehen (applyState)
     syncModelFromState = d => {
       if (d.model && d.model !== currentModel) {
         currentModel = d.model;
-        modelEl.textContent = formatModelLabel(currentModel);
+        refreshModelLabel();
         updateModelHints();
       }
-      if (d.features) { thinkOn = !!d.features.think; setAttachEnabled(!!d.features.attach); }
+      if (d.features) {
+        thinkOn = !!d.features.think;
+        thinkOk = d.features.think_ok !== false;
+        setAttachEnabled(!!d.features.attach);
+      }
+      if (!prefsRestored && d.features) { prefsRestored = true; loadModels().then(() => restorePrefs(d)); }
       if (d.features && !!d.features.ollama !== !!modelList) loadModels();
     };
 
@@ -1123,7 +1162,7 @@
       switchTo: m => setModel(m, { quiet: true }),   // Hinweisbox zeigt den Wechsel selbst (✓)
     };
 
-    modelEl.title = t('modelClick');
+    refreshModelLabel();
     modelEl.addEventListener('click', e => {
       if (!modelList) { setModel(currentModel === 'sonnet' ? 'opus' : 'sonnet'); return; }
       e.stopPropagation();
@@ -1153,7 +1192,8 @@
           b.type = 'button';
           b.className = 'cv-model-item' + (m.id === currentModel ? ' active' : '');
           b.setAttribute('role', 'option');
-          b.textContent = m.label + (m.vision ? ' 👁' : '');
+          b.textContent = (m.backend === 'ollama' ? shortModel(m.id) : m.label) + (m.vision ? ' 👁' : '');
+          b.title = m.backend === 'ollama' ? m.id.slice(7) + (m.label && m.label !== m.id.slice(7) ? ' (' + m.label + ')' : '') : m.label;
           b.addEventListener('click', ev => { ev.stopPropagation(); closeModelMenu(); chooseModel(m.id); });
           menu.appendChild(b);
         });
@@ -1170,16 +1210,10 @@
         const tb = document.createElement('button');
         tb.type = 'button';
         tb.className = 'cv-model-item cv-model-think';
-        tb.textContent = (thinkOn ? '☑ ' : '☐ ') + t('thinkToggle');
-        tb.addEventListener('click', async ev => {
-          ev.stopPropagation();
-          closeModelMenu();
-          try {
-            const res = await fetch(API + 'chat/think', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                                                          body: JSON.stringify({ think: !thinkOn }) });
-            if (res.ok) thinkOn = (await res.json()).think;
-          } catch (_) {}
-        });
+        tb.textContent = (thinkOn && thinkOk ? '☑ ' : '☐ ') + t('thinkToggle');
+        tb.disabled = !thinkOk;   // das Modell hat Denken abgelehnt: nicht verfügbar
+        if (!thinkOk) tb.title = t('thinkUnavailable');
+        tb.addEventListener('click', ev => { ev.stopPropagation(); closeModelMenu(); setThink(!thinkOn); });
         menu.appendChild(tb);
         if (window.isSecureContext && navigator.geolocation) {   // Standort: nur im sicheren Kontext, pro Browser, Standard aus
           const lb = document.createElement('button');
@@ -1194,6 +1228,31 @@
       menu.style.left = Math.max(4, mr.left - pr.left) + 'px';
       menu.style.top = (mr.bottom - pr.top + 4) + 'px';
       panel.appendChild(menu);
+    }
+
+    // Denkmodus: gilt für das gemeinsame Gespräch (Dienst), die Wahl dieses Browsers wird gemerkt
+    async function setThink(on, { remember = true } = {}) {
+      try {
+        const res = await fetch(API + 'chat/think', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                                                      body: JSON.stringify({ think: on }) });
+        if (res.ok) { thinkOn = (await res.json()).think; if (remember) saveUi({ think: thinkOn }); }
+      } catch (_) {}
+    }
+
+    // Gemerkte Einstellungen dieses Browsers (Modell, Denkmodus) beim Start wieder anwenden. Das Modell nur, wenn
+    // dafür kein Backendwechsel mitten im Gespräch nötig ist; Denken: Standard an.
+    async function restorePrefs(d) {
+      const u = loadUi();
+      const wanted = u.model;
+      if (wanted && wanted !== currentModel) {
+        const known = backendOf(wanted) === 'claude' ? (wanted === 'sonnet' || wanted === 'opus')
+                                                     : !!modelList && modelList.some(m => m.id === wanted);
+        if (known && (backendOf(wanted) === backendOf(currentModel) || !(d.history || []).length)) {
+          await setModel(wanted, { quiet: true, silent: true, remember: false });
+        }
+      }
+      const wantThink = u.think === undefined ? true : !!u.think;
+      if (wantThink !== thinkOn) await setThink(wantThink, { remember: false });
     }
 
     // Backendwechsel bei nicht leerem Verlauf: nachfragen, dann neues Gespräch (reset) und erst danach das Modell
@@ -1211,7 +1270,7 @@
     }
 
     // quiet: keine Info-Zeile „Modell gewechselt …“ (Wechsel über die CMD_HINT_MODEL_CHANGE-Box)
-    async function setModel(nextModel, { quiet = false } = {}) {
+    async function setModel(nextModel, { quiet = false, silent = false, remember = true } = {}) {
       try {
         const res = await fetch(API + 'chat/model', {
           method: 'PUT',
@@ -1221,12 +1280,13 @@
         if (!res.ok) {
           let msg = '';
           try { msg = (await res.json()).detail || ''; } catch (_) {}
-          if (msg) appendMessage(messagesEl, 'error', msg);
+          if (msg && !silent) appendMessage(messagesEl, 'error', msg);
           return;
         }
         const data = await res.json();
         currentModel = data.model;
-        modelEl.textContent = formatModelLabel(currentModel);
+        if (remember) saveUi({ model: currentModel });
+        refreshModelLabel();
         if (!quiet) {
           const info = document.createElement('div');
           info.className = 'cv-msg cv-info-msg';
@@ -1678,7 +1738,8 @@
               generated: ((m.meta.images && m.meta.images.generated) || [])
                 .map(g => typeof g === 'string' ? g : (g && g.path) || '')
                 .filter(p => p && !m.text.includes(p)) }
-          : m.role === 'error' ? { actions: i === history.length - 1 && !pending } : undefined));
+          : m.role === 'error' ? { actions: i === history.length - 1 && !pending }
+          : m.role === 'user' && m.attachments ? { attachments: m.attachments } : undefined));
       if (pending) { showTyping(pending.started); renderLive(); }
       if (warnMsgEl) messagesEl.appendChild(warnMsgEl);
       messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -1798,6 +1859,9 @@
 
         const rawJson = e.raw ? JSON.stringify(e.raw, null, 2) : t('noData');
         const toolCalls = Array.isArray(e.raw?.tool_calls) ? e.raw.tool_calls : [];
+        // Leistung (Ollama): Tokens pro Sekunde der reinen Generierung, vom Proxy gemeldet; sonst aus Ausgabe-Tokens / eval_ms
+        let tps = e.raw?.tokens_per_second;
+        if (tps == null && e.raw?.tokens?.output && e.raw?.eval_ms) tps = e.raw.tokens.output / (e.raw.eval_ms / 1000);
         const claudeSessionOut = e.raw?.claude_session_id || e.raw?.session_id || '—';
 
         div.innerHTML = `
@@ -1806,6 +1870,7 @@
             <span><strong>${t('lModel')}</strong> ${escapeHtml(e.model || '—')}</span>
             ${e.elapsed_ms != null ? `<span><strong>${t('lDuration')}</strong> ${(e.elapsed_ms / 1000).toFixed(1)}s</span>` : ''}
             ${e.total_tokens != null ? `<span><strong>${t('lTokens')}</strong> ${(e.total_tokens / 1000).toFixed(1)}k</span>` : ''}
+            ${tps != null && isFinite(tps) ? `<span><strong>${t('lTps')}</strong> ${Number(tps).toFixed(1)} ${t('tokPerSec')}</span>` : ''}
             ${e.has_system_prompt ? `<span><strong>${t('lSysPrompt')}</strong> ${t('yes')}</span>` : ''}
             <span><strong>${t('lSessionIn')}</strong> ${escapeHtml(e.session_id || '—')}</span>
             <span><strong>${t('lSessionClaude')}</strong> ${escapeHtml(e.claude_session_id_in || t('lNew'))}</span>

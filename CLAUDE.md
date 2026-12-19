@@ -55,10 +55,10 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
 - Socket mode `CLAUDE_PROXY_SOCKET_MODE` (default `600`: owner + root = the rootful Docker container). `GET
   /health?deep=1` runs `check_claude()` (version, `claude auth status`, 60 s cache).
 - **Ollama backend** (second backend, `service/backends/ollama.py`, concept `docs/ollama-concept.md`, phase 1 done):
-  model ids `sonnet` / `opus` = Claude, `ollama:<id>` = Ollama proxy (mcp.sicher, `POST /run`, stateless: `history` +
+  model ids `sonnet` / `opus` = Claude, `ollama:<id>` = Ollama proxy (`POST /run`, stateless: `history` +
   `systemprompt` with every call, `stream:false`). Config block `config["ollama"]` (`enabled, url, model,
   models_allowed, timeout, tools, skills`; PUT `/api/chat/config` field `ollama`); keys only from env
-  (`OLLAMA_PROXY_KEY`, `OLLAMA_MCP_KEY`, URL default `OLLAMA_PROXY_URL`) — `/api/chat/config` reports only
+  (`OLLAMA_PROXY_KEY`, `OLLAMA_MCP_KEY`, URL default `OLLAMA_PROXY_URL`); `OLLAMA_TIMEOUT` / `OLLAMA_MAX_TOOL_ROUNDS` (tool budget) are defaults for `ollama.timeout` / `ollama.max_tool_rounds` (null = .env, see `_ollama_cfg()`) — `/api/chat/config` reports only
   `*_key_set`, the log stores the payload via `loggable()` (no `mcp_key`). `GET /api/chat/models` (Ollama models
   without tool support hidden); `PUT /api/chat/model` → 409 on a backend change with a non-empty history (the widget
   asks, calls `POST /api/chat/reset`, then sets the model). Prompt `profiles/<app>/system_prompt.ollama.md`

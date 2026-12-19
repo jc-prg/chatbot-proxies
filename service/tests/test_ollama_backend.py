@@ -179,7 +179,7 @@ def test_diagnose_ollama_down(svc, monkeypatch):
 
 def test_chat_out_features(svc):
     out = svc._chat_out()
-    assert out["model"] == "sonnet" and out["features"] == {"backend": "claude", "ollama": True, "think": False, "attach": False}
+    assert out["model"] == "sonnet" and out["features"] == {"backend": "claude", "ollama": True, "think": True, "think_ok": True, "attach": False}
 
 
 def _ndjson(*events):
@@ -363,3 +363,55 @@ def test_export_markdown(svc):
     r = TestClient(svc.app).get("/api/chat/export")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
     assert "Hallo" in r.text and "Moin" in r.text and r.text.startswith("# Kanban")
+
+
+def test_message_stores_attachments_in_history(svc, monkeypatch):
+    mock(svc, monkeypatch, lambda r: httpx.Response(200, json={"answer": "ok"}))
+    svc.active_model = "ollama:qwen:35b"
+    c = TestClient(svc.app)
+    r = c.post("/api/chat/message", json={"message": "Lies das", "attachments": [
+        {"path": "uploads/1-a.pdf", "name": "a.pdf"}, {"path": "etc/passwd"}]})
+    assert r.status_code == 200
+    user = next(e for e in svc.chat_state["history"] if e["role"] == "user")
+    assert user["attachments"] == [{"path": "uploads/1-a.pdf", "name": "a.pdf"}]
+    svc.active_model = "sonnet"
+
+
+def test_think_default_on_and_fallback_for_models_without_thinking(svc, monkeypatch):
+    assert svc.think_enabled is True
+    bodies = []
+
+    def handler(r):
+        body = json.loads(r.content)
+        bodies.append(body["think"])
+        if body["think"]:
+            return httpx.Response(400, json={"error": "\"qwen:35b\" does not support thinking"})
+        return httpx.Response(200, json={"answer": "ok"})
+    _run(svc, monkeypatch, handler)
+    assert bodies == [True, False]
+    assert svc.jobs["j1"]["status"] == "done" and "qwen:35b" in svc.no_think_models
+    assert svc._chat_out()["features"]["think_ok"] is False
+    svc.no_think_models.clear()
+
+
+def test_env_defaults_for_timeout_and_tool_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLLAMA_TIMEOUT", "600")
+    monkeypatch.setenv("OLLAMA_MAX_TOOL_ROUNDS", "12")
+    mod = _load("chatbot_ollama_env", SERVICE, {"CHATBOT_DATA_DIR": str(tmp_path), "CHATBOT_PROFILE": "kanban"})
+    eff = mod._config_out()["ollama_effective"]
+    assert eff == {"timeout": 600, "max_tool_rounds": 12}
+    p = mod.ollama_backend.run_payload("q", "s", "m", [], mod._ollama_cfg())
+    assert p["timeout"] == 600 and p["max_tool_rounds"] == 12
+    c = TestClient(mod.app)
+    # Einstellung hat Vorrang, leer = .env
+    out = c.put("/api/chat/config", json={"ollama": {"timeout": 100, "max_tool_rounds": 3}}).json()
+    assert out["ollama_effective"] == {"timeout": 100, "max_tool_rounds": 3}
+    out = c.put("/api/chat/config", json={"ollama": {"timeout": None, "max_tool_rounds": None}}).json()
+    assert out["ollama_effective"] == {"timeout": 600, "max_tool_rounds": 12}
+    assert c.put("/api/chat/config", json={"ollama": {"max_tool_rounds": 0.5}}).status_code == 400
+    assert c.put("/api/chat/config", json={"ollama": {"max_tool_rounds": 500}}).status_code == 400
+
+
+def test_tool_budget_unset_by_default(svc):
+    p = svc.ollama_backend.run_payload("q", "s", "m", [], svc._ollama_cfg())
+    assert "max_tool_rounds" not in p and p["timeout"] == 300

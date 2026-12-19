@@ -1,4 +1,4 @@
-"""Ollama-Backend: Client für den Ollama-Proxy (mcp.sicher/proxy, POST /run, GET /models, GET /health).
+"""Ollama-Backend: Client für den Ollama-Proxy (Ollama-Proxy, POST /run, GET /models, GET /health).
 
 Zustandslos: der Proxy kennt keinen Gesprächsverlauf, `history` und `systemprompt` gehen bei jedem Aufruf mit.
 Schlüssel (OLLAMA_PROXY_KEY, OLLAMA_MCP_KEY) kommen nur aus der Umgebung, nie aus der Config und nie ins Log.
@@ -117,6 +117,8 @@ def run_payload(prompt: str, systemprompt: str, model: str, history: list[dict],
                "tools": bool(cfg.get("tools", True)), "skills": bool(cfg.get("skills", True)),
                "mark_unfinished": True, "think": bool(think), "rich_output": True,
                "file_mode": cfg.get("file_mode") or "session"}
+    if cfg.get("max_tool_rounds"):
+        payload["max_tool_rounds"] = int(cfg["max_tool_rounds"])   # Tool-Budget; der Proxy begrenzt es auf sein Maximum
     if session_id:
         payload["session_id"] = session_id
     if attachments:
