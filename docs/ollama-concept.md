@@ -18,7 +18,9 @@ Payload), Config `ollama`, `/api/chat/models`, Modellwechsel mit Backend-Prüfun
 `system_prompt.ollama.md`, Modell-Menü im Widget. Abweichung: `backends/claude.py` wurde nicht herausgezogen (der
 Claude-Pfad bleibt unverändert in `main.py`, `_run_ollama` steht daneben). Offen aus Phase 1: Einstellungsseiten in
 CV-App und Kanban (andere Repos). Phase 2 (Live) ebenfalls umgesetzt: NDJSON-Stream → `pending.steps`/`partial`,
-Zeitleiste, Denkmodus, Unfinished-Box, Erneut/Fortsetzen. Phasen 3–4 folgen (Abschnitt 6).
+Zeitleiste, Denkmodus, Unfinished-Box, Erneut/Fortsetzen. Phase 3 (Dateien) umgesetzt: `rich_output`, SVG als
+`<img>`, Workspace-Links mit `/api/chat/file`, Session-Ordner je Gespräch, Uploads (`/api/chat/upload`),
+Bildvorschau und Overlay. Phase 4 folgt (Abschnitt 6).
 
 ---
 

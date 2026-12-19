@@ -68,7 +68,14 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   the normal history polling), the finished entry keeps `meta.steps` (no excerpts), `meta.thinking`,
   `meta.request_not_finished`; `PUT /api/chat/think` (global, in `features.think`). Widget: live view
   steps / thinking / off (`<prefix>_ui.live`), collapsed timeline, „unvollständig“ box with finish button, Retry /
-  Proceed on the last error. Not yet: files, uploads (phases 3–4); the
+  Proceed on the last error. Phase 3 (files): payload `rich_output` + `file_mode` (config `ollama.file_mode`,
+  default `session`) + `session_id`; `chat_state.ollama_session` (id from `information.session`, cleared by
+  `_chat_reset()`; created by `POST /sessions` when an upload comes first). `GET /api/chat/file?path=` (path via
+  `clean_path()`: relative, no `..`; attachment + nosniff + CSP sandbox) and `POST /api/chat/upload?name=` (raw body,
+  `CHATBOT_UPLOAD_MAX_BYTES`, default 20 MB — the apps' nginx / Express body limits must allow it) pass through to
+  the proxy; `attachments` of `/api/chat/message` only `uploads/…` paths. Widget: ```` ```svg ```` blocks as
+  `<img data:>`, `[x](workspace:path)` → `a.cv-ws-link` chip + image thumb (blob via `chat/file`), overlay, 📎 +
+  drag & drop (`features.attach`), generated images as chips. Not yet: phase 4 (location, archive, export); the
   apps' settings pages (other repos) still need the Ollama section. Tests: `service/tests/test_ollama_backend.py`.
 - **Shared conversation** (`chat_state`, memory only): history, session id, running request and token usage live in
   the service — every browser shows the same chat. Widget syncs via `GET /api/chat/history?rev=N` (2 s while a

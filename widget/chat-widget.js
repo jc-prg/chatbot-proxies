@@ -46,6 +46,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
+      attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
@@ -86,6 +87,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
+      attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
@@ -229,9 +231,12 @@
         </div>
       </div>
       <div id="cv-chat-messages"></div>
+      <div id="cv-chat-attach-list" hidden></div>
       <div id="cv-chat-input-row">
         <button id="cv-chat-log-btn">${escapeHtml(t('log'))}</button>
         <div id="cv-chat-input-grip" title="${escapeHtml(t('inputGrip'))}"></div>
+        <button id="cv-chat-attach" type="button" hidden title="${escapeHtml(t('attach'))}">📎</button>
+        <input type="file" id="cv-chat-file" multiple hidden>
         <textarea id="cv-chat-input" rows="1" placeholder="${escapeHtml(t('placeholder'))}"></textarea>
         <button id="cv-chat-send">${escapeHtml(t('send'))}</button>
       </div>
@@ -332,6 +337,15 @@
     // Fenced code blocks (```...```)
     const codeBlocks = [];
     text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      if (lang.toLowerCase() === 'svg' && /^\s*<svg[\s>]/i.test(code) && code.length <= 200000) {
+        // SVG nur als <img src="data:…">: keine Skripte, keine externen Ressourcen (wie im Testclient)
+        let b64 = '';
+        try { b64 = btoa(unescape(encodeURIComponent(code.trim()))); } catch (_) { /* ungültig → als Code */ }
+        if (b64) {
+          const i = codeBlocks.push(`<img class="cv-svg-img" alt="SVG" src="data:image/svg+xml;base64,${b64}">`) - 1;
+          return `\x00CODE${i}\x00`;
+        }
+      }
       const idx = codeBlocks.push(`<pre><code>${escapeHtml(code.trimEnd())}</code></pre>`) - 1;
       return `\x00CODE${idx}\x00`;
     });
@@ -361,6 +375,11 @@
       } catch (_) { return false; }
     };
     const linkHtml = (url, label) => {
+      if (url.startsWith('workspace:')) {   // Datei im Workspace des Ollama-Backends: Chip mit Download/Vorschau
+        const p = url.slice(10).replace(/&amp;/g, '&').replace(/"/g, '%22');
+        const i = links.push(`<a href="#" class="cv-ws-link" data-ws-path="${p}">${label}</a>`) - 1;
+        return `\x00LINK${i}\x00`;
+      }
       const href = url.replace(/"/g, '%22');
       const attrs = isAppLink(url) ? '' : ' target="_blank" rel="noopener noreferrer"';
       const idx = links.push(`<a href="${href}"${attrs}>${label}</a>`) - 1;
@@ -378,7 +397,7 @@
         return [url, rest];
       }
     };
-    text = text.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|#\/)[^\s)]+(?:\([^\s)]*\)[^\s)]*)*)\)/g,
+    text = text.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|#\/|workspace:)[^\s)]+(?:\([^\s)]*\)[^\s)]*)*)\)/g,
       (_, label, url) => linkHtml(url, label));
     text = text.replace(/&lt;((?:https?:\/\/|mailto:)[^\s&]+(?:&amp;[^\s&]+)*)&gt;/g,
       (_, url) => linkHtml(url, url));
@@ -677,6 +696,69 @@
     container.appendChild(el);
   }
 
+  // ── Workspace-Dateien (Ollama): Download und Bildvorschau über GET chat/file ──
+  const IMG_EXT = /\.(png|jpe?g|webp|gif|svg)$/i;
+  const wsBlobs = new Map();   // path → Promise<{url, type}>
+
+  function loadWorkspaceFile(path) {
+    if (!wsBlobs.has(path)) {
+      wsBlobs.set(path, fetch(API + 'chat/file?path=' + encodeURIComponent(path))
+        .then(async r => {
+          if (!r.ok) { let m = ''; try { m = (await r.json()).detail || ''; } catch (_) {} throw new Error(m || ('HTTP ' + r.status)); }
+          const blob = await r.blob();
+          return { url: URL.createObjectURL(blob), type: blob.type };
+        })
+        .catch(e => { wsBlobs.delete(path); throw e; }));
+    }
+    return wsBlobs.get(path);
+  }
+
+  function showImageOverlay(src) {
+    const ov = document.createElement('div');
+    ov.className = 'cv-img-overlay';
+    const img = document.createElement('img');
+    img.src = src;
+    ov.appendChild(img);
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    ov.addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(ov);
+  }
+
+  function wireWorkspaceContent(div) {
+    div.querySelectorAll('img.cv-svg-img').forEach(img => img.addEventListener('click', () => showImageOverlay(img.src)));
+    div.querySelectorAll('a.cv-ws-link').forEach(a => {
+      let path = a.dataset.wsPath || '';
+      try { path = decodeURIComponent(path); } catch (_) { /* roh lassen */ }
+      a.title = path;
+      const isImg = IMG_EXT.test(path);
+      a.addEventListener('click', async e => {
+        e.preventDefault();
+        try {
+          const f = await loadWorkspaceFile(path);
+          if (isImg) { showImageOverlay(f.url); return; }
+          const dl = document.createElement('a');
+          dl.href = f.url;
+          dl.download = path.split('/').pop();
+          document.body.appendChild(dl);
+          dl.click();
+          dl.remove();
+        } catch (err) { a.classList.add('failed'); a.title = path + ': ' + err.message; }
+      });
+      if (isImg) {   // Vorschau unter dem Link
+        loadWorkspaceFile(path).then(f => {
+          const img = document.createElement('img');
+          img.className = 'cv-ws-thumb';
+          img.src = f.url;
+          img.alt = path;
+          img.addEventListener('click', () => showImageOverlay(f.url));
+          a.after(img);
+        }).catch(() => { a.classList.add('failed'); });
+      }
+    });
+  }
+
   // Hooks, die init() setzt: Text als neue Nachricht senden / letzte Frage des Nutzers
   const chatHooks = { send: null, lastUser: null };
 
@@ -729,6 +811,20 @@
       d.appendChild(pre);
       div.appendChild(d);
     }
+    if (extra.generated && extra.generated.length) {   // erzeugte Bilder, die die Antwort nicht selbst verlinkt
+      const g = document.createElement('div');
+      g.className = 'cv-generated';
+      extra.generated.forEach(p => {
+        const a = document.createElement('a');
+        a.href = '#';
+        a.className = 'cv-ws-link';
+        a.dataset.wsPath = encodeURIComponent(p).replace(/%2F/g, '/');
+        a.textContent = p.split('/').pop();
+        g.appendChild(a);
+      });
+      wireWorkspaceContent(g);
+      div.appendChild(g);
+    }
     if (extra.unfinished) {
       const box = document.createElement('div');
       box.className = 'cv-unfinished';
@@ -770,6 +866,7 @@
     if (role === 'assistant') {
       div.innerHTML = renderMarkdown(text);
       linkRecordIds(div);
+      wireWorkspaceContent(div);
       div.appendChild(makeCopyBtn(text));
       appendAnswerExtras(div, extra);
       if (meta) {
@@ -1012,7 +1109,7 @@
         modelEl.textContent = formatModelLabel(currentModel);
         updateModelHints();
       }
-      if (d.features) thinkOn = !!d.features.think;
+      if (d.features) { thinkOn = !!d.features.think; setAttachEnabled(!!d.features.attach); }
       if (d.features && !!d.features.ollama !== !!modelList) loadModels();
     };
 
@@ -1504,6 +1601,10 @@
     let slowTimer = null;
 
     let liveEl = null;
+    let pendingFiles = [];   // gewählte Dateien, werden mit der nächsten Nachricht hochgeladen
+    const attachList = panel.querySelector('#cv-chat-attach-list');
+    const attachBtn  = panel.querySelector('#cv-chat-attach');
+    const fileInput  = panel.querySelector('#cv-chat-file');
 
     function clearTyping() {
       clearTimeout(slowTimer);
@@ -1562,7 +1663,10 @@
         ? { sessionId: m.meta.session_id, elapsedMs: m.meta.elapsed_ms || 0, totalTokens: m.meta.total_tokens ?? null }
         : undefined,
         m.role === 'assistant' && m.meta
-          ? { steps: m.meta.steps, thinking: m.meta.thinking, unfinished: !!m.meta.request_not_finished && i === history.length - 1 }
+          ? { steps: m.meta.steps, thinking: m.meta.thinking, unfinished: !!m.meta.request_not_finished && i === history.length - 1,
+              generated: ((m.meta.images && m.meta.images.generated) || [])
+                .map(g => typeof g === 'string' ? g : (g && g.path) || '')
+                .filter(p => p && !m.text.includes(p)) }
           : m.role === 'error' ? { actions: i === history.length - 1 && !pending } : undefined));
       if (pending) { showTyping(pending.started); renderLive(); }
       if (warnMsgEl) messagesEl.appendChild(warnMsgEl);
@@ -1867,15 +1971,25 @@
       showTyping(Date.now());
 
       let errText = null;
+      const attachments = [];
       try {
+        // Angehängte Dateien zuerst in den Workspace des Gesprächs laden (Dienst → Ollama-Proxy /upload)
+        for (const f of pendingFiles.slice()) {
+          const up = await fetch(API + 'chat/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+          const d = await up.json().catch(() => ({}));
+          if (!up.ok) { errText = t('uploadFailed', { error: d.detail || ('HTTP ' + up.status) }); break; }
+          attachments.push({ path: d.path, name: d.name, size: d.size });
+          pendingFiles.splice(pendingFiles.indexOf(f), 1);
+        }
+        renderAttach();
         // Job starten — kehrt sofort zurück; Nachricht und laufende Anfrage stehen dann im gemeinsamen Verlauf
-        const res = await fetch(API + 'chat/message', {
+        const res = errText ? null : await fetch(API + 'chat/message', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text, app_url: appUrl(),
+          body: JSON.stringify({ message: text, app_url: appUrl(), ...(attachments.length ? { attachments } : {}),
                                  context: (() => { try { return currentViewContext(); } catch (_) { return null; } })() }),
         });
-        if (!res.ok) {
+        if (res && !res.ok) {
           errText = t('errStatus', { status: res.status });
           try { const b = await res.json(); errText = b.detail || b.error || errText; } catch (_) {}
         }
@@ -1892,6 +2006,36 @@
       }
       refreshBusy();
       inputEl.focus();
+    });
+
+    // Anhänge: 📎 (nur wenn der Dienst features.attach meldet), Drag & Drop auf das Eingabefeld
+    function renderAttach() {
+      attachList.hidden = !pendingFiles.length;
+      attachList.innerHTML = '';
+      pendingFiles.forEach((f, i) => {
+        const chip = document.createElement('span');
+        chip.className = 'cv-attach-chip';
+        chip.textContent = f.name + ' ';
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.textContent = '×';
+        x.addEventListener('click', () => { pendingFiles.splice(i, 1); renderAttach(); });
+        chip.appendChild(x);
+        attachList.appendChild(chip);
+      });
+    }
+    function setAttachEnabled(on) {
+      attachBtn.hidden = !on;
+      if (!on && pendingFiles.length) { pendingFiles = []; renderAttach(); }
+    }
+    const addFiles = files => { if (attachBtn.hidden) return; files.forEach(f => pendingFiles.push(f)); renderAttach(); };
+    attachBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
+    inputEl.addEventListener('dragover', e => { if (!attachBtn.hidden) e.preventDefault(); });
+    inputEl.addEventListener('drop', e => {
+      if (attachBtn.hidden || !e.dataTransfer || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      addFiles([...e.dataTransfer.files]);
     });
 
     // Text wie eine eigene Eingabe senden (Fertigstellen, Erneut, Fortsetzen); ein Entwurf im Feld bleibt erhalten

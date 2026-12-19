@@ -121,6 +121,8 @@ TEXTS = {
         "unknown_model": "Unbekanntes Modell: {model}",
         "backend_switch": "Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch (zuerst „Neu“).",
         "ollama_off": "Ollama ist in den Einstellungen nicht aktiviert.",
+        "file_path_invalid": "Ungültiger Dateipfad.",
+        "upload_too_large": "Die Datei ist größer als {mb} MB.",
         "ollama_url_invalid": "Ollama-URL muss mit http:// oder https:// beginnen",
         "ollama_timeout_range": "Ollama-Timeout muss zwischen {min} und {max} s liegen",
         "ollama_no_url": "Keine Ollama-Proxy-URL eingetragen (Einstellungen oder OLLAMA_PROXY_URL).",
@@ -210,6 +212,8 @@ TEXTS = {
         "unknown_model": "Unknown model: {model}",
         "backend_switch": "Switching between Claude and Ollama starts a new conversation (press “New” first).",
         "ollama_off": "Ollama is not enabled in the settings.",
+        "file_path_invalid": "Invalid file path.",
+        "upload_too_large": "The file is larger than {mb} MB.",
         "ollama_url_invalid": "Ollama URL must start with http:// or https://",
         "ollama_timeout_range": "Ollama timeout must be between {min} and {max} s",
         "ollama_no_url": "No Ollama proxy URL set (settings or OLLAMA_PROXY_URL).",
@@ -328,7 +332,7 @@ if MCP_PROFILE:
 OLLAMA_URL_DEFAULT = os.environ.get("OLLAMA_PROXY_URL", "").strip()
 OLLAMA_TIMEOUT_DEFAULT, OLLAMA_TIMEOUT_MIN, OLLAMA_TIMEOUT_MAX = 300, 30, 900
 OLLAMA_CFG_DEFAULT = {"enabled": False, "url": "", "model": "", "models_allowed": [],
-                      "timeout": OLLAMA_TIMEOUT_DEFAULT, "tools": True, "skills": True}
+                      "timeout": OLLAMA_TIMEOUT_DEFAULT, "tools": True, "skills": True, "file_mode": "session"}
 config["ollama"] = dict(OLLAMA_CFG_DEFAULT)
 _ollama_prompt_file = PROFILE_DIR / ((PROFILE.get("backends") or {}).get("ollama", {}).get("system_prompt")
                                      or "system_prompt.ollama.md")
@@ -361,6 +365,7 @@ def _load_config():
             "timeout": max(OLLAMA_TIMEOUT_MIN, min(OLLAMA_TIMEOUT_MAX, int(o.get("timeout") or OLLAMA_TIMEOUT_DEFAULT))),
             "tools": bool(o.get("tools", True)),
             "skills": bool(o.get("skills", True)),
+            "file_mode": "directory" if o.get("file_mode") == "directory" else "session",
         }
     except FileNotFoundError:
         pass
@@ -687,7 +692,7 @@ def _cleanup():
 # pending: laufende Anfrage {job_id, started}; last_active: letzte gesendete Nachricht.
 CHAT_MAX_HISTORY = 80
 chat_state: dict = {"session_id": None, "history": [], "rev": 0, "pending": None,
-                    "last_active": 0.0, "usage": None}
+                    "last_active": 0.0, "usage": None, "ollama_session": None}
 
 
 def _chat_push(entry: dict) -> None:
@@ -711,7 +716,8 @@ def _chat_out() -> dict:
                       if pending else None,
         "timeout_s":  SESSION_TIMEOUT,
         "model":      active_model,
-        "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": think_enabled},
+        "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": think_enabled,
+                       "attach": _backend_of(active_model) == "ollama" and bool(config["ollama"]["tools"])},
     }
 
 
@@ -778,6 +784,7 @@ class ChatRequest(BaseModel):
     message: str
     session_id: Optional[str] = None
     app_url: Optional[str] = None   # Seite, aus der gechattet wird (Basis für {{app_url}}/{{api_url}})
+    attachments: Optional[list] = None  # Ollama: zuvor per POST /api/chat/upload hochgeladene Dateien [{path, name, size}]
     context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note, url
 
 
@@ -1012,7 +1019,8 @@ async def _run_claude(job_id: str, message: str, session: dict, session_id: str,
         _chat_finish(job_id, session_id, round((time.time() - t0) * 1000))
 
 
-async def _run_ollama(job_id: str, message: str, session: dict, session_id: str, context_line: str = ""):
+async def _run_ollama(job_id: str, message: str, session: dict, session_id: str, context_line: str = "",
+                      attachments: Optional[list] = None):
     """Anfrage an den Ollama-Proxy (zustandslos: Verlauf + Systemprompt bei jedem Aufruf)."""
     ocfg = config["ollama"]
     model = active_model[len("ollama:"):] if active_model.startswith("ollama:") else active_model
@@ -1041,7 +1049,8 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
         payload = ollama_backend.run_payload(
             f"{context_line}\n\n{message}" if context_line else message,
             await _render_ollama_prompt(session.get("app_url", "")), model, history, ocfg,
-            f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=think_enabled)
+            f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=think_enabled,
+            session_id=(chat_state["ollama_session"] or {}).get("id"), attachments=attachments)
         log_entry["request"] = ollama_backend.loggable(payload)
         rec = ollama_backend.StepRecorder()
         last_bump = 0.0
@@ -1066,6 +1075,11 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
         meta = {k: info[k] for k in ("tokens_per_second", "request_not_finished", "unfinished_reason", "tool_calls")
                 if info.get(k) is not None}
         meta["backend"] = "ollama"
+        if isinstance(info.get("session"), dict) and info["session"].get("id"):
+            chat_state["ollama_session"] = {"id": info["session"]["id"], "expires_at": info["session"].get("expires_at")}
+            meta["session_expires_at"] = info["session"].get("expires_at")
+        if info.get("images"):
+            meta["images"] = info["images"]
         if rec.steps:
             meta["steps"] = rec.compact()
         if think_enabled and info.get("thinking"):
@@ -1233,6 +1247,8 @@ def _apply_ollama_config(patch: dict) -> None:
     for k in ("enabled", "tools", "skills"):
         if k in patch:
             new[k] = bool(patch[k])
+    if "file_mode" in patch:
+        new["file_mode"] = "directory" if patch["file_mode"] == "directory" else "session"
     if "model" in patch:
         new["model"] = str(patch["model"] or "").strip()[:100]
     if "models_allowed" in patch:
@@ -1535,9 +1551,13 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
         "total_tokens": None,
     }
     session["pending_job_id"] = job_id
-    runner = _run_ollama if _backend_of(active_model) == "ollama" else _run_claude
-    task = asyncio.create_task(runner(job_id, req.message.strip(), session, session_id,
-                                      _context_line(req.context)))
+    if _backend_of(active_model) == "ollama":
+        task = asyncio.create_task(_run_ollama(job_id, req.message.strip(), session, session_id,
+                                               _context_line(req.context),
+                                               ollama_backend.clean_attachments(req.attachments)))
+    else:
+        task = asyncio.create_task(_run_claude(job_id, req.message.strip(), session, session_id,
+                                               _context_line(req.context)))
     tasks[job_id] = task
     return JobStarted(job_id=job_id, session_id=session_id)
 
@@ -1591,7 +1611,59 @@ def _chat_reset() -> None:
         sessions.pop(chat_state["session_id"], None)
     logs.clear()   # eine abgebrochene Anfrage schreibt danach nur noch in ihren (entfernten) Eintrag
     chat_state.update(session_id=None, history=[], pending=None, last_active=0.0, usage=None,
-                      rev=chat_state["rev"] + 1)
+                      ollama_session=None, rev=chat_state["rev"] + 1)
+
+
+UPLOAD_MAX = int(os.environ.get("CHATBOT_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
+
+
+def _ollama_files_ready() -> None:
+    if _backend_of(active_model) != "ollama" or not _ollama_active():
+        raise HTTPException(status_code=400, detail=_t("ollama_off"))
+
+
+@app.get("/api/chat/file")
+async def get_file(path: str, x_api_key: Optional[str] = Header(default=None)):
+    """Workspace-Datei des Ollama-Gesprächs (Download/Vorschau); der Proxy prüft die Rechte des MCP-Schlüssels.
+    Pfad relativ ohne `..`; Antwort immer als Anhang, nosniff, ohne Skripte."""
+    _check_auth(x_api_key)
+    _ollama_files_ready()
+    try:
+        clean = ollama_backend.clean_path(path)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=_t("file_path_invalid"))
+    try:
+        r = await ollama_backend.fetch_file(_ollama_client, _ollama_url(), clean,
+                                            (chat_state["ollama_session"] or {}).get("id"))
+    except ollama_backend.OllamaError as e:
+        raise HTTPException(status_code=404 if e.status == 404 else 502, detail=_ollama_error_text(e, 60))
+    ctype = r.headers.get("content-type", "application/octet-stream")
+    return Response(content=r.content, media_type=ctype, headers={
+        "Content-Disposition": r.headers.get("content-disposition") or 'attachment; filename="file"',
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"})
+
+
+@app.post("/api/chat/upload")
+async def upload_file(request: Request, name: str = "file", x_api_key: Optional[str] = Header(default=None)):
+    """Datei (Rohbody) in den Session-Ordner des Gesprächs laden; die Antwort {path, name, size} gehört als
+    `attachments` in die nächste Nachricht. Der Ordner entsteht hier, falls das Gespräch noch keinen hat."""
+    _check_auth(x_api_key)
+    _ollama_files_ready()
+    if int(request.headers.get("content-length") or 0) > UPLOAD_MAX:
+        raise HTTPException(status_code=413, detail=_t("upload_too_large", mb=UPLOAD_MAX // (1024 * 1024)))
+    body = await request.body()
+    if not body or len(body) > UPLOAD_MAX:
+        raise HTTPException(status_code=413 if body else 400, detail=_t("upload_too_large", mb=UPLOAD_MAX // (1024 * 1024)))
+    name = re.sub(r"[\x00-\x1f\x7f/\\]+", "_", name).strip()[:150] or "file"
+    try:
+        if config["ollama"].get("file_mode", "session") == "session" and not chat_state["ollama_session"]:
+            chat_state["ollama_session"] = await ollama_backend.create_session(
+                _ollama_client, _ollama_url(), f"{PROFILE.get('app_name') or 'Chat'}: {name}")
+        return await ollama_backend.upload_file(_ollama_client, _ollama_url(), name, body,
+                                                (chat_state["ollama_session"] or {}).get("id"))
+    except ollama_backend.OllamaError as e:
+        raise HTTPException(status_code=502, detail=e.detail if e.kind == "http" and e.detail else _ollama_error_text(e, 60))
 
 
 @app.get("/api/chat/history")

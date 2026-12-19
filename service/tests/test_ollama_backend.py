@@ -179,7 +179,7 @@ def test_diagnose_ollama_down(svc, monkeypatch):
 
 def test_chat_out_features(svc):
     out = svc._chat_out()
-    assert out["model"] == "sonnet" and out["features"] == {"backend": "claude", "ollama": True, "think": False}
+    assert out["model"] == "sonnet" and out["features"] == {"backend": "claude", "ollama": True, "think": False, "attach": False}
 
 
 def _ndjson(*events):
@@ -243,3 +243,72 @@ def test_pending_exposes_steps_and_think_toggle(svc):
     assert c.put("/api/chat/think", json={"think": True}).json() == {"think": True}
     assert svc._chat_out()["features"]["think"] is True
     c.put("/api/chat/think", json={"think": False})
+
+
+def test_clean_path_and_attachments(svc):
+    b = svc.ollama_backend
+    assert b.clean_path("reports/a b.md") == "reports/a b.md"
+    for bad in ("", "/etc/passwd", "../x", "a/../b", "a\\b", "a\x00b", "x" * 600, "a/./b"):
+        with pytest.raises(ValueError):
+            b.clean_path(bad)
+    out = b.clean_attachments([{"path": "uploads/1-a.png", "name": "a.png", "size": 3},
+                               {"path": "reports/x"}, {"path": "../uploads/x"}, "x"])
+    assert out == [{"path": "uploads/1-a.png", "name": "a.png", "size": 3}]
+
+
+def test_run_sends_session_files_and_stores_session(svc, monkeypatch):
+    svc.chat_state["ollama_session"] = {"id": "sess-1"}
+    final = {"answer": "ok", "information": {"session": {"id": "sess-1", "expires_at": "2027-01-01"},
+                                             "images": {"generated": ["images/a.png"]}}}
+    seen = _run(svc, monkeypatch, lambda r: httpx.Response(200, json=final))
+    body = json.loads(seen[0].content)
+    assert body["rich_output"] is True and body["file_mode"] == "session" and body["session_id"] == "sess-1"
+    meta = svc.chat_state["history"][-1]["meta"]
+    assert meta["images"]["generated"] == ["images/a.png"] and meta["session_expires_at"] == "2027-01-01"
+    svc.chat_state["ollama_session"] = None
+
+
+def test_file_endpoint(svc, monkeypatch):
+    svc.active_model = "ollama:qwen:35b"
+    seen = mock(svc, monkeypatch, lambda r: httpx.Response(
+        200, content=b"<svg/>", headers={"content-type": "image/svg+xml",
+                                          "content-disposition": 'attachment; filename="a.svg"'}))
+    c = TestClient(svc.app)
+    svc.chat_state["ollama_session"] = {"id": "sess-1"}
+    r = c.get("/api/chat/file", params={"path": "images/a.svg"})
+    assert r.status_code == 200 and r.content == b"<svg/>"
+    assert r.headers["x-content-type-options"] == "nosniff" and "attachment" in r.headers["content-disposition"]
+    assert seen[0].url.params["session_id"] == "sess-1" and seen[0].url.params["path"] == "images/a.svg"
+    assert c.get("/api/chat/file", params={"path": "../etc/passwd"}).status_code == 400
+    svc.active_model = "sonnet"
+    assert c.get("/api/chat/file", params={"path": "a"}).status_code == 400
+    svc.chat_state["ollama_session"] = None
+
+
+def test_upload_creates_session_and_forwards(svc, monkeypatch):
+    svc.active_model = "ollama:qwen:35b"
+    calls = []
+
+    def handler(r):
+        calls.append((r.method, r.url.path, dict(r.url.params)))
+        if r.url.path == "/sessions":
+            return httpx.Response(200, json={"id": "new-sess", "expires_at": "x"})
+        return httpx.Response(200, json={"path": "uploads/1-a.txt", "name": "a.txt", "size": 2})
+    mock(svc, monkeypatch, handler)
+    c = TestClient(svc.app)
+    r = c.post("/api/chat/upload", params={"name": "../a.txt"}, content=b"hi")
+    assert r.status_code == 200 and r.json()["path"] == "uploads/1-a.txt"
+    assert calls[0][:2] == ("POST", "/sessions") and calls[1][2]["session_id"] == "new-sess"
+    assert "/" not in calls[1][2]["name"]
+    assert svc.chat_state["ollama_session"]["id"] == "new-sess"
+    assert c.post("/api/chat/upload", content=b"").status_code in (400, 413)
+    svc._chat_reset()
+    assert svc.chat_state["ollama_session"] is None
+    svc.active_model = "sonnet"
+
+
+def test_attach_feature_flag(svc):
+    svc.active_model = "ollama:x"
+    assert svc._chat_out()["features"]["attach"] is True
+    svc.active_model = "sonnet"
+    assert svc._chat_out()["features"]["attach"] is False

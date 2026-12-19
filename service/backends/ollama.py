@@ -34,6 +34,8 @@ def mcp_key() -> str:
 def make_client(url: str, timeout: float) -> httpx.AsyncClient:
     """Client mit X-API-Key; Tests ersetzen diese Funktion in main (_ollama_client) durch MockTransport."""
     headers = {"X-API-Key": proxy_key()} if proxy_key() else {}
+    if mcp_key():   # /file, /upload und /sessions nehmen den MCP-Schlüssel aus diesem Header
+        headers["X-MCP-Key"] = mcp_key()
     return httpx.AsyncClient(base_url=url.rstrip("/"), timeout=timeout, headers=headers)
 
 
@@ -108,11 +110,17 @@ def build_history(history: list[dict], max_messages: int = HISTORY_MAX_MESSAGES,
 
 
 def run_payload(prompt: str, systemprompt: str, model: str, history: list[dict], cfg: dict,
-                session_title: Optional[str] = None, think: bool = False) -> dict:
+                session_title: Optional[str] = None, think: bool = False, session_id: Optional[str] = None,
+                attachments: Optional[list] = None) -> dict:
     payload = {"prompt": prompt, "systemprompt": systemprompt, "model": model, "history": history,
                "stream": True, "timeout": cfg.get("timeout", 300),
                "tools": bool(cfg.get("tools", True)), "skills": bool(cfg.get("skills", True)),
-               "mark_unfinished": True, "think": bool(think)}
+               "mark_unfinished": True, "think": bool(think), "rich_output": True,
+               "file_mode": cfg.get("file_mode") or "session"}
+    if session_id:
+        payload["session_id"] = session_id
+    if attachments:
+        payload["attachments"] = attachments
     if mcp_key():
         payload["mcp_key"] = mcp_key()
     if session_title:
@@ -248,3 +256,72 @@ class StepRecorder:
         """Für den Verlaufseintrag: ohne Auszüge und Denktext."""
         return [{k: v for k, v in s.items() if k not in ("excerpt", "text") or s["kind"] == "note"}
                 for s in self.steps]
+
+
+# --- Dateien und Session-Ordner (Phase 3) ---
+
+def clean_path(value) -> str:
+    """Workspace-Pfad aus dem Browser: relativ, kein `..`, keine Steuerzeichen/Backslashes; sonst ValueError."""
+    path = str(value or "").strip()
+    if (not path or len(path) > 500 or path.startswith("/") or "\\" in path or "\x00" in path
+            or any(ord(c) < 32 for c in path) or any(seg in ("..", ".") for seg in path.split("/"))):
+        raise ValueError("invalid path")
+    return path
+
+
+def clean_attachments(raw) -> list:
+    """attachments der App: [{path: uploads/…, name?, size?}] — nur Pfade aus dem Upload-Ordner."""
+    out = []
+    for a in (raw if isinstance(raw, list) else [])[:10]:
+        if not isinstance(a, dict):
+            continue
+        try:
+            path = clean_path(a.get("path"))
+        except ValueError:
+            continue
+        if not path.startswith("uploads/"):
+            continue
+        item = {"path": path}
+        if isinstance(a.get("name"), str):
+            item["name"] = a["name"][:200]
+        if isinstance(a.get("size"), int) and not isinstance(a.get("size"), bool) and a["size"] >= 0:
+            item["size"] = a["size"]
+        out.append(item)
+    return out
+
+
+async def create_session(client_factory, url: str, title: str) -> dict:
+    data = await _call(client_factory, url, "POST", "/sessions", 20, json={"title": " ".join(title.split())[:80]})
+    if not isinstance(data.get("id"), str):
+        raise OllamaError("invalid", "session without id")
+    return {"id": data["id"], "expires_at": data.get("expires_at")}
+
+
+async def _raw(client_factory, url: str, method: str, path: str, **kw) -> httpx.Response:
+    try:
+        async with client_factory(url, 60) as client:
+            r = await client.request(method, path, **kw)
+    except httpx.ConnectError as e:
+        raise OllamaError("unreachable", str(e)[:200]) from e
+    except httpx.TimeoutException as e:
+        raise OllamaError("timeout", str(e)[:200]) from e
+    if r.status_code >= 400:
+        raise _error_from(r)
+    return r
+
+
+async def fetch_file(client_factory, url: str, path: str, session_id: Optional[str]) -> httpx.Response:
+    params = {"path": path, **({"session_id": session_id} if session_id else {})}
+    return await _raw(client_factory, url, "GET", "/file", params=params)
+
+
+async def upload_file(client_factory, url: str, name: str, body: bytes, session_id: Optional[str]) -> dict:
+    params = {"name": name, **({"session_id": session_id} if session_id else {})}
+    r = await _raw(client_factory, url, "POST", "/upload", params=params, content=body)
+    try:
+        data = r.json()
+    except ValueError as e:
+        raise OllamaError("invalid", r.text[:200]) from e
+    if not isinstance(data, dict) or "path" not in data:
+        raise OllamaError("invalid", str(data)[:200])
+    return data
