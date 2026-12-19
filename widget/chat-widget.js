@@ -33,7 +33,7 @@
       modelActive: '<b>{label}</b> ist aktiv – empfohlenes Modell für diesen Schritt.',
       modelRecommend: '<b>Modellwechsel empfohlen:</b> Für diesen Schritt {label} verwenden.',
       modelSwitchBtn: 'Zu {label} wechseln', tipTime: 'Zeit', tipTokens: 'Tokens',
-      thinking: 'Claude denkt…', slow: 'Das dauert länger als üblich…', cancel: 'Abbrechen',
+      thinking: 'Claude denkt…', thinkingOllama: 'Ollama denkt…', slow: 'Das dauert länger als üblich…', cancel: 'Abbrechen',
       infoNew: '(neu)', usageHead: 'Tokenverbrauch der Session ({calls} Nachrichten, {api} Modell-Durchläufe):',
       usageIn: 'Input neu:      ', usageCw: 'Cache schreiben: ', usageCr: 'Cache lesen:    ', usageOut: 'Output:         ',
       usageTotal: 'Gesamt:         ', usageCost: 'Kosten (Listenpreis)', usageNone: 'Tokenverbrauch: noch keine Antwort in dieser Session',
@@ -65,7 +65,7 @@
       lTime: 'Zeit', lModel: 'Modell', lDuration: 'Dauer', lTokens: 'Tokens', lSysPrompt: 'System-Prompt', yes: 'ja',
       lSessionIn: 'Session in', lSessionClaude: 'Session Claude', lNew: 'neu', lError: 'Fehler', lCli: 'CLI-Befehl',
       lRequest: 'Anfrage', lContext: 'Kontext (vor der Anfrage mitgeschickt)', lResponse: 'Antwort (formatiert)',
-      lRaw: 'Raw Output (Claude JSON)', confirmCancel: 'Aktuelle Anfrage wirklich abbrechen?', errStatus: 'Fehler {status}',
+      lRaw: 'Raw Output (Claude JSON)', lRawOllama: 'Raw Output (Ollama JSON)', lTools: 'Tool-Aufrufe ({n})', confirmCancel: 'Aktuelle Anfrage wirklich abbrechen?', errStatus: 'Fehler {status}',
     },
     en: {
       copyCmd: 'Copy command', copied: 'Copied', copyFailed: 'Copying not possible', copy: 'Copy',
@@ -75,7 +75,7 @@
       modelActive: '<b>{label}</b> is active – the recommended model for this step.',
       modelRecommend: '<b>Model change recommended:</b> use {label} for this step.',
       modelSwitchBtn: 'Switch to {label}', tipTime: 'Time', tipTokens: 'Tokens',
-      thinking: 'Claude is thinking…', slow: 'This is taking longer than usual…', cancel: 'Cancel',
+      thinking: 'Claude is thinking…', thinkingOllama: 'Ollama is thinking…', slow: 'This is taking longer than usual…', cancel: 'Cancel',
       infoNew: '(new)', usageHead: 'Token usage of this session ({calls} messages, {api} model turns):',
       usageIn: 'Input new:   ', usageCw: 'Cache write: ', usageCr: 'Cache read:  ', usageOut: 'Output:      ',
       usageTotal: 'Total:       ', usageCost: 'Cost (list price)', usageNone: 'Token usage: no answer in this session yet',
@@ -107,7 +107,7 @@
       lTime: 'Time', lModel: 'Model', lDuration: 'Duration', lTokens: 'Tokens', lSysPrompt: 'System prompt', yes: 'yes',
       lSessionIn: 'Session in', lSessionClaude: 'Claude session', lNew: 'new', lError: 'Error', lCli: 'CLI command',
       lRequest: 'Request', lContext: 'Context (sent before the request)', lResponse: 'Answer (formatted)',
-      lRaw: 'Raw output (Claude JSON)', confirmCancel: 'Really cancel the current request?', errStatus: 'Error {status}',
+      lRaw: 'Raw output (Claude JSON)', lRawOllama: 'Raw output (Ollama JSON)', lTools: 'Tool calls ({n})', confirmCancel: 'Really cancel the current request?', errStatus: 'Error {status}',
     },
   };
   const TXT = { ...STRINGS[LANG], ...(HOST.strings || {}) };
@@ -902,7 +902,7 @@
     div.className = 'cv-msg typing';
     div.innerHTML = `
       <div class="cv-typing-dots"><span></span><span></span><span></span></div>
-      <span>${escapeHtml(t('thinking'))} <span class="cv-typing-time">(0s)</span></span>
+      <span>${escapeHtml(t(modelCtl && modelCtl.backend() === 'ollama' ? 'thinkingOllama' : 'thinking'))} <span class="cv-typing-time">(0s)</span></span>
     `;
     container.appendChild(div);
     container.scrollTop = container.scrollHeight;
@@ -1797,6 +1797,7 @@
         div.className = 'cv-log-entry' + (isErr ? ' error' : '');
 
         const rawJson = e.raw ? JSON.stringify(e.raw, null, 2) : t('noData');
+        const toolCalls = Array.isArray(e.raw?.tool_calls) ? e.raw.tool_calls : [];
         const claudeSessionOut = e.raw?.claude_session_id || e.raw?.session_id || '—';
 
         div.innerHTML = `
@@ -1826,8 +1827,12 @@
             <div class="cv-log-section-label">${t('lResponse')}</div>
             <pre>${escapeHtml(e.response)}</pre>
           </div>` : ''}
+          ${toolCalls.length ? `<details class="cv-log-section cv-log-raw cv-log-tools">
+            <summary class="cv-log-section-label">${t('lTools', { n: toolCalls.length })}</summary>
+            <pre>${escapeHtml(JSON.stringify(toolCalls, null, 2))}</pre>
+          </details>` : ''}
           <details class="cv-log-section cv-log-raw">
-            <summary class="cv-log-section-label">${t('lRaw')}</summary>
+            <summary class="cv-log-section-label">${t(e.backend === 'ollama' ? 'lRawOllama' : 'lRaw')}</summary>
             <pre>${escapeHtml(rawJson)}</pre>
           </details>
         `;
