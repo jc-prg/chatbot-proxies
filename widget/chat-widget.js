@@ -1892,11 +1892,36 @@
       });
       messagesEl.scrollTop = 0;
     }
+    // Bestätigung im Panel selbst (die Dialoge der Host-App lägen im Vollbild / auf dem Smartphone hinter dem Chat)
+    function panelConfirm(msg, okLabel, cancelLabel) {
+      return new Promise(resolve => {
+        const ov = document.createElement('div');
+        ov.className = 'cv-confirm-overlay';
+        ov.setAttribute('role', 'alertdialog');
+        const box = document.createElement('div');
+        box.className = 'cv-confirm-box';
+        const p = document.createElement('p');
+        p.textContent = msg;
+        const btns = document.createElement('div');
+        btns.className = 'cv-confirm-btns';
+        const no = document.createElement('button');
+        no.type = 'button'; no.textContent = cancelLabel; no.className = 'cv-confirm-no';
+        const yes = document.createElement('button');
+        yes.type = 'button'; yes.textContent = okLabel; yes.className = 'cv-confirm-yes';
+        const done = v => { ov.remove(); resolve(v); };
+        no.addEventListener('click', () => done(false));
+        yes.addEventListener('click', () => done(true));
+        ov.addEventListener('click', e => { if (e.target === ov) done(false); });
+        ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } });
+        btns.append(no, yes);
+        box.append(p, btns);
+        ov.appendChild(box);
+        panel.appendChild(ov);
+        no.focus();
+      });
+    }
     async function deleteSession(id, title) {
-      const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
-      let ok = false;
-      try { ok = await ask(t('sessionDeleteConfirm', { title }), { okLabel: t('sessionDeleteOk'), cancelLabel: t('cancel'), danger: true }); } catch (_) { return; }
-      if (!ok) return;
+      if (!await panelConfirm(t('sessionDeleteConfirm', { title }), t('sessionDeleteOk'), t('cancel'))) return;
       try {
         const res = await fetch(API + 'chat/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
         if (!res.ok) { appendMessage(messagesEl, 'error', t('sessionDeleteFailed', { status: res.status })); return; }
