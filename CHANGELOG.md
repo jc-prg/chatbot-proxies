@@ -2,9 +2,12 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
-## v0.2.1 — 2026-12-20
+## v0.2.2 — 2026-12-20
 
-- Header: burger menu on the left (New session, Session infos, Font size, Detach / dock, Move chat to the other side, Chat log, Chatbot settings), each entry with an icon; the close button stays on the right
+- Burger menu “Load earlier session” (Ollama): list of earlier sessions in the chat area (one-line title, app prefix in the second line, full title on hover); a click continues that session
+- Trash icon per session with a confirmation inside the chat panel (also above the chat in full screen / on phones)
+- Ollama conversations no longer expire after 30 minutes (no countdown, no reset)
+- (v0.2.1, not released separately) Header: burger menu on the left (New session, Session infos, Font size, Detach / dock, Move chat to the other side, Chat log, Chatbot settings), each entry with an icon; the close button stays on the right
 - Floating window: New session, Font size and Dock stay as icons in the header; docked column and phone: everything in the burger menu
 - New optional host setting `settingsUrl` for the “Chatbot settings” entry (default: the app's start page)
 - Font size entry shortened to “Font size: 100 % → 125 %”
