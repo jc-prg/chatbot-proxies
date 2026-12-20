@@ -123,6 +123,7 @@ TEXTS = {
         "unknown_model": "Unbekanntes Modell: {model}",
         "backend_switch": "Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch (zuerst „Neu“).",
         "ollama_off": "Ollama ist in den Einstellungen nicht aktiviert.",
+        "session_load_backend": "Frühere Sessions lassen sich nur mit einem Ollama-Modell laden.",
         "file_path_invalid": "Ungültiger Dateipfad.",
         "upload_too_large": "Die Datei ist größer als {mb} MB.",
         "ollama_url_invalid": "Ollama-URL muss mit http:// oder https:// beginnen",
@@ -217,6 +218,7 @@ TEXTS = {
         "unknown_model": "Unknown model: {model}",
         "backend_switch": "Switching between Claude and Ollama starts a new conversation (press “New” first).",
         "ollama_off": "Ollama is not enabled in the settings.",
+        "session_load_backend": "Earlier sessions can only be loaded with an Ollama model.",
         "file_path_invalid": "Invalid file path.",
         "upload_too_large": "The file is larger than {mb} MB.",
         "ollama_url_invalid": "Ollama URL must start with http:// or https://",
@@ -767,7 +769,7 @@ def _chat_out() -> dict:
         "pending":    {"job_id": pending["job_id"], "elapsed_ms": round((now - pending["started"]) * 1000),
                        "steps": pending.get("steps") or [], "partial": pending.get("partial") or ""}
                       if pending else None,
-        "timeout_s":  SESSION_TIMEOUT,
+        "timeout_s":  0 if _backend_of(active_model) == "ollama" else SESSION_TIMEOUT,   # 0 = läuft nicht ab
         "model":      active_model,
         "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": think_enabled,
                        "think_ok": _model_name(active_model) not in no_think_models,
@@ -1624,7 +1626,9 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
         raise HTTPException(status_code=409, detail=_t("busy"))
 
     # Abgelaufenes Gespräch: diese Nachricht beginnt ein neues (Verlauf leer, neue Session)
-    if chat_state["last_active"] and time.time() - chat_state["last_active"] > SESSION_TIMEOUT:
+    # (Ollama-Gespräche laufen nicht ab: zustandslos, der Verlauf liegt im Dienst und im Session-Ordner)
+    if (_backend_of(active_model) != "ollama" and chat_state["last_active"]
+            and time.time() - chat_state["last_active"] > SESSION_TIMEOUT):
         _chat_reset()
     # Die Session des gemeinsamen Gesprächs gilt für alle Browser; eine neue entsteht erst mit der
     # ersten Nachricht (nach „Neu“ bzw. Ablauf ist session_id None)
@@ -1797,6 +1801,46 @@ async def list_sessions(x_api_key: Optional[str] = Header(default=None)):
     data = await _sessions("GET")
     return {**(data if isinstance(data, dict) else {"sessions": data}),
             "current": (chat_state["ollama_session"] or {}).get("id")}
+
+
+def _answer_text(a) -> str:
+    return a if isinstance(a, str) else json.dumps(a, ensure_ascii=False, indent=2)
+
+
+@app.post("/api/chat/sessions/{session_id}/load")
+async def load_session(session_id: str, x_api_key: Optional[str] = Header(default=None)):
+    """Frühere Session als aktuelles Gespräch laden: Verlauf aus dem Transcript des Archivs, die Session wird
+    fortgesetzt (neue Nachrichten landen wieder in ihrem Ordner)."""
+    _check_auth(x_api_key)
+    _sessions_ready()
+    if _backend_of(active_model) != "ollama":
+        raise HTTPException(status_code=400, detail=_t("session_load_backend"))
+    if chat_state["pending"]:
+        raise HTTPException(status_code=409, detail=_t("busy"))
+    data = await _sessions("GET", _session_id_ok(session_id))
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=502, detail=_t("empty_answer"))
+    _chat_reset()
+    for turn in data.get("transcript") or []:
+        if not isinstance(turn, dict):
+            continue
+        ts = turn.get("ts") if isinstance(turn.get("ts"), (int, float)) else time.time()
+        if isinstance(turn.get("prompt"), str):
+            chat_state["history"].append({"role": "user", "text": turn["prompt"], "ts": ts})
+        if turn.get("answer") not in (None, ""):
+            meta = {"elapsed_ms": turn.get("duration_ms") or 0}
+            if turn.get("tool_calls"):
+                meta["tool_calls"] = turn["tool_calls"]
+            if turn.get("request_not_finished"):
+                meta["request_not_finished"] = True
+            chat_state["history"].append({"role": "assistant", "text": _answer_text(turn["answer"]), "meta": meta, "ts": ts})
+        elif turn.get("error"):
+            chat_state["history"].append({"role": "error", "text": str(turn["error"]), "ts": ts})
+    del chat_state["history"][:-CHAT_MAX_HISTORY]
+    chat_state["ollama_session"] = {"id": session_id, "expires_at": data.get("expires_at")}
+    chat_state["last_active"] = time.time()
+    chat_state["rev"] += 1
+    return _chat_out()
 
 
 @app.patch("/api/chat/sessions/{session_id}")

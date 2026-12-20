@@ -149,7 +149,7 @@ body.cv-chat-left #cv-chat-resize-handle::after {
   left: auto; right: 4px; border-left: none; border-right: 2px solid color-mix(in srgb, var(--chat-header-fg) 50%, transparent); border-radius: 0 2px 0 0;
 }
 #cv-chat-close {
-  display: none;
+  display: block; flex-shrink: 0; margin-left: 8px;
   background: none;
   border: none;
   color: color-mix(in srgb, var(--chat-header-fg) 70%, transparent);
@@ -158,6 +158,7 @@ body.cv-chat-left #cv-chat-resize-handle::after {
   line-height: 1;
   padding: 0 4px;
 }
+#cv-chat-close:hover, #cv-chat-close:focus-visible { color: var(--chat-header-fg); }
 /* Smartphone: Position und Höhe setzt layoutPanel() aus dem visualViewport,
    damit das Fenster bei eingeblendeter Tastatur vollständig sichtbar bleibt */
 #cv-chat-panel.cv-compact {
@@ -172,39 +173,54 @@ body.cv-chat-left #cv-chat-resize-handle::after {
   border-radius: 0;
 }
 #cv-chat-panel.cv-compact #cv-chat-resize-handle { display: none; }
-#cv-chat-panel.cv-compact #cv-chat-close { display: block; }
-#cv-chat-panel.cv-compact #cv-chat-header { padding: 8px 12px; position: relative; }
+#cv-chat-panel.cv-compact #cv-chat-header { padding: 8px 12px; }
 
-/* Burger menu: only the model selection stays in the header; all other actions drop down from the burger */
-#cv-chat-burger { display: none; }
-#cv-chat-panel.cv-compact #cv-chat-burger {
+/* Burger menu (left of the title, all layouts): every header action is an entry (icon + text) of the dropdown;
+   only the title (brand, model, timer) and the close button stay in the header */
+#cv-chat-header { position: relative; justify-content: flex-start; gap: 6px; }
+#cv-chat-header > .cv-chat-htitle { flex: 1 1 auto; }
+#cv-chat-burger {
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  background: none; border: none; padding: 6px; margin-left: 8px; border-radius: 6px; cursor: pointer;
+  background: none; border: none; padding: 5px; margin: -2px 0 -2px -6px; border-radius: 6px; cursor: pointer;
   color: color-mix(in srgb, var(--chat-header-fg) 75%, transparent);
 }
 #cv-chat-burger svg { width: 20px; height: 20px; fill: none; }
 #cv-chat-burger:hover, #cv-chat-burger:focus-visible, #cv-chat-panel.cv-burger-open #cv-chat-burger {
   color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 12%, transparent);
 }
-#cv-chat-panel.cv-compact .cv-chat-hactions {
-  display: none; position: absolute; top: 100%; right: 8px; z-index: 20;
-  flex-direction: column; align-items: stretch; gap: 2px; min-width: 220px; max-width: calc(100vw - 16px); padding: 6px;
+#cv-chat-header > .cv-chat-hactions {
+  display: none; position: absolute; top: 100%; left: 8px; z-index: 20;
+  flex-direction: column; align-items: stretch; gap: 2px; min-width: 230px; max-width: calc(100% - 16px); padding: 6px;
   background: var(--chat-bg); border: 1px solid var(--chat-border); border-radius: var(--chat-radius); box-shadow: var(--chat-shadow);
+  font-weight: 400;
 }
-#cv-chat-panel.cv-compact.cv-burger-open .cv-chat-hactions { display: flex; }
-#cv-chat-panel.cv-compact .cv-chat-hactions > * {
-  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px;
-  border-radius: 6px; font: inherit; font-size: 14px; line-height: 1.3; text-align: left; color: var(--chat-fg); opacity: 1;
+#cv-chat-panel.cv-burger-open .cv-chat-hactions { display: flex; }
+.cv-chat-hactions > .cv-mi {
+  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 6px 10px;
+  background: none; border: none; border-radius: 6px; cursor: pointer; text-decoration: none;
+  font: inherit; font-size: 14px; line-height: 1.3; text-align: left; color: var(--chat-fg); opacity: 1;
 }
-#cv-chat-panel.cv-compact .cv-chat-hactions > [hidden] { display: none; }
-#cv-chat-panel.cv-compact .cv-chat-hactions > .cv-chat-hbtn:not(#cv-chat-fs) { display: none; }   /* dock / side: desktop only */
-#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-export:not([hidden]) { display: flex; }
-#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-info { white-space: pre-line; font-size: 12px; color: var(--chat-muted); }
-#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-info::after { content: attr(title); }
-#cv-chat-panel.cv-compact .cv-chat-hactions > .cv-chat-hbtn::after,
-#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-close::after { content: attr(title); font-size: 14px; }
-#cv-chat-panel.cv-compact .cv-chat-hactions > #cv-chat-close { display: flex; font-size: 22px; }
-#cv-chat-panel.cv-compact #cv-chat-close::after { margin-left: 2px; }
+.cv-chat-hactions > .cv-mi:hover, .cv-chat-hactions > .cv-mi:focus-visible { background: var(--chat-assistant-bg); color: var(--chat-primary); outline: none; }
+.cv-chat-hactions > .cv-mi svg { width: 16px; height: 16px; flex-shrink: 0; }
+.cv-chat-hactions > .cv-mi::after { content: attr(title); }
+.cv-chat-hactions > .cv-mi[hidden], .cv-chat-hactions > [hidden] { display: none; }
+.cv-chat-hactions > .cv-mi.active { color: var(--chat-primary); }
+.cv-mi-sep { width: 100%; height: 0; margin: 4px 0; border: none; border-top: 1px solid var(--chat-border); }
+#cv-chat-info-text { white-space: pre-line; padding: 4px 10px 8px 36px; font-size: 12px; color: var(--chat-muted); }
+/* Floating window: New / font size / dock / export are icons in the header (text = tooltip); the burger holds the rest */
+.cv-chat-hicons { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.cv-chat-hicons > .cv-mi {
+  display: flex; align-items: center; justify-content: center; padding: 4px; background: none; border: none; border-radius: 4px; cursor: pointer;
+  color: color-mix(in srgb, var(--chat-header-fg) 60%, transparent);
+}
+.cv-chat-hicons > .cv-mi:hover, .cv-chat-hicons > .cv-mi:focus-visible { color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 10%, transparent); }
+.cv-chat-hicons > .cv-mi svg { width: 16px; height: 16px; }
+.cv-chat-hicons > .cv-mi[hidden] { display: none; }
+.cv-chat-hicons > .cv-mi.active { color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 18%, transparent); }
+/* entries that only make sense on the desktop overlay / docked layout */
+#cv-chat-dock, #cv-chat-hside { display: none !important; }
+body.cv-chat-dockable #cv-chat-dock { display: flex !important; }
+#cv-chat-panel.cv-docked #cv-chat-hside { display: flex !important; }
 #cv-chat-panel.cv-compact #cv-chat-messages { padding: 10px; }
 /* unter 16px zoomt iOS beim Fokussieren in das Feld */
 #cv-chat-panel.cv-compact #cv-chat-input { font-size: max(16px, calc(13px * var(--cv-chat-fs, 1))); }
@@ -239,15 +255,7 @@ body.cv-chat-left #cv-chat-resize-handle::after {
 
 /* Eingeklinkt (ab 1800px): feste Spalte am Fensterrand unter der Navbar; der Inhalt rückt
    über --chat-dock-r/-l (body-padding, siehe notes.css) zusammen */
-.cv-chat-hbtn {
-  display: none; align-items: center; justify-content: center;
-  background: none; border: none; padding: 3px; border-radius: 4px;
-  color: color-mix(in srgb, var(--chat-header-fg) 60%, transparent); cursor: pointer;
-}
-.cv-chat-hbtn:hover, .cv-chat-hbtn:focus-visible { color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 10%, transparent); }
-.cv-chat-hbtn svg { width: 15px; height: 15px; }
 /* Schriftgröße der Nachrichten (cv_chat_ui.fs, 100/125/150 %, Bedienung wie die Markdown-Felder, md-editor.js) */
-#cv-chat-fs { display: flex; }
 #cv-chat-fs svg { width: 16px; height: 12px; }
 #cv-chat-fs.active { color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 18%, transparent); }
 #cv-chat-messages[data-fs="2"] { --cv-chat-fs: 1.25; }
@@ -266,10 +274,7 @@ body.cv-chat-left #cv-chat-resize-handle::after {
 .cv-chat-fs-menu button:hover { background: var(--chat-assistant-bg); color: var(--chat-primary); }
 .cv-chat-fs-menu button.active { font-weight: 600; color: var(--chat-primary); }
 .cv-chat-fs-menu button.active::before { content: "\2713"; position: absolute; left: 8px; }
-body.cv-chat-dockable #cv-chat-dock { display: flex; }
-#cv-chat-panel.cv-docked #cv-chat-hside { display: flex; }
-#cv-chat-panel.cv-docked #cv-chat-hside svg { width: 10px; height: 12px; fill: currentColor; }
-body.cv-chat-left #cv-chat-hside svg { transform: scaleX(-1); }
+body:not(.cv-chat-left) #cv-chat-hside svg { transform: scaleX(-1); }
 body.cv-chat-left #cv-chat-dock svg { transform: scaleX(-1); }
 #cv-chat-panel.cv-docked {
   top: var(--chat-dock-top); bottom: 0; right: 0; left: auto;
@@ -282,7 +287,6 @@ body.cv-chat-left #cv-chat-panel.cv-docked {
   left: 0; right: auto; border-width: 0 1px 0 0; box-shadow: 2px 0 12px rgba(0,0,0,0.08);
 }
 #cv-chat-panel.cv-docked #cv-chat-resize-handle { display: none; }
-#cv-chat-panel.cv-docked #cv-chat-close { display: block; }
 body.cv-chat-docked #cv-chat-bubble,
 body.cv-chat-docked #cv-chat-side,
 body.cv-chat-docked #cv-chat-offline-tip { display: none !important; }
@@ -305,30 +309,10 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
   user-select: none;
 }
 /* Left part (brand, model, session timer) stays on one line; it shrinks before the buttons do */
-#cv-chat-header > div:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#cv-chat-header > .cv-chat-hactions { flex-shrink: 0; }
-#cv-chat-header span:not(#cv-chat-info):not(.cv-chat-brand-accent):not(.cv-chat-brand) { opacity: 0.7; font-weight: 400; font-size: 11px; }
+#cv-chat-header > .cv-chat-htitle { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cv-chat-header span:not(.cv-chat-brand-accent):not(.cv-chat-brand) { opacity: 0.7; font-weight: 400; font-size: 11px; }
 /* „CVAI“: AI in Orange wie „App“ im Navbar-Titel (.navbar-brand span) */
 #cv-chat-header .cv-chat-brand-accent { color: var(--chat-brand-accent); margin-right: 4px; }
-#cv-chat-clear {
-  background: none;
-  border: none;
-  color: color-mix(in srgb, var(--chat-header-fg) 60%, transparent);
-  cursor: pointer;
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-#cv-chat-clear:hover { color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 10%, transparent); }
-#cv-chat-info {
-  color: color-mix(in srgb, var(--chat-header-fg) 50%, transparent);
-  cursor: default;
-  user-select: none;
-  display: flex;
-  align-items: center;
-  transition: color 0.15s;
-}
-#cv-chat-info:hover { color: var(--chat-header-fg); }
 #cv-chat-model {
   cursor: pointer;
   border-bottom: 1px dotted color-mix(in srgb, var(--chat-header-fg) 35%, transparent);
@@ -897,3 +881,17 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 .cv-step-done { font-size: 11px; color: var(--chat-muted); }
 .cv-step-done > summary { cursor: pointer; user-select: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-step-done > .cv-steps { margin: 2px 0 4px 10px; }
+
+/* Liste früherer Sessions im Chatbereich */
+.cv-sess-back { align-self: flex-start; background: none; border: none; padding: 0; font: inherit; font-size: calc(12px * var(--cv-chat-fs, 1)); color: var(--chat-primary); cursor: pointer; }
+.cv-sess-head { font-weight: 600; font-size: calc(13px * var(--cv-chat-fs, 1)); }
+.cv-sess-empty { font-size: calc(12px * var(--cv-chat-fs, 1)); opacity: .7; }
+.cv-sess-row { display: flex; align-items: stretch; gap: 4px; flex-shrink: 0; border: 1px solid var(--chat-border); border-radius: 8px; background: var(--chat-assistant-bg); }
+.cv-sess-row:hover, .cv-sess-row:focus-within, .cv-sess-row.current { border-color: var(--chat-primary); }
+.cv-sess-item { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; text-align: left; padding: 7px 10px; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
+.cv-sess-item:focus-visible, .cv-sess-del:focus-visible { outline: none; }
+.cv-sess-del { flex-shrink: 0; width: 32px; border: none; background: none; color: inherit; opacity: .55; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.cv-sess-del:hover, .cv-sess-del:focus-visible { opacity: 1; color: #c0392b; }
+.cv-sess-del svg { width: 15px; height: 15px; }
+.cv-sess-title { font-size: calc(13px * var(--cv-chat-fs, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-sess-meta { font-size: calc(11px * var(--cv-chat-fs, 1)); opacity: .65; }

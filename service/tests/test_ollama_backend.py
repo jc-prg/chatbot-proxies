@@ -422,3 +422,25 @@ def test_full_thinking_kept_in_history(svc, monkeypatch):
     svc.think_enabled = True
     _run(svc, monkeypatch, lambda r: httpx.Response(200, json={"answer": "ok", "information": {"thinking": long}}))
     assert svc.chat_state["history"][-1]["meta"]["thinking"] == long
+
+
+def test_load_session_builds_history(monkeypatch):
+    import asyncio
+    import main
+    detail = {"id": "20260101-000000-abcdefghij", "expires_at": 123, "transcript": [
+        {"ts": 1.0, "prompt": "Hallo", "answer": "Hi", "duration_ms": 5, "tool_calls": [{"name": "x"}]},
+        {"ts": 2.0, "prompt": "Fehler?", "error": "kaputt"}]}
+
+    async def fake(method, sid=None, body=None):
+        return detail
+    monkeypatch.setattr(main, "_sessions", fake)
+    monkeypatch.setattr(main, "_sessions_ready", lambda: None)
+    monkeypatch.setattr(main, "_check_auth", lambda k: None)
+    monkeypatch.setattr(main, "active_model", "ollama:test")
+    main._chat_reset()
+    out = asyncio.run(main.load_session(detail["id"], None))
+    roles = [e["role"] for e in out["history"]]
+    assert roles == ["user", "assistant", "user", "error"]
+    assert out["history"][1]["meta"]["tool_calls"] == [{"name": "x"}]
+    assert main.chat_state["ollama_session"]["id"] == detail["id"]
+    main._chat_reset()

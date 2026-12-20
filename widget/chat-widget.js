@@ -17,6 +17,8 @@
  *   confirm(msg)   → Promise<boolean>, default window.showConfirm or window.confirm
  *   dock           {minViewport, reserve, extraReserve(), changeEvent, maxFraction} — docked column
  *                  (maxFraction: at most this share of the window width, e.g. 1/3)
+ *   settingsUrl    URL (or function) of the chatbot settings page, target of the burger menu entry (default: appUrl())
+ *   openSettings   function: opens the settings in place instead of navigating to settingsUrl (return false = not handled)
  *   settingsPath, composeDir  texts in the diagnosis
  */
 (function () {
@@ -28,7 +30,7 @@
     de: {
       copyCmd: 'Befehl kopieren', copied: 'Kopiert', copyFailed: 'Kopieren nicht möglich', copy: 'Kopieren',
       open: 'Assistent öffnen', dragWidth: 'Breite ziehen', resetTitle: 'Gespräch zurücksetzen', resetBtn: 'Neu',
-      close: 'Schließen', menu: 'Menü', log: 'Protokoll', inputGrip: 'Höhe des Eingabefelds ziehen (Doppelklick: zurücksetzen)',
+      close: 'Schließen', menu: 'Menü', menuNew: 'Neue Session', menuInfo: 'Session-Infos', menuSettings: 'Chatbot-Einstellungen', log: 'Protokoll', inputGrip: 'Höhe des Eingabefelds ziehen (Doppelklick: zurücksetzen)',
       placeholder: 'Nachricht eingeben…', send: 'Senden', logTitle: 'Kommunikationsprotokoll',
       modelActive: '<b>{label}</b> ist aktiv – empfohlenes Modell für diesen Schritt.',
       modelRecommend: '<b>Modellwechsel empfohlen:</b> Für diesen Schritt {label} verwenden.',
@@ -46,7 +48,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
-      exportTitle: 'Gespräch als Markdown speichern', locToggle: 'Standort teilen',
+      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
@@ -59,7 +61,7 @@
       sessionClosing: 'Session wird in {t} geschlossen',
       sideRight: 'Chat nach rechts verschieben', sideLeft: 'Chat nach links verschieben',
       undock: 'Als Fenster lösen', dock: 'Als Spalte einklinken',
-      fsTitle: 'Schriftgröße {cur} % – klicken für {next} %, Rechtsklick: Größe wählen, Strg+Mausrad: stufenweise',
+      fsTitle: 'Schriftgröße: {cur} % → {next} %',
       resetFailed: 'Zurücksetzen fehlgeschlagen (Fehler {status}).', connError: 'Verbindungsfehler. Läuft der Chatbot-Service?',
       logEmpty: 'Noch keine Kommunikation protokolliert.', noData: '(keine Daten)',
       lTime: 'Zeit', lModel: 'Modell', lDuration: 'Dauer', lTokens: 'Tokens', lTps: 'Leistung', tokPerSec: 'Tokens/s', lSysPrompt: 'System-Prompt', yes: 'ja',
@@ -70,7 +72,7 @@
     en: {
       copyCmd: 'Copy command', copied: 'Copied', copyFailed: 'Copying not possible', copy: 'Copy',
       open: 'Open assistant', dragWidth: 'Drag to resize', resetTitle: 'Start a new conversation', resetBtn: 'New',
-      close: 'Close', menu: 'Menu', log: 'Log', inputGrip: 'Drag to resize the input (double-click: reset)',
+      close: 'Close', menu: 'Menu', menuNew: 'New session', menuInfo: 'Session infos', menuSettings: 'Chatbot settings', log: 'Log', inputGrip: 'Drag to resize the input (double-click: reset)',
       placeholder: 'Type a message…', send: 'Send', logTitle: 'Communication log',
       modelActive: '<b>{label}</b> is active – the recommended model for this step.',
       modelRecommend: '<b>Model change recommended:</b> use {label} for this step.',
@@ -88,7 +90,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
-      exportTitle: 'Save conversation as Markdown', locToggle: 'Share location',
+      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
@@ -101,7 +103,7 @@
       sessionClosing: 'Session closes in {t}',
       sideRight: 'Move chat to the right', sideLeft: 'Move chat to the left',
       undock: 'Detach as a window', dock: 'Dock as a column',
-      fsTitle: 'Font size {cur} % – click for {next} %, right-click: choose size, Ctrl+wheel: step by step',
+      fsTitle: 'Font size: {cur} % → {next} %',
       resetFailed: 'Reset failed (error {status}).', connError: 'Connection error. Is the chat bot service running?',
       logEmpty: 'Nothing logged yet.', noData: '(no data)',
       lTime: 'Time', lModel: 'Model', lDuration: 'Duration', lTokens: 'Tokens', lTps: 'Speed', tokPerSec: 'tokens/s', lSysPrompt: 'System prompt', yes: 'yes',
@@ -222,17 +224,23 @@
       <div id="cv-chat-resize-handle"></div>
       <div id="cv-chat-dock-resizer" title="${escapeHtml(t('dragWidth'))}"></div>
       <div id="cv-chat-header">
-        <div><span class="cv-chat-brand">${HOST.brandHtml || 'CV<span class="cv-chat-brand-accent">AI</span>'}</span> <span id="cv-chat-model">Claude</span><span id="cv-chat-timeout"></span></div>
         <button id="cv-chat-burger" type="button" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(t('menu'))}" aria-label="${escapeHtml(t('menu'))}"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
-        <div class="cv-chat-hactions">
-          <button id="cv-chat-export" class="cv-chat-hbtn" type="button" hidden title="${escapeHtml(t('exportTitle'))}">⤓</button>
-          <button id="cv-chat-clear" title="${escapeHtml(t('resetTitle'))}">${escapeHtml(t('resetBtn'))}</button>
-          <span id="cv-chat-info" title=""><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.5"/><rect x="7.25" y="7" width="1.5" height="5" rx="0.75" fill="currentColor"/><circle cx="8" cy="4.5" r="1" fill="currentColor"/></svg></span>
-          <button id="cv-chat-fs" class="cv-chat-hbtn" type="button"><svg viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 11 4 3.5 7 11M2.2 8h3.6"/><path d="M8.5 11 12 1l3.5 10M9.9 7.5h4.2"/></svg></button>
-          <button id="cv-chat-dock" class="cv-chat-hbtn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" xmlns="http://www.w3.org/2000/svg"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path class="cv-dock-bar" d="M10 2.5v11"/><rect class="cv-dock-fill" x="10" y="2.5" width="4.5" height="11" fill="currentColor" stroke="none" opacity=".55"/></svg></button>
-          <button id="cv-chat-hside" class="cv-chat-hbtn" type="button"><svg viewBox="0 0 14 16" xmlns="http://www.w3.org/2000/svg"><path d="M0 8 14 0v16z"/></svg></button>
-          <button id="cv-chat-close" title="${escapeHtml(t('close'))}">×</button>
+        <div class="cv-chat-htitle"><span class="cv-chat-brand">${HOST.brandHtml || 'CV<span class="cv-chat-brand-accent">AI</span>'}</span> <span id="cv-chat-model">Claude</span><span id="cv-chat-timeout"></span></div>
+        <div class="cv-chat-hicons"></div>
+        <div class="cv-chat-hactions" role="menu">
+          <button id="cv-chat-clear" class="cv-mi" type="button" role="menuitem" title="${escapeHtml(t('menuNew'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+          <button id="cv-chat-info" class="cv-mi" type="button" role="menuitem" title="${escapeHtml(t('menuInfo'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2V11.5"/><circle cx="8" cy="4.8" r=".6" fill="currentColor"/></svg></button>
+          <div id="cv-chat-info-text" hidden></div>
+          <button id="cv-chat-fs" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 11 4 3.5 7 11M2.2 8h3.6"/><path d="M8.5 11 12 1l3.5 10M9.9 7.5h4.2"/></svg></button>
+          <button id="cv-chat-dock" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path class="cv-dock-bar" d="M10 2.5v11"/><rect class="cv-dock-fill" x="10" y="2.5" width="4.5" height="11" fill="currentColor" stroke="none" opacity=".55"/></svg></button>
+          <button id="cv-chat-hside" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h12M10 4l4 4-4 4"/></svg></button>
+          <button id="cv-chat-export" class="cv-mi" type="button" role="menuitem" hidden title="${escapeHtml(t('exportTitle'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 13.5h11"/></svg></button>
+          <button id="cv-chat-sessions-menu" class="cv-mi" type="button" role="menuitem" hidden title="${escapeHtml(t('menuSessions'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
+          <button id="cv-chat-log-menu" class="cv-mi" type="button" role="menuitem" title="${escapeHtml(t('log'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 6h5M5.5 8.5h5M5.5 11h3"/></svg></button>
+          <hr class="cv-mi-sep">
+          <a id="cv-chat-settings" class="cv-mi" role="menuitem" title="${escapeHtml(t('menuSettings'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></svg></a>
         </div>
+        <button id="cv-chat-close" type="button" title="${escapeHtml(t('close'))}" aria-label="${escapeHtml(t('close'))}">×</button>
       </div>
       <div id="cv-chat-messages"></div>
       <div id="cv-chat-attach-list" hidden></div>
@@ -901,6 +909,22 @@
     div.appendChild(bar);
   }
 
+  // Chat folgt dem Ende (auch beim Denken), bis der Nutzer selbst nach oben scrollt; Absenden / Ende erreichen = wieder folgen
+  function stick(el) { if (el._follow !== false) el.scrollTop = el.scrollHeight; }
+  function trackFollow(el) {
+    let lastTop = 0;
+    el.addEventListener('scroll', () => {
+      const top = el.scrollTop;
+      if (el.scrollHeight - top - el.clientHeight < 40) el._follow = true;       // am Ende: wieder automatisch folgen
+      else if (top < lastTop) el._follow = false;                                 // Nutzer scrollt nach oben
+      lastTop = top;
+    }, { passive: true });
+    // Inhalt wächst auch zwischen zwei Renderings (Bilder laden, Details klappen auf): beim Folgen am Ende bleiben
+    const follow = () => stick(el);
+    new MutationObserver(follow).observe(el, { childList: true, subtree: true, characterData: true });
+    el.addEventListener('load', follow, true);
+  }
+
   function appendMessage(container, role, text, meta, extra) {
     const div = document.createElement('div');
     div.className = `cv-msg ${role}`;
@@ -908,7 +932,7 @@
     if (role === 'assistant') ({ text, model: hintModel } = extractModelHint(text));
     const finish = () => {
       if (hintModel) appendModelHint(container, hintModel);
-      container.scrollTop = container.scrollHeight;
+      stick(container);
     };
     if (role === 'assistant') {
       div.innerHTML = renderMarkdown(text);
@@ -964,7 +988,7 @@
       <span>${escapeHtml(t(modelCtl && modelCtl.backend() === 'ollama' ? 'thinkingOllama' : 'thinking'))} <span class="cv-typing-time">(0s)</span></span>
     `;
     container.appendChild(div);
-    container.scrollTop = container.scrollHeight;
+    stick(container);
     const timeEl = div.querySelector('.cv-typing-time');
     const start = startMs || Date.now();
     div._timer = setInterval(() => {
@@ -981,7 +1005,7 @@
       hint.innerHTML = `${escapeHtml(t('slow'))} <button class="cv-cancel-btn">${escapeHtml(t('cancel'))}</button>`;
       hint.querySelector('.cv-cancel-btn').addEventListener('click', onCancel);
       container.appendChild(hint);
-      container.scrollTop = container.scrollHeight;
+      stick(container);
       div._slowHint = hint;
     };
     return div;
@@ -991,12 +1015,15 @@
     injectStyles();
     const { bubble, panel, sideBtn } = buildHTML();
     const messagesEl = panel.querySelector('#cv-chat-messages');
+    trackFollow(messagesEl);
     const inputEl = panel.querySelector('#cv-chat-input');
     const sendBtn = panel.querySelector('#cv-chat-send');
     const clearBtn  = panel.querySelector('#cv-chat-clear');
     const infoEl    = panel.querySelector('#cv-chat-info');
+    const infoText  = panel.querySelector('#cv-chat-info-text');
 
     // Tokenverbrauch der Session (Summe aller Aufrufe, vom Chatbot-Dienst geliefert)
+    let infoLines = '';
     function updateInfoTitle() {
       const lines = [`Session: ${sessionId || t('infoNew')}`];
       const u = usage;
@@ -1015,8 +1042,9 @@
       } else {
         lines.push('', t('usageNone'));
       }
-      infoEl.title = lines.join('\n');
-    }
+      infoLines = lines.join('\n');
+      infoText.textContent = infoLines;
+          }
 
     function updateBubbleState() {
       const open = panel.classList.contains('open');
@@ -1326,7 +1354,7 @@
           info.className = 'cv-msg cv-info-msg';
           info.textContent = t('modelSwitched', { label: formatModelLabel(currentModel) });
           messagesEl.appendChild(info);
-          messagesEl.scrollTop = messagesEl.scrollHeight;
+          stick(messagesEl);
         }
       } catch (_) {}
       updateModelHints();
@@ -1377,7 +1405,12 @@
     }
 
     function tickTimeout() {
-      if (!lastActivity) { timeoutEl.textContent = ''; timeoutEl.className = ''; return; }
+      if (!lastActivity || !SESSION_TIMEOUT_MS) {   // kein Ablauf (Ollama)
+        timeoutEl.textContent = ''; timeoutEl.className = '';
+        if (warnMsgEl) { warnMsgEl.remove(); warnMsgEl = null; }
+        warnShown = false; sessionDead = false;
+        return;
+      }
       const remaining = SESSION_TIMEOUT_MS - (Date.now() - lastActivity);
       if (remaining <= 0) {
         timeoutEl.textContent = t('sessionEnded');
@@ -1392,7 +1425,7 @@
             warnMsgEl.className = 'cv-msg cv-session-warn expired';
             warnMsgEl.textContent = t('sessionEndedMsg');
             messagesEl.appendChild(warnMsgEl);
-            messagesEl.scrollTop = messagesEl.scrollHeight;
+            stick(messagesEl);
           }
         }
         return;
@@ -1405,7 +1438,7 @@
         warnMsgEl.className = 'cv-msg cv-session-warn';
         warnMsgEl.textContent = t('sessionClosing', { t: mmss(remaining) });
         messagesEl.appendChild(warnMsgEl);
-        messagesEl.scrollTop = messagesEl.scrollHeight;
+        stick(messagesEl);
       } else if (warnMsgEl && !sessionDead) {
         warnMsgEl.textContent = t('sessionClosing', { t: mmss(remaining) });
       }
@@ -1611,7 +1644,7 @@
     dockBtn.addEventListener('click', () => {
       saveUi({ dock: !loadUi().dock });
       applyDock();
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      stick(messagesEl);
     });
 
     // Breite der eingeklinkten Spalte ziehen (Innenkante)
@@ -1691,7 +1724,25 @@
       inputEl.blur();
       if (panel.classList.contains('open')) bubble.click();
     });
-    // Burger menu (compact layout): the header actions open as a dropdown
+    // Floating window: New / font size / dock (/ export) are icons in the header, the burger holds the rest.
+    // Docked column and phone: everything is in the burger menu. The entries move between the two containers.
+    const hIcons = panel.querySelector('.cv-chat-hicons'), hMenu = panel.querySelector('.cv-chat-hactions');
+    const byId = id => panel.querySelector('#' + id);
+    let placedMode = null;
+    function placeActions() {
+      const icons = !panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact');
+      if (icons === placedMode) return;
+      placedMode = icons;
+      const sep = panel.querySelector('.cv-mi-sep');
+      const order = ['cv-chat-clear', 'cv-chat-info', 'cv-chat-info-text', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-hside', 'cv-chat-export', 'cv-chat-sessions-menu', 'cv-chat-log-menu'];
+      const inIcons = new Set(icons ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export'] : []);
+      order.forEach(id => (inIcons.has(id) ? hIcons : hMenu).insertBefore(byId(id), inIcons.has(id) ? null : sep));
+      panel.classList.toggle('cv-icons', icons);
+    }
+    new MutationObserver(placeActions).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    placeActions();
+    byId('cv-chat-log-menu').addEventListener('click', () => byId('cv-chat-log-btn').click());
+    // Burger menu: the header actions open as a dropdown
     const burgerBtn = panel.querySelector('#cv-chat-burger');
     function setBurger(open) {
       panel.classList.toggle('cv-burger-open', open);
@@ -1700,8 +1751,21 @@
     burgerBtn.addEventListener('click', e => { e.stopPropagation(); setBurger(!panel.classList.contains('cv-burger-open')); });
     // an action closes the menu (the info entry only shows its text); a tap elsewhere as well
     panel.querySelector('.cv-chat-hactions').addEventListener('click', e => {
-      if (e.target.closest('button')) setBurger(false);
+      if (e.target.closest('#cv-chat-info')) { infoText.hidden = !infoText.hidden; return; }   // only shows its text
+      if (e.target.closest('button, a')) setBurger(false);
     });
+    // Chatbot settings: link of the host (settingsUrl, string or function), else the app's start page
+    const settingsLink = panel.querySelector('#cv-chat-settings');
+    settingsLink.addEventListener('click', e => {
+      e.preventDefault();
+      // Host hook openSettings(): opens the settings in place (returns true when handled)
+      try { if (typeof HOST.openSettings === 'function' && HOST.openSettings() !== false) return; } catch (_) { /* fall back to the link */ }
+      let u = '';
+      try { u = typeof HOST.settingsUrl === 'function' ? HOST.settingsUrl() : (HOST.settingsUrl || ''); } catch (_) { /* ignore */ }
+      location.href = u || appUrl();
+    });
+    settingsLink.tabIndex = 0;
+    settingsLink.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); settingsLink.click(); } });
     document.addEventListener('pointerdown', e => {
       if (panel.classList.contains('cv-burger-open') && !e.target.closest('#cv-chat-burger, .cv-chat-hactions')) setBurger(false);
     });
@@ -1774,7 +1838,103 @@
                              Math.max(0, 120000 - (Date.now() - startMs)));
     }
 
+    // Liste früherer Sessions (statt des Verlaufs im Chatbereich); null = normaler Chat
+    let sessionList = null;
+    function renderSessions() {
+      messagesEl.innerHTML = '';
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'cv-sess-back';
+      back.textContent = t('sessionsBack');
+      back.addEventListener('click', () => { sessionList = null; renderChat(); });
+      messagesEl.appendChild(back);
+      const head = document.createElement('div');
+      head.className = 'cv-sess-head';
+      head.textContent = t('sessionsTitle');
+      messagesEl.appendChild(head);
+      if (!sessionList.length) {
+        const e = document.createElement('div');
+        e.className = 'cv-sess-empty';
+        e.textContent = t('sessionsEmpty');
+        messagesEl.appendChild(e);
+      }
+      sessionList.forEach(s => {
+        // Titel „<App>: <Frage>“: der Zusatz (App) wandert in die zweite Zeile
+        const full = String(s.title || '').trim();
+        const m = /^([^:\n]{1,40}):\s+(\S[\s\S]*)$/.exec(full);
+        const prefix = m ? m[1] : '';
+        const title = (m ? m[2] : full) || t('sessionsNoTitle');
+        const row = document.createElement('div');
+        row.className = 'cv-sess-row' + (s.current ? ' current' : '');
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cv-sess-item';
+        b.title = full || title;
+        const ti = document.createElement('span');
+        ti.className = 'cv-sess-title';
+        ti.textContent = title;
+        const me = document.createElement('span');
+        me.className = 'cv-sess-meta';
+        const when = s.last_used_at || s.created_at;
+        me.textContent = [prefix, when ? new Date(when * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }) : '',
+          s.turns != null ? t('sessionsTurns', { n: s.turns }) : ''].filter(Boolean).join(' · ');
+        b.append(ti, me);
+        b.addEventListener('click', () => loadSession(s.id));
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'cv-sess-del';
+        del.title = t('sessionDelete');
+        del.setAttribute('aria-label', t('sessionDelete'));
+        del.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5M6.5 7v4M9.5 7v4"/></svg>';
+        del.addEventListener('click', () => deleteSession(s.id, title));
+        row.append(b, del);
+        messagesEl.appendChild(row);
+      });
+      messagesEl.scrollTop = 0;
+    }
+    async function deleteSession(id, title) {
+      const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
+      let ok = false;
+      try { ok = await ask(t('sessionDeleteConfirm', { title }), { okLabel: t('sessionDeleteOk'), cancelLabel: t('cancel'), danger: true }); } catch (_) { return; }
+      if (!ok) return;
+      try {
+        const res = await fetch(API + 'chat/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
+        if (!res.ok) { appendMessage(messagesEl, 'error', t('sessionDeleteFailed', { status: res.status })); return; }
+        sessionList = sessionList.filter(x => x.id !== id);
+        renderSessions();
+        sync();   // war es die aktuelle Session, löst der Dienst den Ordner (Verlauf bleibt)
+      } catch (_) {
+        appendMessage(messagesEl, 'error', t('connError'));
+      }
+    }
+    async function loadSession(id) {
+      try {
+        const res = await fetch(API + 'chat/sessions/' + encodeURIComponent(id) + '/load', { method: 'POST' });
+        if (res.ok) { sessionList = null; applyState(await res.json(), true); return; }
+        let msg = t('sessionsFailed', { status: res.status });
+        try { const j = await res.json(); if (j && typeof j.detail === 'string') msg = j.detail; } catch (_) {}
+        appendMessage(messagesEl, 'error', msg);
+      } catch (_) {
+        appendMessage(messagesEl, 'error', t('connError'));
+      }
+    }
+    byId('cv-chat-sessions-menu').addEventListener('click', async () => {
+      try {
+        const res = await fetch(API + 'chat/sessions', { cache: 'no-store' });
+        if (!res.ok) { sessionList = []; renderSessions(); appendMessage(messagesEl, 'error', t('sessionsFailed', { status: res.status })); return; }
+        const d = await res.json();
+        const list = (Array.isArray(d.sessions) ? d.sessions : []).filter(s => s && s.id);
+        list.sort((a, b) => (b.last_used_at || b.created_at || 0) - (a.last_used_at || a.created_at || 0));
+        sessionList = list.map(s => ({ ...s, current: s.id === d.current }));
+        renderSessions();
+      } catch (_) {
+        appendMessage(messagesEl, 'error', t('connError'));
+      }
+    });
+
     function renderChat() {
+      if (sessionList) { renderSessions(); return; }
+      const keepTop = messagesEl._follow === false ? messagesEl.scrollTop : null;
       clearTyping();
       messagesEl.innerHTML = '';
       history.forEach((m, i) => appendMessage(messagesEl, m.role, m.text, m.role === 'assistant' && m.meta
@@ -1789,7 +1949,7 @@
           : m.role === 'user' && m.attachments ? { attachments: m.attachments } : undefined));
       if (pending) { showTyping(pending.started); renderLive(); }
       if (warnMsgEl) messagesEl.appendChild(warnMsgEl);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      if (keepTop != null) messagesEl.scrollTop = keepTop; else stick(messagesEl);
     }
 
     function refreshBusy() {
@@ -1809,7 +1969,7 @@
       sessionId = d.session_id || null;
       usage     = d.usage || null;
       history   = d.history || [];
-      if (d.timeout_s) SESSION_TIMEOUT_MS = d.timeout_s * 1000;
+      if (d.timeout_s != null) SESSION_TIMEOUT_MS = d.timeout_s * 1000;
       pending = d.pending ? { job_id: d.pending.job_id, started: Date.now() - (d.pending.elapsed_ms || 0),
                               steps: d.pending.steps || [], partial: d.pending.partial || '' } : null;
       const act = d.idle_ms == null ? 0 : Date.now() - d.idle_ms;
@@ -1823,6 +1983,7 @@
       }
       renderChat();
       exportBtn.hidden = !history.length;
+      byId('cv-chat-sessions-menu').hidden = !(d.features && d.features.backend === 'ollama');
       updateInfoTitle();
       refreshBusy();
       tickTimeout();
@@ -1869,12 +2030,13 @@
         layoutPanel();
         // Auf dem Smartphone nicht automatisch fokussieren, sonst verdeckt die Tastatur sofort den Verlauf
         if (!compactMq.matches) inputEl.focus();
-        messagesEl.scrollTop = messagesEl.scrollHeight;
+        stick(messagesEl);
       }
     });
 
     // „Neu“: Gespräch für alle Browser zurücksetzen (bricht eine laufende Anfrage ab)
     clearBtn.addEventListener('click', async () => {
+      sessionList = null;
       try {
         const res = await fetch(API + 'chat/reset', { method: 'POST' });
         if (res.ok) { applyState(await res.json(), true); return; }
@@ -2084,8 +2246,10 @@
     sendBtn.addEventListener('click', async () => {
       const text = inputEl.value.trim();
       if (!text || busy) return;
+      if (sessionList) { sessionList = null; renderChat(); }
 
       sending = true;
+      messagesEl._follow = true;
       refreshBusy();
       inputEl.value = '';
       autoSizeInput();

@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.1 — 2026-12-20
+
+- Header: burger menu on the left (New session, Session infos, Font size, Detach / dock, Move chat to the other side, Chat log, Chatbot settings), each entry with an icon; the close button stays on the right
+- Floating window: New session, Font size and Dock stay as icons in the header; docked column and phone: everything in the burger menu
+- New optional host setting `settingsUrl` for the “Chatbot settings” entry (default: the app's start page)
+- Font size entry shortened to “Font size: 100 % → 125 %”
+
 ## v0.2.0 — 2026-12-20
 
 Ollama as a second backend next to Claude.
