@@ -1130,7 +1130,11 @@
       window.cvChatOffline = v;
       window.cvChatStatus = status;
       // Version of the chat bot (service + widget, file VERSION) as tooltip of the header title
-      if (status && status.version) panel.querySelector('.cv-chat-brand')?.setAttribute('title', 'Chatbot v' + status.version);
+      if (status && status.version) {
+        panel.querySelector('.cv-chat-brand')?.setAttribute('title', 'Chatbot v' + status.version);
+        // …and in gray after the burger menu's last entry (data-ver, shown via ::before — chat-widget.css)
+        panel.querySelector('#cv-chat-settings')?.setAttribute('data-ver', status.version);
+      }
       bubble.classList.toggle('offline', v);
       const msg = v ? (status.message || TIP_DEFAULT) : '';
       offlineTip.innerHTML = '';
