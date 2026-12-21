@@ -225,6 +225,56 @@ def read_transcript(settings: Settings, session_id: str) -> list[dict]:
     return out
 
 
+MAX_QUERY = 200
+SNIPPET_CONTEXT = 60
+MAX_SNIPPETS = 3
+
+
+def _flatten(value: Any) -> str:
+    """The searchable text of a transcript value (strings, nested lists/dicts)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return " ".join(_flatten(v) for v in value.values())
+    if isinstance(value, list):
+        return " ".join(_flatten(v) for v in value)
+    return ""
+
+
+def _snippet(text: str, pos: int, length: int) -> str:
+    a, b = max(0, pos - SNIPPET_CONTEXT), min(len(text), pos + length + SNIPPET_CONTEXT)
+    return ("…" if a else "") + " ".join(text[a:b].split()) + ("…" if b < len(text) else "")
+
+
+def search(settings: Settings, rows: list[dict], query: str) -> list[dict]:
+    """Sessions among rows whose title, id or transcript (prompts, answers, errors) contain the query
+    (case-insensitive substring). Each hit is public(row) plus 'matches': [{where, turn, snippet}] (at most
+    MAX_SNIPPETS; file contents and tool results are not searched). Order of rows is kept."""
+    q = " ".join(query.split())[:MAX_QUERY].lower()
+    if not q:
+        return [public(r) for r in rows]
+    out = []
+    for row in rows:
+        matches = []
+        if q in row["title"].lower():
+            matches.append({"where": "title", "turn": None, "snippet": row["title"]})
+        if q in row["id"]:
+            matches.append({"where": "id", "turn": None, "snippet": row["id"]})
+        try:
+            turns = read_transcript(settings, row["id"])
+        except ToolError:
+            turns = []
+        for i, turn in enumerate(turns):
+            for field in ("prompt", "answer", "error"):
+                text = _flatten(turn.get(field))
+                pos = text.lower().find(q)
+                if pos >= 0 and len(matches) < MAX_SNIPPETS:
+                    matches.append({"where": field, "turn": i, "snippet": _snippet(text, pos, len(q))})
+        if matches:
+            out.append({**public(row), "matches": matches})
+    return out
+
+
 def file_tree(settings: Settings, excludes: list[str], session_id: str) -> dict:
     """The visible files of the session: [{path, size, modified}] (directories are implied by the paths)."""
     try:

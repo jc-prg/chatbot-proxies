@@ -309,6 +309,8 @@ class McpService:
             body = await self._json_body(request) if request.method in ("POST", "PATCH") else {}
             if request.method == "GET" and request.query_params.get("brief") == "1":
                 body = {"brief": True}
+            elif request.method == "GET" and request.query_params.get("q", "").strip():
+                body = {"q": request.query_params["q"].strip()}
             resp, nbytes = await anyio.to_thread.run_sync(partial(self._session_action, kc, request.method, sid,
                                                                   sub, body))
             return resp
@@ -373,8 +375,12 @@ class McpService:
                     raise Invalid(f"unknown fields: {', '.join(sorted(unknown))}")
                 row = sessions.create(db, s, kc, body.get("ttl_days"), body.get("title"))
                 return JSONResponse(row, status_code=201), None
-            rows = [sessions.public(r) for r in db.list_sessions(key_id=kc.id) if r["expires_at"] >= time.time()]
-            return JSONResponse({"sessions": rows, "ttl_days": kc.session_ttl_days}), None
+            rows = [r for r in db.list_sessions(key_id=kc.id) if r["expires_at"] >= time.time()]
+            if body.get("q"):       # search in title, id and conversation (prompts, answers, errors)
+                found = sessions.search(s, rows, body["q"])
+                return JSONResponse({"sessions": found, "ttl_days": kc.session_ttl_days, "query": body["q"]}), None
+            return JSONResponse({"sessions": [sessions.public(r) for r in rows],
+                                 "ttl_days": kc.session_ttl_days}), None
         if sub not in (None, "turns"):
             raise SessionApiError(404, "not found", "not_found")
         row = sessions.get_active(db, sid, kc.id)

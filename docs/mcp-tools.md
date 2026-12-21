@@ -51,7 +51,7 @@ Session API on the MCP port (same key headers as `/mcp`, JSON):
 |---|---|
 | `GET /sessions/info` | `{file_modes, ttl_days, ttl_range}` of the key (`ttl_days` = its default lifetime of new sessions; also for keys without `session`) |
 | `POST /sessions` | `{ttl_days?, title?}` → 201 `{id, key_id, key_name, title, created_at, last_used_at, expires_at, turns, bytes}` |
-| `GET /sessions` | The key's sessions that have not expired: `{sessions: [...], ttl_days}` |
+| `GET /sessions` | The key's sessions that have not expired: `{sessions: [...], ttl_days}`. With `?q=text` only sessions whose title, id or conversation (prompts, answers, errors; case-insensitive substring; no file contents) contain the text, each with `matches: [{where: title\|id\|prompt\|answer\|error, turn, snippet}]` (up to 3) |
 | `GET /sessions/{id}` | Metadata plus `transcript` (list of turns) and `files: [{path, size, modified}]`, `truncated`; `?brief=1` = metadata only |
 | `PATCH /sessions/{id}` | `{ttl_days?, title?}` – `ttl_days` sets the expiry to now + 1–30 days |
 | `DELETE /sessions/{id}` | Deletes the session with its folder and conversation |

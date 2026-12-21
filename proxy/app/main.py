@@ -19,7 +19,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import uvicorn
@@ -1176,7 +1176,7 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         return await file_endpoint(request, work)
 
     async def session_api(request: Request) -> Response:
-        """The MCP key's sessions (archive of the test client): GET|POST /sessions, GET|PATCH|DELETE /sessions/{id},
+        """The MCP key's sessions (archive of the test client): GET|POST /sessions (GET ?q=text searches titles and conversations), GET|PATCH|DELETE /sessions/{id},
         forwarded to the MCP server's session API with the MCP key (X-MCP-Key, test session or MCP_ACCESS_KEY).
         POST creates a session before a run, e.g. to upload attachments into it."""
         try:
@@ -1195,6 +1195,9 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                 except ValueError as e:
                     raise ProxyError(400, "invalid_json", f"invalid JSON: {e}")
             path = "/sessions" + (f"/{sid}" if sid else "")
+            q = (request.query_params.get("q") or "").strip()
+            if q and not sid and request.method == "GET":     # search in title and conversation
+                path += "?" + urlencode({"q": q[:200]})
             data = await runner.sessions.call(mcp_key_of(request), request.method, path, body)
             return JSONResponse(data)
         except ProxyError as e:

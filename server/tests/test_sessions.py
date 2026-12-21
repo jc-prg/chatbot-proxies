@@ -240,6 +240,16 @@ def test_session_mode_end_to_end(servers, workspace):
     assert det["files"][0]["path"] == "a.txt"
     status, lst = api(mcp_url, secret, "GET", "/sessions")
     assert [x["id"] for x in lst["sessions"]] == [sid]
+    # search: title, id and conversation, only the key's own sessions
+    status, found = api(mcp_url, secret, "GET", "/sessions?q=REPORT")
+    assert [x["id"] for x in found["sessions"]] == [sid] and found["sessions"][0]["matches"][0]["where"] == "title"
+    status, found = api(mcp_url, secret, "POST", f"/sessions/{sid}/turns",
+                        json={"prompt": "p", "answer": {"text": "The quarterly Budget figures"}})
+    status, found = api(mcp_url, secret, "GET", "/sessions?q=budget%20fig")
+    m = found["sessions"][0]["matches"][0]
+    assert m["where"] == "answer" and "Budget figures" in m["snippet"] and m["turn"] == 1
+    assert api(mcp_url, secret, "GET", "/sessions?q=nothing-like-this")[1]["sessions"] == []
+    assert api(mcp_url, other, "GET", "/sessions?q=budget")[1]["sessions"] == []
     status, upd = api(mcp_url, secret, "PATCH", f"/sessions/{sid}", json={"ttl_days": 30})
     assert status == 200 and upd["expires_at"] > time.time() + 29 * 86400
     assert api(mcp_url, secret, "PATCH", f"/sessions/{sid}", json={"ttl_days": 0})[0] == 400

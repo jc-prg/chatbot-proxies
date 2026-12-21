@@ -101,7 +101,7 @@ in the MCP access log:
 |---|---|
 | `GET /mcp/tools` | `{"tools": [...], "file_modes", "session_ttl_days", "session_ttl_range"}` – the tools and file modes of the MCP key (the client offers uploads only with `write_file`) |
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
-| `GET\|POST /sessions`, `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
+| `GET\|POST /sessions` (`GET ?q=text` searches titles and conversations), `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
 | `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
 
 `POST /system-prompt` (proxy key or test session, like `/run`): the same body as `/run`, `prompt` optional →
@@ -177,7 +177,7 @@ while a conversation is shown asks first and starts a new conversation. Without 
 its own session (Retry/Proceed reuse the one of the answer). The section "Session archive" (collapsed at first;
 loaded when opened, with a reload icon) lists the key's sessions – title, created, turns, time left – with
 "Open" (the successful turns become the conversation and its history; the session is continued), "Keep n days"
-(sets the expiry to the chosen "Session kept for", or the key's default, from now) and "Delete". A request to an expired session shows the
+(sets the expiry to the chosen "Session kept for", or the key's default, from now) and "Delete". The search box above the list (debounced, Enter searches at once) filters by title and conversation via `GET /sessions?q=`; hits in the conversation show a marked snippet. A request to an expired session shows the
 error and forgets the session id.
 Test sessions: opened from the admin frontend ("Test client" of a key, see
 [admin-frontend.md](admin-frontend.md)), the page takes the token from the URL fragment and uses it as proxy key; the

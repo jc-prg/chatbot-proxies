@@ -82,6 +82,8 @@
   #form .archive { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
   #form .archive .item { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
   #form .archive .item.current { border-color: var(--accent); }
+  #form .archive .snip { font-size: 12px; color: var(--muted, #666); overflow-wrap: anywhere; }
+  #form .archive .snip mark { background: #fde68a; color: #1d2330; border-radius: 2px; }
   #form .archive .title { font-weight: 500; overflow-wrap: anywhere; }
   #form .archive .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
   #form .archive .acts button { padding: 2px 8px; font-size: 12px; }
@@ -305,6 +307,7 @@
     <fieldset data-section="archive">
       <legend tabindex="0" role="button" aria-expanded="true">Session archive<span class="sec-sum"></span><button type="button" id="archiveRefresh" class="sec-icon" title="Reload the list of sessions" aria-label="Reload the list of sessions"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></legend>
       <div class="hint">Conversations in file mode “Session” of this MCP key: their folder and their questions and answers, kept until they expire.</div>
+      <input type="search" id="archiveSearch" placeholder="Search titles and conversations…" maxlength="200" autocomplete="off" aria-label="Search the session archive">
       <div id="archiveList" class="archive"></div>
     </fieldset>
 
@@ -1434,6 +1437,17 @@ $("fileMode").addEventListener("change", () => {
 $("sessionTtl").addEventListener("change", updateFileModeInfo);
 $("keepSession").addEventListener("change", updateFileModeInfo);
 
+// escaped text with the (case-insensitive) search words marked
+function highlight(text, q) {
+  const t = esc(text), needle = esc(q);
+  if (!needle) return t;
+  const i = t.toLowerCase().indexOf(needle.toLowerCase());
+  return i < 0 ? t : t.slice(0, i) + "<mark>" + t.slice(i, i + needle.length) + "</mark>" + t.slice(i + needle.length);
+}
+let archiveTimer = null;
+$("archiveSearch").addEventListener("input", () => { clearTimeout(archiveTimer); archiveTimer = setTimeout(loadArchive, 300); });
+$("archiveSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(archiveTimer); loadArchive(); } });
+
 async function loadArchive() {
   const box = $("archiveList");
   if (!$("key").value) { box.innerHTML = '<div class="hint">Enter the proxy API key first.</div>'; return; }
@@ -1444,15 +1458,17 @@ async function loadArchive() {
   }
   box.innerHTML = '<div class="hint">Loading…</div>';
   try {
-    const { sessions } = await sessionCall("GET", "/sessions");
-    archiveCount = sessions.length;
+    const q = $("archiveSearch").value.trim();
+    const { sessions } = await sessionCall("GET", "/sessions" + (q ? "?q=" + encodeURIComponent(q) : ""));
+    if (!q) archiveCount = sessions.length;
     box.innerHTML = sessions.length ? sessions.map((x) => `<div class="item${fileSession && fileSession.id === x.id ? " current" : ""}">`
       + `<div class="title">${esc(x.title || "(untitled)")}</div>`
       + `<div class="hint">${new Date(x.created_at * 1000).toLocaleString()} · ${x.turns} ${x.turns === 1 ? "turn" : "turns"} · ${daysLeft(x.expires_at)}</div>`
+      + (x.matches || []).filter((m) => m.where !== "title").map((m) => `<div class="snip">${esc(m.where)}${m.turn === null ? "" : " (turn " + (m.turn + 1) + ")"}: ${highlight(m.snippet, q)}</div>`).join("")
       + `<div class="acts"><button type="button" data-arch="open" data-id="${esc(x.id)}">Open</button>`
       + (ttlChoice() ? `<button type="button" data-arch="extend" data-id="${esc(x.id)}" title="Keep it for the time chosen in “Session kept for” from now on">Keep ${ttlChoice() === 1 ? "1 day" : ttlChoice() + " days"}</button>` : "")
       + `<button type="button" data-arch="delete" data-id="${esc(x.id)}">Delete</button></div></div>`).join("")
-      : '<div class="hint">No sessions yet.</div>';
+      : `<div class="hint">${q ? "No session matches." : "No sessions yet."}</div>`;
   } catch (e) {
     archiveCount = null;
     box.innerHTML = `<div class="hint err">${esc(e.message)}</div>`;
