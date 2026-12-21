@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import __version__, sessions, tools_exec, tools_fs, tools_skills, tools_web, upstream
+from . import __version__, sessions, tools_docs, tools_exec, tools_fs, tools_skills, tools_web, upstream
 from .catalog import BY_NAME
 from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
@@ -35,6 +35,7 @@ IMPLEMENTATIONS = {
     "list_dir": tools_fs.list_dir,
     "file_info": tools_fs.file_info,
     "read_file": tools_fs.read_file,
+    "read_document": tools_docs.read_document,
     "write_file": tools_fs.write_file,
     "copy_file": tools_fs.copy_file,
     "rename_file": tools_fs.rename_file,

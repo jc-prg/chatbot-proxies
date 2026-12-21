@@ -12,6 +12,7 @@ reports "not found").
 | `list_dir` | | `path` (default `.`), `recursive` | `{path, entries:[{path, type, size, modified}], truncated}` |
 | `file_info` | | `path` | `{path, type, size, modified}` |
 | `read_file` | | `path`, `encoding` (`utf-8`/`base64`), `offset`, `max_bytes` | metadata block + raw content block |
+| `read_document` | | `path`, `offset`, `max_chars` | metadata `{path, format, size, offset, length, truncated, next_offset?, note?}` + Markdown block of a PDF, `.docx`, `.pptx`, `.odt`, `.odp` or `.ods` file (see below) |
 | `write_file` | ✓ | `path`, `content`, `encoding`, `overwrite` | `{path, size, written}` – missing parent directories are created; a path ending in `/` is rejected; atomic |
 | `copy_file` | ✓ | `source`, `destination`, `overwrite` | `{source, destination, size}` |
 | `rename_file` | ✓ | `source`, `destination`, `overwrite` | rename or move a file |
@@ -22,6 +23,18 @@ reports "not found").
 | `fetch_url` | | `url`, `max_bytes` | metadata `{url, status, content_type, truncated}` + raw text block; binary refused |
 | `fetch_url_markdown` | | `url` | metadata `{url, status, title, truncated}` + Markdown block (trafilatura, markdownify fallback) |
 | `download_file` | ✓ | `url`, `path`, `overwrite` | `{url, path, size, content_type, status}`; HTTP ≥ 400 or over the size limit → error, nothing written |
+
+### `read_document`
+
+Converts office documents to Markdown so a model can read them (`server/app/tools_docs.py`). Only structure that
+helps reading is kept: PDF → `## Page N` sections (text layer only, no OCR: scanned PDFs return a `note`);
+Word/ODT → headings, paragraphs, lists, tables; PowerPoint/ODP → `## Slide N: title`, body text, tables, speaker
+notes as `>` quotes; ODS → one pipe table per sheet (empty cells/rows dropped). Images, layout and inline
+formatting are omitted. Legacy `.doc`/`.ppt`/`.xls`/`.rtf` and `.xlsx` are refused with a hint. Encrypted PDFs
+are not opened. Limits: files up to 50 MB (`MAX_DOCUMENT_BYTES` in `tools_docs.py`), zip based files up to 300 MB
+unpacked; the output is cut at the key's `max_read_bytes`. Long documents are read in windows: while
+`truncated` is true call again with `offset = next_offset` (offsets count characters of the Markdown text, which is
+re-created on each call but only converted as far as needed). Parse errors are returned as a short tool error.
 
 ## File modes: directory and session
 
@@ -176,7 +189,7 @@ runs as `skill/<path>` with cwd = its directory. The key's grants apply (with `r
 `/workspace` instead of the `workspace/` copy). A key restricted to a skill list cannot see or load other skills
 ("unknown skill").
 
-Tools with long text (`read_file`, `load_skill`, `read_skill_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
+Tools with long text (`read_file`, `read_document`, `load_skill`, `read_skill_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
 (with `"content_follows"`), then the unescaped text – easier for LLMs to read.
 
 Errors are returned as MCP tool results with `isError: true` and a short message (no absolute host paths).

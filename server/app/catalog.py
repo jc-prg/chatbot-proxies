@@ -47,6 +47,18 @@ TOOLS: list[ToolSpec] = [
                    "max_bytes": {"type": "integer", "minimum": 1,
                                  "description": "Maximum bytes to read (capped by the server limit)."}},
                   ["path"])),
+    ToolSpec("read_document", "files", False,
+             "Read a PDF, Word (.docx), PowerPoint (.pptx) or OpenDocument (.odt, .odp, .ods) file and return its "
+             "text as Markdown: headings, lists, tables, slides with speaker notes, sheets. Images and layout are "
+             "not included, and scanned PDFs without a text layer return nothing. Long documents are read in "
+             "parts: if the result is truncated, call again with offset = next_offset. Use read_file for plain "
+             "text files.",
+             _obj({"path": _PATH,
+                   "offset": {"type": "integer", "minimum": 0, "default": 0,
+                              "description": "Character offset in the Markdown text."},
+                   "max_chars": {"type": "integer", "minimum": 1,
+                                 "description": "Maximum characters to return (capped by the server limit)."}},
+                  ["path"])),
     ToolSpec("write_file", "files", True,
              "Write a file. Missing parent directories are created. The path must name a file (not end with '/'). "
              "Fails if the file exists unless overwrite is true.",
