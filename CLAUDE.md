@@ -46,6 +46,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   stage reports „nicht eingerichtet“ instead of an error. CV-App keeps its shell tools and workdir (`api_client.py`). `CHATBOT_MCP_URL` = where Claude **on the host** reaches the app
   (config `mcp_url` overrides); `CHATBOT_MCP_URL_INTERNAL` = where the service checks it (diagnosis stage `mcp`,
   `tools/list`).
+- **`{{available_tools}}`** (system prompt placeholder, `_available_tools_text`): `tools/list` of the app's MCP server with the current key (internal URL, 60 s cache, key only hashed) → names of the tools this key really allows; the prompt tells Claude to offer / greet only with those areas. Empty when not checkable.
 - **Proxy `/run`**: `prompt`, `claude_session_id` (→ `--resume`), `system_prompt` (first message only →
   `--append-system-prompt`), `model`, `timeout`; optional `mcp_config` (written to a 0600 temp file, `--mcp-config
   <file>`, deleted after the run — the key never appears in argv / `ps` / the log), `tools`, `isolated`. Without the
@@ -78,6 +79,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   drag & drop (`features.attach`), generated images as chips. Phase 4: `location` of `/api/chat/message` (checked by `clean_location()`, only to the proxy,
   never logged; widget switch in the model menu, `<prefix>_ui.loc`, secure context only), `GET/PATCH/DELETE
   /api/chat/sessions[/id]` (archive pass-through), `GET /api/chat/export` (Markdown; header button `#cv-chat-export`).
+**Power switch** (`backends/ollama_switch.py`, env `OLLAMA_SWITCH_URL` / `OLLAMA_SWITCH_KEY`, key only in the `X-API-Key` header, never logged): `GET/POST /api/chat/ollama/power`; switch-on only by button (error entry `meta.power_off`, model menu „Ollama starten“), heartbeat task while Ollama is active and the chat in use (`OLLAMA_SWITCH_HEARTBEAT` / `_IDLE`). Tests: `test_ollama_switch.py`.
   Setup steps incl. the Kanban upstream: `docs/ollama-setup.md`. Open: the
   apps' settings pages (other repos) still need the Ollama section. Tests: `service/tests/test_ollama_backend.py`.
 - **Shared conversation** (`chat_state`, memory only): history, session id, running request and token usage live in

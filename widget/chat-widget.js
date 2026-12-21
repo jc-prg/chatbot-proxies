@@ -48,12 +48,13 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
-      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: heute', sessionsFull: '{n} Nachrichten', sessionsFullDel: 'gelöscht in {n} Tagen', sessionsFullDelToday: 'wird heute gelöscht', sessionsWhere: { prompt: 'Frage', answer: 'Antwort', error: 'Fehler', id: 'ID' }, sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
+      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsSearching: 'Suche', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: heute', sessionsFull: '{n} Nachrichten', sessionsFullDel: 'gelöscht in {n} Tagen', sessionsFullDelToday: 'wird heute gelöscht', sessionsWhere: { prompt: 'Frage', answer: 'Antwort', error: 'Fehler', id: 'ID' }, sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
+      powerCountdown: 'Der Ollama-Server schaltet sich in {t} ab (Keepalive)', powerOn: 'Einschalten', powerStart: 'Ollama starten', powerStarting: 'Wird gestartet …', powerFailed: 'Einschalten fehlgeschlagen: {error}', powerTimeout: 'Ollama antwortet noch nicht – später erneut versuchen.',
       retry: 'Erneut', proceed: 'Fortsetzen', proceedPrompt: 'Bitte fahre fort.',
       modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama nicht verfügbar: {error}', modelClaudeError: 'Claude nicht verfügbar: {error}', backendDownOllama: 'Ollama-Proxy nicht erreichbar: {error}', backendDownClaude: 'Claude-Proxy nicht erreichbar: {error}', backendSwitchTo: 'Zu {label} wechseln', modelImageTools: 'Kann Bilder generieren', modelVisionTools: 'Kann Bilder ansehen (Vision)',
       backendSwitchConfirm: 'Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch. Fortfahren?',
@@ -90,12 +91,13 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
-      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: today', sessionsFull: '{n} messages', sessionsFullDel: 'deleted in {n} days', sessionsFullDelToday: 'deleted today', sessionsWhere: { prompt: 'Question', answer: 'Answer', error: 'Error', id: 'ID' }, sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
+      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsSearching: 'Searching', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: today', sessionsFull: '{n} messages', sessionsFullDel: 'deleted in {n} days', sessionsFullDelToday: 'deleted today', sessionsWhere: { prompt: 'Question', answer: 'Answer', error: 'Error', id: 'ID' }, sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
+      powerCountdown: 'The Ollama server switches off in {t} (keepalive)', powerOn: 'Switch on', powerStart: 'Start Ollama', powerStarting: 'Starting …', powerFailed: 'Switching on failed: {error}', powerTimeout: 'Ollama does not answer yet – try again later.',
       retry: 'Retry', proceed: 'Continue', proceedPrompt: 'Please continue.',
       modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama unavailable: {error}', modelClaudeError: 'Claude unavailable: {error}', backendDownOllama: 'Ollama proxy not reachable: {error}', backendDownClaude: 'Claude proxy not reachable: {error}', backendSwitchTo: 'Switch to {label}', modelImageTools: 'Can generate images', modelVisionTools: 'Can view images (vision)',
       backendSwitchConfirm: 'Switching between Claude and Ollama starts a new conversation. Continue?',
@@ -778,7 +780,7 @@
   }
 
   // Hooks, die init() setzt: Text als neue Nachricht senden / letzte Frage des Nutzers
-  const chatHooks = { send: null, lastUser: null };
+  const chatHooks = { send: null, lastUser: null, reloadModels: null };
 
   // Zeitleiste der Schritte (Ollama): Denken, Werkzeugaufrufe, Hinweise. live = mit Auszügen und Denktext.
   function renderSteps(steps, { live = false, mode = 'steps' } = {}) {
@@ -894,10 +896,41 @@
     }
   }
 
+  // Ollama-Host einschalten (Webhook-Schalter im Dienst), danach bis zu ~3 min warten, bis der Proxy antwortet
+  async function powerOnOllama(btn) {
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = t('powerStarting');
+    const fail = msg => { btn.disabled = false; btn.textContent = label; if (msg) btn.title = msg; };
+    try {
+      const r = await fetch(API + 'chat/ollama/power', { method: 'POST' });
+      if (!r.ok) {
+        let d = ''; try { d = (await r.json()).detail || ''; } catch (e) { /* kein JSON */ }
+        return fail(t('powerFailed', { error: d || r.status }));
+      }
+      for (let i = 0; i < 36; i++) {
+        await new Promise(res => setTimeout(res, 5000));
+        const m = await fetch(API + 'chat/models?fresh=1').then(x => x.ok ? x.json() : null).catch(() => null);
+        if (m && !m.ollama_error) { if (chatHooks.reloadModels) chatHooks.reloadModels(true); btn.textContent = '✓'; return; }
+      }
+      fail(t('powerTimeout'));
+    } catch (e) { fail(t('powerFailed', { error: String(e && e.message || e) })); }
+  }
+
+  function powerButton() {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cv-model-hint-btn';
+    b.textContent = t('powerOn');
+    b.addEventListener('click', () => powerOnOllama(b));
+    return b;
+  }
+
   // Unter einem Fehler: erneut senden bzw. fortsetzen
-  function appendErrorActions(div) {
+  function appendErrorActions(div, extra) {
     const bar = document.createElement('div');
     bar.className = 'cv-error-actions';
+    if (extra && extra.powerOff) bar.appendChild(powerButton());
     [['retry', () => chatHooks.lastUser && chatHooks.lastUser()], ['proceed', () => t('proceedPrompt')]].forEach(([key, text]) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -973,7 +1006,7 @@
         wireWorkspaceContent(bar);
         div.appendChild(bar);
       }
-      if (role === 'error' && extra && extra.actions) appendErrorActions(div);
+      if (role === 'error' && extra && extra.actions) appendErrorActions(div, extra);
     }
     container.appendChild(div);
     finish();
@@ -1205,6 +1238,7 @@
           if (!data) return;
           modelList = data.ollama ? data.models : null;
           modelOllamaError = data.ollama_error || '';
+          modelPowerOff = !!(data.ollama_power && data.ollama_power.on === false);
           modelClaudeError = data.claude_error || '';
           modelDefaults = data.defaults || {};
           if (data.current) { currentModel = data.current; refreshModelLabel(); }
@@ -1213,7 +1247,11 @@
         })
         .catch(() => {});
     }
-    let modelOllamaError = '', modelClaudeError = '', modelDefaults = {};
+    let modelOllamaError = '', modelClaudeError = '', modelDefaults = {}, modelPowerOff = false;
+    // nach dem Start von Ollama: Liste neu laden und ein offenes Menü neu zeichnen (Fehlertext → Modelle)
+    chatHooks.reloadModels = fresh => loadModels(fresh).then(() => {
+      if (panel.querySelector('#cv-chat-model-menu')) { closeModelMenu(); buildModelMenu(); }
+    });
 
     // Banner: das aktive Modell gehört zu einem ausgefallenen Backend → Hinweis + Wechsel auf das Standardmodell des anderen
     const warnEl = document.createElement('div');
@@ -1229,6 +1267,7 @@
       const msg = document.createElement('span');
       msg.textContent = '⚠ ' + t(cur === 'ollama' ? 'backendDownOllama' : 'backendDownClaude', { error: err });
       warnEl.appendChild(msg);
+      if (cur === 'ollama' && modelPowerOff) { const pb = powerButton(); pb.textContent = t('powerStart'); warnEl.appendChild(pb); }
       const other = cur === 'ollama' ? 'claude' : 'ollama';
       const target = modelList.find(m => m.id === modelDefaults[other] && m.available !== false);
       if (target) {
@@ -1334,6 +1373,12 @@
           er.className = 'cv-model-error';
           er.textContent = t(backend === 'ollama' ? 'modelOllamaError' : 'modelClaudeError', { error: err });
           menu.appendChild(er);
+          if (backend === 'ollama' && modelPowerOff) {
+            const pb = powerButton();
+            pb.textContent = t('powerStart');
+            pb.addEventListener('click', ev => ev.stopPropagation());
+            menu.appendChild(pb);
+          }
         }
       };
       add('claude', t('modelGroupClaude'));
@@ -1464,6 +1509,7 @@
     // Session-Timeout-Counter (lastActivity = 0: noch keine Nachricht in dieser Session)
     const timeoutEl = panel.querySelector('#cv-chat-timeout');
     let lastActivity = 0;
+    let powerEnd     = 0;   // Ollama: Zeitpunkt, zu dem der Schalter den Host abschaltet (0 = unbekannt)
     let warnShown    = false;
     let warnMsgEl    = null;
     let sessionDead  = false;
@@ -1475,6 +1521,16 @@
     }
 
     function tickTimeout() {
+      if (powerEnd && !SESSION_TIMEOUT_MS) {   // Ollama: Keepalive-Countdown des Hosts statt Session-Timer
+        const left = Math.max(0, powerEnd - Date.now());
+        timeoutEl.textContent = ` (${mmss(left)})`;
+        timeoutEl.className = left <= WARN_BEFORE_MS ? 'expiring' : '';
+        timeoutEl.title = t('powerCountdown', { t: mmss(left) });
+        if (warnMsgEl) { warnMsgEl.remove(); warnMsgEl = null; }
+        warnShown = false; sessionDead = false;
+        return;
+      }
+      timeoutEl.title = '';
       if (!lastActivity || !SESSION_TIMEOUT_MS) {   // kein Ablauf (Ollama)
         timeoutEl.textContent = ''; timeoutEl.className = '';
         if (warnMsgEl) { warnMsgEl.remove(); warnMsgEl = null; }
@@ -1801,13 +1857,16 @@
     let placedMode = null;
     function placeActions() {
       const icons = !panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact');
-      if (icons === placedMode) return;
-      placedMode = icons;
+      const mode = icons ? 'icons' : (panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact') ? 'docked' : 'menu');
+      if (mode === placedMode) return;
+      placedMode = mode;
       // (cv-icons keeps its meaning: floating window with the full icon set)
       const sep = panel.querySelector('.cv-mi-sep');
       const order = ['cv-chat-clear', 'cv-chat-info', 'cv-chat-info-text', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-hside', 'cv-chat-export', 'cv-chat-sessions-menu', 'cv-chat-log-menu'];
-      // font size + dock / detach are always header icons; New / export only in the floating window
-      const inIcons = new Set(icons ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export'] : ['cv-chat-fs', 'cv-chat-dock']);
+      // New + font size + dock / detach are always header icons (also docked); export only in the floating window
+      const docked = panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact');
+      const inIcons = new Set(icons ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export']
+        : docked ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock'] : ['cv-chat-fs', 'cv-chat-dock']);
       order.forEach(id => (inIcons.has(id) ? hIcons : hMenu).insertBefore(byId(id), inIcons.has(id) ? null : sep));
       panel.classList.toggle('cv-icons', icons);
     }
@@ -1917,20 +1976,22 @@
     let sessionHits = null;      // Ergebnis der Volltextsuche (Server) für sessionHitsQuery; null = noch keins
     let sessionHitsQuery = '';
     let sessionSearchTimer = null;
-    function sessionSearchReset() { clearTimeout(sessionSearchTimer); sessionHits = null; sessionHitsQuery = ''; }
+    let sessionSearching = '';   // Suchbegriff, dessen Serversuche läuft / ansteht
+    function sessionSearchReset() { clearTimeout(sessionSearchTimer); sessionHits = null; sessionHitsQuery = ''; sessionSearching = ''; }
     // Volltextsuche im Session-Archiv (Titel + Gespräch) über den Dienst; bei Fehler bleibt der Titelfilter
     async function runSessionSearch(q) {
+      sessionSearching = q;
+      const refill = () => { const r = document.querySelector('#cv-chat-panel .cv-sess-rows'); if (r && r._fill) r._fill(); };
       try {
         const res = await fetch(API + 'chat/sessions?q=' + encodeURIComponent(q), { cache: 'no-store' });
-        if (!res.ok || sessionQuery.trim() !== q || !sessionList) return;
+        if (!res.ok || sessionQuery.trim() !== q || !sessionList) return;   // finally räumt auf
         const d = await res.json();
         const cur = new Map(sessionList.map(x => [x.id, x.current]));
         sessionHits = (Array.isArray(d.sessions) ? d.sessions : []).filter(x => x && x.id)
           .map(x => ({ ...x, current: !!cur.get(x.id) }));
         sessionHitsQuery = q;
-        const rowsEl = document.querySelector('#cv-chat-panel .cv-sess-rows');
-        if (rowsEl && rowsEl._fill) rowsEl._fill();
       } catch (_) { /* Titelfilter bleibt */ }
+      finally { if (sessionSearching === q) { sessionSearching = ''; refill(); } }
     }
     function markText(el, text, words) {
       const re = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
@@ -1983,7 +2044,7 @@
         clearTimeout(sessionSearchTimer);
         const q = sessionQuery.trim();
         if (!q) sessionSearchReset();
-        else sessionSearchTimer = setTimeout(() => runSessionSearch(q), 350);
+        else { sessionSearching = q; sessionSearchTimer = setTimeout(() => runSessionSearch(q), 350); }
         fillRows();
       });
       search.addEventListener('keydown', e => {
@@ -2006,7 +2067,13 @@
       if (!shown.length) {
         const e = document.createElement('div');
         e.className = 'cv-sess-empty';
-        e.textContent = t('sessionsNoMatch');
+        if (words.length && sessionSearching === sessionQuery.trim()) {
+          e.append(t('sessionsSearching'));
+          const dots = document.createElement('span');
+          dots.className = 'cv-sess-dots';
+          dots.textContent = ' …';
+          e.appendChild(dots);
+        } else e.textContent = t('sessionsNoMatch');
         rows.appendChild(e);
       }
       shown.forEach(s => {
@@ -2154,7 +2221,7 @@
               generated: ((m.meta.images && m.meta.images.generated) || [])
                 .map(g => typeof g === 'string' ? g : (g && g.path) || '')
                 .filter(p => p && !m.text.includes(p)) }
-          : m.role === 'error' ? { actions: i === history.length - 1 && !pending }
+          : m.role === 'error' ? { actions: i === history.length - 1 && !pending, powerOff: !!(m.meta && m.meta.power_off) }
           : m.role === 'user' && m.attachments ? { attachments: m.attachments } : undefined));
       if (pending) { showTyping(pending.started); renderLive(); }
       if (warnMsgEl) messagesEl.appendChild(warnMsgEl);
@@ -2179,6 +2246,7 @@
       usage     = d.usage || null;
       history   = d.history || [];
       if (d.timeout_s != null) SESSION_TIMEOUT_MS = d.timeout_s * 1000;
+      powerEnd = d.power_ms != null ? Date.now() + d.power_ms : 0;
       pending = d.pending ? { job_id: d.pending.job_id, started: Date.now() - (d.pending.elapsed_ms || 0),
                               steps: d.pending.steps || [], partial: d.pending.partial || '' } : null;
       const act = d.idle_ms == null ? 0 : Date.now() - d.idle_ms;

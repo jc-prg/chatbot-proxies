@@ -328,3 +328,35 @@ def test_version_from_file(kanban):
     client = TestClient(kanban.app)
     assert client.get("/health").json()["version"] == kanban.VERSION
     assert client.get("/api/chat/config").json()["version"] == kanban.VERSION
+
+
+# ── {{available_tools}}: the prompt follows the access key's tool list ──────────
+
+def _stub_tools(monkeypatch, mod, names, status=200):
+    class R:
+        status_code = status
+        def json(self): return {"result": {"tools": [{"name": n} for n in names]}}
+
+    class C:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, *a, **k): return R()
+
+    monkeypatch.setattr(mod.httpx, "AsyncClient", C)
+    monkeypatch.setattr(mod, "MCP_URL_INTERNAL", "http://app/api/mcp")
+    mod.mcp_state["key"] = KEY
+    mod._mcp_tools_cache.clear()
+
+
+def test_prompt_lists_enabled_tools(kanban, monkeypatch):
+    _stub_tools(monkeypatch, kanban, ["get_weather", "list_boards"])
+    text = asyncio.run(kanban._render_system_prompt("http://x/"))
+    assert "{{available_tools}}" not in text
+    assert "`get_weather`, `list_boards`" in text and "NOT enabled" in text
+
+
+def test_prompt_without_tool_list_has_no_placeholder(kanban, monkeypatch):
+    _stub_tools(monkeypatch, kanban, [], status=401)
+    text = asyncio.run(kanban._render_system_prompt("http://x/"))
+    assert "{{available_tools}}" not in text and "Enabled for this session" not in text

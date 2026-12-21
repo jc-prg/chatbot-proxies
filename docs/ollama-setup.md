@@ -19,6 +19,9 @@ Konzept und Hintergrund: `ollama-concept.md`. Hier nur die Schritte.
 | `OLLAMA_MCP_KEY` | MCP-Schlüssel dieser App (aus Schritt 1) |
 | `OLLAMA_TIMEOUT` | optional, Timeout in Sekunden für die ganze Anfrage inkl. Tool-Runden (30–900, Standard 300) |
 | `OLLAMA_MAX_TOOL_ROUNDS` | optional, Tool-Budget: maximale Tool-Runden je Anfrage (1–100; leer = Standard des Proxys, der es auf sein eigenes `MAX_TOOL_ROUNDS` begrenzt) |
+| `OLLAMA_SWITCH_URL` | optional, Basis-URL des Stromschalters des Ollama-Hosts (Webhooks `POST …/keepalive` = einschalten, `GET …` = Zustand, `POST …/heartbeat`) |
+| `OLLAMA_SWITCH_KEY` | Schlüssel des Schalters, geht nur im Header `X-API-Key` hinaus |
+| `OLLAMA_SWITCH_HEARTBEAT` / `OLLAMA_SWITCH_IDLE` | optional: Heartbeat-Intervall (Standard 60 s) / so lange nach der letzten Chat-Nutzung weiter Heartbeats (Standard 600 s) |
 | `CHATBOT_UPLOAD_MAX_BYTES` | optional, Upload-Limit (Standard 20 MB; nginx `client_max_body_size` / Express-Limit der App anpassen) |
 
 Schlüssel stehen nur in der Umgebung, nie in `chatbot-config.json`. `OLLAMA_TIMEOUT` und `OLLAMA_MAX_TOOL_ROUNDS` sind Standardwerte: ein in den Einstellungen gesetzter Wert (`ollama.timeout` / `ollama.max_tool_rounds`) hat Vorrang, leer lassen heißt „Wert aus der .env“. `GET /api/chat/config` zeigt die wirksamen Werte in `ollama_effective`.
@@ -27,6 +30,8 @@ Schlüssel stehen nur in der Umgebung, nie in `chatbot-config.json`. `OLLAMA_TIM
 `PUT /api/chat/config` mit `{"ollama": {"enabled": true, "url": "…"}}` (die Einstellungsseite der App macht das),
 dann `POST /api/chat/config/test` mit `{"ollama_url": "…"}`: Stufen *Ollama-Proxy*, *Ollama + Modell*, *Ollama-MCP-Server* müssen
 grün sein. Danach erscheinen die Ollama-Modelle im Modell-Menü des Widgets (Klick auf das Modell-Label).
+
+**Stromschalter**: Der Dienst schaltet nie von selbst ein. Ist Ollama aus, zeigt der Fehler im Chat einen Knopf „Einschalten“, das Modellmenü „Ollama starten“ (`GET/POST /api/chat/ollama/power`). Solange Ollama das aktive Backend ist und der Chat benutzt wird, sendet ein Hintergrundtask Heartbeats; danach läuft die Keepalive-Zeit des Schalters ab.
 
 ## 4. Weitere Endpunkte (für die Einstellungsseiten)
 - `GET /api/chat/models` – Modelle beider Backends; `PUT /api/chat/model`, `PUT /api/chat/think`

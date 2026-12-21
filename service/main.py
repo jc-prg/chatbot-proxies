@@ -37,6 +37,7 @@ HERE = Path(__file__).parent
 if str(HERE) not in sys.path:   # `backends` liegt neben main.py (auch wenn main per importlib geladen wird)
     sys.path.insert(0, str(HERE))
 from backends import ollama as ollama_backend  # noqa: E402
+from backends import ollama_switch  # noqa: E402
 
 
 def _read_version() -> str:
@@ -132,6 +133,10 @@ TEXTS = {
         "ollama_rounds_range": "Tool-Budget (max. Tool-Runden) muss zwischen {min} und {max} liegen",
         "ollama_no_url": "Keine Ollama-Proxy-URL eingetragen (Einstellungen oder OLLAMA_PROXY_URL).",
         "ollama_unreachable": "Ollama-Proxy nicht erreichbar.",
+        "ollama_power_off": "Der Ollama-Server ist ausgeschaltet.",
+        "c_ollama_power": "Ollama-Schalter", "ollama_power_unset": "nicht eingerichtet (OLLAMA_SWITCH_URL / OLLAMA_SWITCH_KEY)",
+        "ollama_power_on": "Ollama-Server ist an", "ollama_power_is_off": "Ollama-Server ist aus",
+        "ollama_power_failed": "Schalter nicht erreichbar oder Schlüssel abgelehnt ({detail}).",
         "ollama_timeout": "Ollama hat zu lange gebraucht (Timeout nach {s} s).",
         "ollama_auth": "Ollama-Proxy lehnt den Schlüssel ab (OLLAMA_PROXY_KEY prüfen).",
         "ollama_busy": "Ollama ist gerade belegt, bitte gleich noch einmal versuchen.",
@@ -227,6 +232,10 @@ TEXTS = {
         "ollama_rounds_range": "Tool budget (max tool rounds) must be between {min} and {max}",
         "ollama_no_url": "No Ollama proxy URL set (settings or OLLAMA_PROXY_URL).",
         "ollama_unreachable": "Ollama proxy not reachable.",
+        "ollama_power_off": "The Ollama server is switched off.",
+        "c_ollama_power": "Ollama switch", "ollama_power_unset": "not set up (OLLAMA_SWITCH_URL / OLLAMA_SWITCH_KEY)",
+        "ollama_power_on": "Ollama server is on", "ollama_power_is_off": "Ollama server is off",
+        "ollama_power_failed": "Switch not reachable or key rejected ({detail}).",
         "ollama_timeout": "Ollama took too long (timeout after {s} s).",
         "ollama_auth": "The Ollama proxy rejects the key (check OLLAMA_PROXY_KEY).",
         "ollama_busy": "Ollama is busy right now, please try again in a moment.",
@@ -450,6 +459,63 @@ def _ollama_client(url: str, timeout: float) -> httpx.AsyncClient:
     return ollama_backend.make_client(url, timeout)
 
 
+def _switch_client(url: str, timeout: float) -> httpx.AsyncClient:
+    """Client für den Stromschalter (Tests ersetzen diese Funktion)."""
+    return ollama_switch.make_client(url, timeout)
+
+
+async def _power_state(fresh: bool = False) -> Optional[dict]:
+    """Zustand des Ollama-Hosts oder None (kein Schalter eingerichtet / nicht erreichbar)."""
+    if not ollama_switch.configured():
+        return None
+    try:
+        return await ollama_switch.get_state(_switch_client, fresh)
+    except ollama_backend.OllamaError:
+        return None
+
+
+SWITCH_HEARTBEAT = _env_int("OLLAMA_SWITCH_HEARTBEAT", 10, 3600, 60)
+SWITCH_IDLE = _env_int("OLLAMA_SWITCH_IDLE", 60, 86400, 600)
+
+
+async def _heartbeat_once() -> bool:
+    """Heartbeat senden, wenn Ollama aktiv ist und der Chat gerade benutzt wird; schaltet nie ein."""
+    if not (ollama_switch.configured() and _ollama_active() and _backend_of(active_model) == "ollama"):
+        return False
+    st = await _power_state(fresh=True)   # auch im Leerlauf: der Countdown im Widget braucht den Abschaltzeitpunkt
+    recent = chat_state["last_active"] and time.time() - chat_state["last_active"] <= SWITCH_IDLE
+    if not (chat_state["pending"] or recent):
+        return False
+    if not st or not st["on"]:
+        return False
+    try:
+        await ollama_switch.heartbeat(_switch_client)
+        await _power_state(fresh=True)   # neuer Abschaltzeitpunkt
+        return True
+    except ollama_backend.OllamaError as e:
+        print(f"Ollama-Schalter Heartbeat: {e.kind}")
+        return False
+
+
+_bg_tasks: set = set()   # Referenzen auf Hintergrundtasks (sonst kann der Event-Loop sie einsammeln)
+
+
+async def _heartbeat_safe():
+    try:
+        await _heartbeat_once()
+    except Exception as e:
+        print(f"Ollama-Schalter Heartbeat: {type(e).__name__}")
+
+
+async def _heartbeat_loop():
+    while True:
+        await asyncio.sleep(SWITCH_HEARTBEAT)
+        try:
+            await _heartbeat_once()
+        except Exception as e:
+            print(f"Ollama-Schalter Heartbeat: {type(e).__name__}")
+
+
 def _ollama_cfg() -> dict:
     """config["ollama"] mit den wirksamen Werten: Einstellung, sonst .env (OLLAMA_TIMEOUT / OLLAMA_MAX_TOOL_ROUNDS)."""
     c = dict(config["ollama"])
@@ -615,8 +681,50 @@ async def _current_values(app_url: str) -> dict:
     return values
 
 
+_mcp_tools_cache: dict = {}   # sha256(key) -> (ts, [names]); the key itself is never stored
+
+
+async def _mcp_tool_names() -> Optional[list]:
+    """Names of the tools the app's MCP server offers for the current access key (tools/list, 60 s cache);
+    None = not checkable (no MCP, no key / internal URL, request failed)."""
+    key = mcp_state["key"]
+    if not (MCP_PROFILE and key and MCP_URL_INTERNAL and _mcp_enabled()):
+        return None
+    ck = hashlib.sha256(key.encode()).hexdigest()
+    hit = _mcp_tools_cache.get(ck)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.post(MCP_URL_INTERNAL, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+                                  headers={"Authorization": f"Bearer {key}",
+                                           "Accept": "application/json, text/event-stream"})
+        tools = (r.json().get("result") or {}).get("tools") if r.status_code == 200 else None
+        names = sorted(str(t.get("name")) for t in tools if isinstance(t, dict) and t.get("name")) if isinstance(tools, list) else None
+    except Exception:
+        return None
+    if names is not None:
+        _mcp_tools_cache.clear()
+        _mcp_tools_cache[ck] = (time.time(), names)
+    return names
+
+
+async def _available_tools_text() -> str:
+    """{{available_tools}}: what the access key really allows, so the answers (greeting, "what can you do")
+    match it instead of the static tool table. Empty when the list can't be fetched."""
+    names = await _mcp_tool_names()
+    if not names:
+        return ""
+    return ("**Enabled for this session** (the access key's rights): " + ", ".join(f"`{n}`" for n in names) + ".\n"
+            "Tools of the table above that are missing here are NOT enabled: never offer them, and when the user "
+            "greets you or asks what you can do, name only the areas these tools cover.")
+
+
 async def _render_system_prompt(app_url: str = "") -> str:
-    return _fill(SYSTEM_PROMPT_TEMPLATE, await _current_values(app_url))
+    text = _fill(SYSTEM_PROMPT_TEMPLATE, await _current_values(app_url))
+    if "{{available_tools}}" in text:
+        text = text.replace("{{available_tools}}", await _available_tools_text())
+    return text
 
 
 async def _render_ollama_prompt(app_url: str = "") -> str:
@@ -757,6 +865,14 @@ def _chat_push(entry: dict) -> None:
     chat_state["rev"] += 1
 
 
+def _power_remaining_ms() -> Optional[int]:
+    """Restzeit bis der Schalter den Ollama-Host abschaltet (aus dem zuletzt gelesenen Zustand), sonst None."""
+    st = ollama_switch.cached_state() if _backend_of(active_model) == "ollama" else None
+    if not st or not st["on"] or not st.get("shutdown_ts"):
+        return None
+    return max(0, round((st["shutdown_ts"] - time.time()) * 1000))
+
+
 def _chat_out() -> dict:
     now = time.time()
     pending = chat_state["pending"]
@@ -771,6 +887,7 @@ def _chat_out() -> dict:
                        "steps": pending.get("steps") or [], "partial": pending.get("partial") or ""}
                       if pending else None,
         "timeout_s":  0 if _backend_of(active_model) == "ollama" else SESSION_TIMEOUT,   # 0 = läuft nicht ab
+        "power_ms":   _power_remaining_ms(),   # Keepalive-Countdown des Ollama-Hosts (None = unbekannt / kein Ablauf)
         "model":      active_model,
         "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": think_enabled,
                        "think_ok": _model_name(active_model) not in no_think_models,
@@ -792,7 +909,8 @@ def _chat_finish(job_id: str, session_id: str, elapsed_ms: int) -> None:
         if job.get("session_usage"):
             chat_state["usage"] = job["session_usage"]
     else:
-        _chat_push({"role": "error", "text": job.get("error") or _t("empty_answer")})
+        _chat_push({"role": "error", "text": job.get("error") or _t("empty_answer"),
+                    **({"meta": job["error_meta"]} if job.get("error_meta") else {})})
 
 
 def _get_or_create(session_id: Optional[str]) -> tuple[str, dict]:
@@ -816,6 +934,8 @@ async def _start_provisioning():
     # Arbeitsverzeichnis des Proxys einrichten (Skills, API-Client), bis es klappt — nur Profile mit "provision"
     if PROVISION_ENABLED:
         asyncio.create_task(_provision_loop())
+    if ollama_switch.configured():
+        asyncio.create_task(_heartbeat_loop())
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1170,7 +1290,12 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
         fail(_t("cancelled"), "Abgebrochen" if LANG == "de" else "Cancelled")
         raise
     except ollama_backend.OllamaError as e:
-        fail(_ollama_error_text(e, timeout), f"{e.kind}: {e.detail}")
+        st = await _power_state(fresh=True) if e.kind in ("unreachable", "timeout") else None
+        if st and not st["on"]:   # Host ausgeschaltet: Hinweis + Einschalten-Button im Widget
+            jobs[job_id]["error_meta"] = {"power_off": True}
+            fail(_t("ollama_power_off"), f"{e.kind}: power off")
+        else:
+            fail(_ollama_error_text(e, timeout), f"{e.kind}: {e.detail}")
     except Exception as e:
         fail(str(e), str(e))
     finally:
@@ -1284,6 +1409,30 @@ async def _ollama_image_ok(fresh: bool = False) -> bool:
     return bool(c["res"])
 
 
+@app.get("/api/chat/ollama/power")
+async def get_ollama_power():
+    if not ollama_switch.configured():
+        return {"configured": False}
+    try:
+        st = await ollama_switch.get_state(_switch_client, fresh=True)
+    except ollama_backend.OllamaError as e:
+        return {"configured": True, "on": None, "error": _t("ollama_power_failed", detail=e.kind)}
+    return {"configured": True, "on": st["on"], "shutdown_at": st["shutdown_at"]}
+
+
+@app.post("/api/chat/ollama/power")
+async def post_ollama_power():
+    """Ollama-Host einschalten (nur auf Knopfdruck; die Keepalive-Dauer legt der Schalter fest)."""
+    if not ollama_switch.configured():
+        raise HTTPException(status_code=400, detail=_t("ollama_power_unset"))
+    try:
+        await ollama_switch.switch_on(_switch_client)
+        st = await ollama_switch.get_state(_switch_client, fresh=True)
+    except ollama_backend.OllamaError as e:
+        raise HTTPException(status_code=502, detail=_t("ollama_power_failed", detail=e.kind))
+    return {"configured": True, "on": st["on"]}
+
+
 @app.get("/api/chat/models")
 async def get_models(fresh: bool = False):
     """Alle Modelle beider Backends, je mit `available`. Ein ausgefallenes Backend bleibt (ausgegraut) in der Liste;
@@ -1310,6 +1459,11 @@ async def get_models(fresh: bool = False):
         except ollama_backend.OllamaError as e:
             ok = False
             out["ollama_error"] = _ollama_error_text(e, _ollama_cfg()["timeout"])
+            st = await _power_state() if e.kind in ("unreachable", "timeout") else None
+            if st is not None:
+                out["ollama_power"] = {"configured": True, "on": st["on"]}
+                if not st["on"]:
+                    out["ollama_error"] = _t("ollama_power_off")
             c = _models_cache   # zuletzt bekannte Liste, ausgegraut
             if c["models"] and c["url"] == _ollama_url():
                 allowed = config["ollama"]["models_allowed"]
@@ -1344,7 +1498,8 @@ def _config_out() -> dict:
            "ollama_timeout_min": OLLAMA_TIMEOUT_MIN, "ollama_timeout_max": OLLAMA_TIMEOUT_MAX,
            "ollama_timeout_default": OLLAMA_TIMEOUT_DEFAULT, "ollama_rounds_default": OLLAMA_ROUNDS_DEFAULT,
            "ollama_rounds_min": OLLAMA_ROUNDS_MIN, "ollama_rounds_max": OLLAMA_ROUNDS_MAX,
-           "ollama_effective": {k: _ollama_cfg()[k] for k in ("timeout", "max_tool_rounds")}}
+           "ollama_effective": {k: _ollama_cfg()[k] for k in ("timeout", "max_tool_rounds")},
+           "switch_configured": ollama_switch.configured()}
     if MCP_PROFILE:
         out["default_mcp_url"] = MCP_URL_DEFAULT
     return out
@@ -1504,6 +1659,22 @@ async def _check_mcp() -> dict:
 
 
 async def _check_ollama(url: str, fresh: bool = False) -> list:
+    checks = await _check_ollama_core(url, fresh)
+    return checks + [await _check_power()] if ollama_switch.configured() else checks   # ohne Schalter keine Stufe
+
+
+async def _check_power() -> dict:
+    c = {"key": "ollama_power", "label": _t("c_ollama_power")}
+    if not ollama_switch.configured():
+        return {**c, "ok": None, "detail": _t("ollama_power_unset")}
+    try:
+        st = await ollama_switch.get_state(_switch_client, fresh=True)
+    except ollama_backend.OllamaError as e:
+        return {**c, "ok": None, "detail": _t("ollama_power_failed", detail=e.kind)}   # kein Ausfall von Ollama
+    return {**c, "ok": True, "detail": _t("ollama_power_on" if st["on"] else "ollama_power_is_off")}
+
+
+async def _check_ollama_core(url: str, fresh: bool = False) -> list:
     """Stufen ollama_proxy / ollama_model / ollama_mcp (GET /health?deep=1 des Ollama-Proxys)."""
     proxy_c = {"key": "ollama_proxy", "label": _t("c_ollama_proxy")}
     model_c = {"key": "ollama_model", "label": _t("c_ollama_model")}
@@ -1724,6 +1895,10 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
         task = asyncio.create_task(_run_claude(job_id, req.message.strip(), session, session_id,
                                                _context_line(req.context)))
     tasks[job_id] = task
+    if use_ollama and ollama_switch.configured():   # Keepalive sofort verlängern, nicht erst im nächsten Intervall
+        beat = asyncio.create_task(_heartbeat_safe())
+        _bg_tasks.add(beat)
+        beat.add_done_callback(_bg_tasks.discard)
     return JobStarted(job_id=job_id, session_id=session_id)
 
 

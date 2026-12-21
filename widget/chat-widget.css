@@ -911,6 +911,9 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 .cv-sess-search:focus { outline: none; border-color: var(--chat-primary); }
 .cv-sess-rows { display: flex; flex-direction: column; gap: 6px; }
 .cv-sess-empty { font-size: calc(12px * var(--cv-chat-fs, 1)); opacity: .7; }
+.cv-sess-dots { animation: cv-sess-pulse 1s ease-in-out infinite; }
+@keyframes cv-sess-pulse { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cv-sess-dots { animation: none; } }
 .cv-sess-row { display: flex; align-items: stretch; gap: 4px; flex-shrink: 0; border: 1px solid var(--chat-border); border-radius: 8px; background: var(--chat-assistant-bg); }
 .cv-sess-row:hover, .cv-sess-row:focus-within, .cv-sess-row.current { border-color: var(--chat-primary); }
 .cv-sess-item { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; text-align: left; padding: 7px 10px; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
