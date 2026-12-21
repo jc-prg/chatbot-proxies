@@ -73,8 +73,34 @@ def test_models_claude_down_only_ollama(svc, monkeypatch):
     mock(svc, monkeypatch, lambda r: httpx.Response(200, json=MODELS))
     claude_diag(svc, monkeypatch, False)
     d = TestClient(svc.app).get("/api/chat/models").json()
-    assert [m["id"] for m in d["models"]] == ["ollama:qwen:35b"]
+    assert {m["id"]: m["available"] for m in d["models"]} == {"opus": False, "sonnet": False, "ollama:qwen:35b": True}
     assert d["claude_error"] and d["ollama_error"] is None
+    assert d["defaults"] == {"claude": "sonnet", "ollama": "ollama:qwen:35b"}
+
+
+def test_models_ollama_down_keeps_last_list_disabled(svc, monkeypatch):
+    state = {"up": True}
+    mock(svc, monkeypatch, lambda r: httpx.Response(200, json=MODELS) if state["up"] else httpx.Response(503))
+    claude_diag(svc, monkeypatch, True)
+    c = TestClient(svc.app)
+    assert c.get("/api/chat/models").json()["ollama_error"] is None
+    state["up"] = False
+    d = c.get("/api/chat/models?fresh=1").json()
+    assert d["ollama_error"]
+    assert {m["id"]: m["available"] for m in d["models"]} == {"opus": True, "sonnet": True, "ollama:qwen:35b": False}
+
+
+def test_models_image_flag(svc, monkeypatch):
+    health = {"status": "ok", "image_generation": {"model": "x/z", "ok": True}}
+    mock(svc, monkeypatch, lambda r: httpx.Response(200, json=health if r.url.path == "/health" else MODELS))
+    claude_diag(svc, monkeypatch, True)
+    svc._image_diag.update(t=0.0, res=None)
+    c = TestClient(svc.app)
+    d = c.get("/api/chat/models").json()
+    assert {m["id"]: m["image"] for m in d["models"] if m["backend"] == "ollama"} == {"ollama:qwen:35b": True}
+    health["image_generation"]["ok"] = False   # Bild-Ollama ausgefallen → nach dem Cache kein Symbol mehr
+    d = c.get("/api/chat/models?fresh=1").json()
+    assert d["models"][-1]["image"] is False
 
 
 def test_models_filters_tools_and_choose(svc, monkeypatch):
@@ -445,7 +471,8 @@ def test_load_session_builds_history(monkeypatch):
     import main
     detail = {"id": "20260101-000000-abcdefghij", "expires_at": 123, "transcript": [
         {"ts": 1.0, "prompt": "Hallo", "answer": "Hi", "duration_ms": 5, "tool_calls": [{"name": "x"}]},
-        {"ts": 2.0, "prompt": "Fehler?", "error": "kaputt"}]}
+        {"ts": 2.0, "prompt": "[View: Area Board · Board free · URL https://x.example/todo/board/free]\n\nFehler?",
+         "error": "kaputt"}]}
 
     async def fake(method, sid=None, body=None):
         return detail
@@ -459,4 +486,13 @@ def test_load_session_builds_history(monkeypatch):
     assert roles == ["user", "assistant", "user", "error"]
     assert out["history"][1]["meta"]["tool_calls"] == [{"name": "x"}]
     assert main.chat_state["ollama_session"]["id"] == detail["id"]
+    # the context line is not shown, but goes into the request history again
+    assert out["history"][2]["text"] == "Fehler?"
+    hist = main.ollama_backend.build_history(main.chat_state["history"])
+    assert hist[-1]["content"].startswith("[View: Area Board") and hist[-1]["content"].endswith("\n\nFehler?")
+    assert hist[0]["content"] == "Hallo"
+    # the log is restored from the archive too
+    assert [(l["request_message"], l["response"], l["error"]) for l in main.logs] == [("Hallo", "Hi", None), ("Fehler?", None, "kaputt")]
+    assert main.logs[1]["request_context"].startswith("[View: Area Board") and main.logs[0]["raw"]["tool_calls"] == [{"name": "x"}]
+    assert main.logs[0]["elapsed_ms"] == 5 and main.logs[0]["session_id"] == detail["id"]
     main._chat_reset()

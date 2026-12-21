@@ -81,7 +81,8 @@ WIDGET_DIR = Path(os.environ["CHATBOT_WIDGET_DIR"]) if os.environ.get("CHATBOT_W
     (p for p in (HERE / "widget", HERE.parent / "widget") if p.is_dir()), HERE / "widget")
 
 ALLOWED_MODELS = {"sonnet", "opus"}
-active_model   = os.environ.get("CLAUDE_MODEL", "sonnet")
+CLAUDE_DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
+active_model   = CLAUDE_DEFAULT_MODEL
 think_enabled  = True    # Ollama: Denkmodus (PUT /api/chat/think), Standard an; gilt für alle Browser wie das Modell
 THINKING_MAX_CHARS = 500_000   # kompletter Denkprozess im Verlaufseintrag (Verlauf liegt nur im Speicher)
 no_think_models: set = set()   # Ollama-Modelle, die "think" ablehnen (der Proxy meldet das nicht vorab): ohne Denken laufen
@@ -859,6 +860,9 @@ CTX_WORDS = {
 }
 
 
+CTX_PREFIX_RE = re.compile(r"\A(\[(?:Ansicht|View): [^\]\n]*\])[ \t]*\n+")
+
+
 def _context_line(ctx: Optional[dict]) -> str:
     """Eine Kopfzeile '[Ansicht: …]' / '[View: …]' aus dem vom Widget gemeldeten Kontext, leer ohne Kontext."""
     if not isinstance(ctx, dict):
@@ -1262,11 +1266,31 @@ async def set_think(req: ThinkRequest):
 _claude_diag: dict = {"t": 0.0, "res": None}   # letzte Claude-Diagnose für /api/chat/models
 
 
+_image_diag: dict = {"t": 0.0, "url": None, "res": None}
+
+
+async def _ollama_image_ok(fresh: bool = False) -> bool:
+    """Läuft die Bildgenerierung des Ollama-Proxys (generate_image)? /health?deep=1 → image_generation.ok, 30 s gecacht.
+    Das Tool bietet der Proxy jedem Modell mit Tool-Unterstützung an, solange es konfiguriert und erreichbar ist."""
+    url, c = _ollama_url(), _image_diag
+    if fresh or c["url"] != url or time.time() - c["t"] > 30:
+        res = False
+        try:
+            ig = (await ollama_backend.fetch_health(_ollama_client, url)).get("image_generation")
+            res = isinstance(ig, dict) and ig.get("ok") is True
+        except ollama_backend.OllamaError:
+            pass
+        c.update(t=time.time(), url=url, res=res)
+    return bool(c["res"])
+
+
 @app.get("/api/chat/models")
 async def get_models(fresh: bool = False):
-    """Alle wählbaren Modelle: Claude immer, Ollama nur wenn aktiv und erreichbar (sonst `ollama_error`)."""
+    """Alle Modelle beider Backends, je mit `available`. Ein ausgefallenes Backend bleibt (ausgegraut) in der Liste;
+    `claude_error` / `ollama_error` nennen den Grund, `defaults` das Modell, auf das ein Wechsel zielt."""
     await _ensure_model()
-    out = {"current": active_model, "models": [], "ollama": _ollama_active(), "ollama_error": None, "claude_error": None}
+    out = {"current": active_model, "models": [], "ollama": _ollama_active(), "ollama_error": None,
+           "claude_error": None, "defaults": {}}
     claude_on = config.get("claude_enabled", True)
     if claude_on and _ollama_active():   # nur dann ist ein Ausfall von Claude kein Totalausfall
         now = time.time()
@@ -1275,15 +1299,29 @@ async def get_models(fresh: bool = False):
         if _claude_diag["res"]["ok"] is False:
             out["claude_error"] = _claude_diag["res"].get("message") or _t("proxy_unreachable")
     models = out["models"]
-    if claude_on and not out["claude_error"]:
-        models.extend({"id": m, "backend": "claude", "label": m, "tools": True, "vision": True} for m in sorted(ALLOWED_MODELS))
+    if claude_on:
+        models.extend({"id": m, "backend": "claude", "label": m, "tools": True, "vision": True,
+                       "available": not out["claude_error"]} for m in sorted(ALLOWED_MODELS))
+        out["defaults"]["claude"] = CLAUDE_DEFAULT_MODEL if CLAUDE_DEFAULT_MODEL in ALLOWED_MODELS else sorted(ALLOWED_MODELS)[0]
     if _ollama_active():
+        known, ok = [], True
         try:
-            for m in await _ollama_models(fresh):
-                models.append({"id": "ollama:" + m["id"], "backend": "ollama", "label": m["label"],
-                               "tools": m["tools"], "vision": m["vision"]})
+            known = await _ollama_models(fresh)
         except ollama_backend.OllamaError as e:
+            ok = False
             out["ollama_error"] = _ollama_error_text(e, _ollama_cfg()["timeout"])
+            c = _models_cache   # zuletzt bekannte Liste, ausgegraut
+            if c["models"] and c["url"] == _ollama_url():
+                allowed = config["ollama"]["models_allowed"]
+                known = [m for m in c["models"] if not allowed or m["id"] in allowed]
+        images = ok and bool(known) and _ollama_cfg()["tools"] and await _ollama_image_ok(fresh)
+        for m in known:
+            models.append({"id": "ollama:" + m["id"], "backend": "ollama", "label": m["label"],
+                           "tools": m["tools"], "vision": m["vision"], "available": ok,
+                           "image": bool(images and m["tools"] is not False)})
+        want = config["ollama"]["model"]
+        if known:
+            out["defaults"]["ollama"] = "ollama:" + next((m["id"] for m in known if m["id"] == want), known[0]["id"])
     return out
 
 
@@ -1849,7 +1887,13 @@ async def load_session(session_id: str, x_api_key: Optional[str] = Header(defaul
             continue
         ts = turn.get("ts") if isinstance(turn.get("ts"), (int, float)) else time.time()
         if isinstance(turn.get("prompt"), str):
-            chat_state["history"].append({"role": "user", "text": turn["prompt"], "ts": ts})
+            # Der Archiv-Prompt enthält die Kontextzeile ([Ansicht: …]); sie bleibt unsichtbar (`ctx`) und geht
+            # bei weiteren Anfragen im Verlauf wieder mit (build_history)
+            m = CTX_PREFIX_RE.match(turn["prompt"])
+            entry = {"role": "user", "text": turn["prompt"][m.end():] if m else turn["prompt"], "ts": ts}
+            if m:
+                entry["ctx"] = m.group(1)
+            chat_state["history"].append(entry)
         if turn.get("answer") not in (None, ""):
             meta = {"elapsed_ms": turn.get("duration_ms") or 0}
             if turn.get("tool_calls"):
@@ -1859,6 +1903,21 @@ async def load_session(session_id: str, x_api_key: Optional[str] = Header(defaul
             chat_state["history"].append({"role": "assistant", "text": _answer_text(turn["answer"]), "meta": meta, "ts": ts})
         elif turn.get("error"):
             chat_state["history"].append({"role": "error", "text": str(turn["error"]), "ts": ts})
+        # Protokoll: so viel das Archiv hergibt (kein Payload, keine Tokens, kein Denken); `raw.restored` kennzeichnet es
+        if isinstance(turn.get("prompt"), str):
+            m = CTX_PREFIX_RE.match(turn["prompt"])
+            raw = {"restored": "session archive"}
+            for k in ("tool_calls", "request_not_finished", "attachments"):
+                if turn.get(k):
+                    raw[k] = turn[k]
+            logs.append({"job_id": f"restored-{len(logs) + 1}", "session_id": session_id, "ts": ts, "backend": "ollama",
+                         "model": str(turn.get("model") or "") or None,
+                         "request_message": turn["prompt"][m.end():] if m else turn["prompt"],
+                         "request_context": m.group(1) if m else None,
+                         "response": _answer_text(turn["answer"]) if turn.get("answer") not in (None, "") else None,
+                         "raw": raw, "error": str(turn["error"]) if turn.get("error") else None,
+                         "elapsed_ms": turn.get("duration_ms") if isinstance(turn.get("duration_ms"), (int, float)) else None})
+    del logs[:-MAX_LOGS]
     del chat_state["history"][:-CHAT_MAX_HISTORY]
     chat_state["ollama_session"] = {"id": session_id, "expires_at": data.get("expires_at")}
     chat_state["last_active"] = time.time()

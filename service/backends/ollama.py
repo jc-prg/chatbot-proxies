@@ -96,6 +96,8 @@ def build_history(history: list[dict], max_messages: int = HISTORY_MAX_MESSAGES,
         role, text = e.get("role"), str(e.get("text") or "")
         if role not in ("user", "assistant") or not text.strip():
             continue
+        if role == "user" and e.get("ctx"):   # aus dem Archiv geladene Kontextzeile (im Widget unsichtbar)
+            text = f"{e['ctx']}\n\n{text}"
         if role == "assistant":
             names = [str(c.get("name")) for c in (e.get("meta") or {}).get("tool_calls") or [] if c.get("name")]
             if names:

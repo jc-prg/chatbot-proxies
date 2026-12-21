@@ -48,14 +48,14 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
-      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
+      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
       retry: 'Erneut', proceed: 'Fortsetzen', proceedPrompt: 'Bitte fahre fort.',
-      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama nicht verfügbar: {error}', modelClaudeError: 'Claude nicht verfügbar: {error}',
+      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama nicht verfügbar: {error}', modelClaudeError: 'Claude nicht verfügbar: {error}', backendDownOllama: 'Ollama-Proxy nicht erreichbar: {error}', backendDownClaude: 'Claude-Proxy nicht erreichbar: {error}', backendSwitchTo: 'Zu {label} wechseln', modelImageTools: 'Kann Bilder generieren', modelVisionTools: 'Kann Bilder ansehen (Vision)',
       backendSwitchConfirm: 'Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch. Fortfahren?',
       sessionEnded: ' · Session beendet', sessionEndedMsg: 'Session beendet — nächste Nachricht startet ein neues Gespräch.',
       sessionClosing: 'Session wird in {t} geschlossen',
@@ -90,14 +90,14 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
-      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
+      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
       retry: 'Retry', proceed: 'Continue', proceedPrompt: 'Please continue.',
-      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama unavailable: {error}', modelClaudeError: 'Claude unavailable: {error}',
+      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama unavailable: {error}', modelClaudeError: 'Claude unavailable: {error}', backendDownOllama: 'Ollama proxy not reachable: {error}', backendDownClaude: 'Claude proxy not reachable: {error}', backendSwitchTo: 'Switch to {label}', modelImageTools: 'Can generate images', modelVisionTools: 'Can view images (vision)',
       backendSwitchConfirm: 'Switching between Claude and Ollama starts a new conversation. Continue?',
       sessionEnded: ' · session ended', sessionEndedMsg: 'Session ended — the next message starts a new conversation.',
       sessionClosing: 'Session closes in {t}',
@@ -1206,12 +1206,42 @@
           modelList = data.ollama ? data.models : null;
           modelOllamaError = data.ollama_error || '';
           modelClaudeError = data.claude_error || '';
+          modelDefaults = data.defaults || {};
           if (data.current) { currentModel = data.current; refreshModelLabel(); }
           updateModelHints();
+          updateBackendWarn();
         })
         .catch(() => {});
     }
-    let modelOllamaError = '', modelClaudeError = '';
+    let modelOllamaError = '', modelClaudeError = '', modelDefaults = {};
+
+    // Banner: das aktive Modell gehört zu einem ausgefallenen Backend → Hinweis + Wechsel auf das Standardmodell des anderen
+    const warnEl = document.createElement('div');
+    warnEl.id = 'cv-chat-backend-warn';
+    warnEl.hidden = true;
+    messagesEl.parentNode.insertBefore(warnEl, messagesEl);
+    function updateBackendWarn() {
+      const cur = backendOf(currentModel);
+      const err = !modelList ? '' : (cur === 'ollama' ? modelOllamaError : modelClaudeError);
+      warnEl.hidden = !err;
+      warnEl.textContent = '';
+      if (!err) return;
+      const msg = document.createElement('span');
+      msg.textContent = '⚠ ' + t(cur === 'ollama' ? 'backendDownOllama' : 'backendDownClaude', { error: err });
+      warnEl.appendChild(msg);
+      const other = cur === 'ollama' ? 'claude' : 'ollama';
+      const target = modelList.find(m => m.id === modelDefaults[other] && m.available !== false);
+      if (target) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cv-model-hint-btn';
+        b.textContent = t('backendSwitchTo', { label: formatModelLabel(target.id) });
+        b.addEventListener('click', () => { b.disabled = true; chooseModel(target.id).then(loadModels); });
+        warnEl.appendChild(b);
+      }
+    }
+    // regelmäßig prüfen (der Dienst cacht ≤ 30 s), nur bei sichtbarem Tab
+    setInterval(() => { if (!document.hidden && modelList) loadModels(); }, 30000);
     let thinkOn = true;
     let thinkOk = true;
     let prefsRestored = false;
@@ -1223,6 +1253,7 @@
         currentModel = d.model;
         refreshModelLabel();
         updateModelHints();
+        updateBackendWarn();
       }
       if (d.features) {
         thinkOn = !!d.features.think;
@@ -1275,10 +1306,26 @@
         items.forEach(m => {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = 'cv-model-item' + (m.id === currentModel ? ' active' : '');
+          b.className = 'cv-model-item' + (m.id === currentModel ? ' active' : '') + (m.available === false ? ' unavailable' : '');
+          b.disabled = m.available === false;
           b.setAttribute('role', 'option');
-          b.textContent = (m.backend === 'ollama' ? shortModel(m.id) : m.label) + (m.vision ? ' 👁' : '');
+          const name = document.createElement('span');
+          name.textContent = m.backend === 'ollama' ? shortModel(m.id) : m.label;
+          b.appendChild(name);
+          // Tooltips getrennt: Button = voller Modellname, Symbole = je ihre Erklärung; Symbole rechtsbündig
           b.title = m.backend === 'ollama' ? m.id.slice(7) + (m.label && m.label !== m.id.slice(7) ? ' (' + m.label + ')' : '') : m.label;
+          const badges = [[m.vision, '👁', 'modelVisionTools'], [m.image, '🖼', 'modelImageTools']].filter(x => x[0]);
+          if (badges.length) {
+            const box = document.createElement('span');
+            box.className = 'cv-model-badges';
+            badges.forEach(([, icon, key]) => {
+              const sp = document.createElement('span');
+              sp.textContent = icon;
+              sp.title = t(key);
+              box.appendChild(sp);
+            });
+            b.appendChild(box);
+          }
           b.addEventListener('click', ev => { ev.stopPropagation(); closeModelMenu(); chooseModel(m.id); });
           menu.appendChild(b);
         });
@@ -1380,6 +1427,7 @@
         }
       } catch (_) {}
       updateModelHints();
+      updateBackendWarn();
     }
 
     attachResize(panel);
@@ -1865,25 +1913,65 @@
 
     // Liste früherer Sessions (statt des Verlaufs im Chatbereich); null = normaler Chat
     let sessionList = null;
+    let sessionQuery = '';
     function renderSessions() {
+      const hadFocus = document.activeElement && document.activeElement.id === 'cv-sess-search';
       messagesEl.innerHTML = '';
       const back = document.createElement('button');
       back.type = 'button';
       back.className = 'cv-sess-back';
       back.textContent = t('sessionsBack');
-      back.addEventListener('click', () => { sessionList = null; renderChat(); });
-      messagesEl.appendChild(back);
+      back.addEventListener('click', () => { sessionList = null; sessionQuery = ''; renderChat(); });
+      // back link, title and search stay pinned at the top while the list scrolls
+      const top = document.createElement('div');
+      top.className = 'cv-sess-top';
+      top.appendChild(back);
       const head = document.createElement('div');
       head.className = 'cv-sess-head';
       head.textContent = t('sessionsTitle');
-      messagesEl.appendChild(head);
+      top.appendChild(head);
+      messagesEl.appendChild(top);
       if (!sessionList.length) {
         const e = document.createElement('div');
         e.className = 'cv-sess-empty';
         e.textContent = t('sessionsEmpty');
         messagesEl.appendChild(e);
+        messagesEl.scrollTop = 0;
+        return;
       }
-      sessionList.forEach(s => {
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.id = 'cv-sess-search';
+      search.className = 'cv-sess-search';
+      search.placeholder = t('sessionsSearch');
+      search.setAttribute('aria-label', t('sessionsSearch'));
+      search.autocomplete = 'off';
+      search.value = sessionQuery;
+      top.appendChild(search);
+      const rows = document.createElement('div');
+      rows.className = 'cv-sess-rows';
+      messagesEl.appendChild(rows);
+      search.addEventListener('input', () => { sessionQuery = search.value; fillRows(); });
+      fillRows();
+      if (hadFocus) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
+      messagesEl.scrollTop = 0;
+
+      function fillRows() {
+      rows.innerHTML = '';
+      const words = sessionQuery.toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = sessionList.filter(s => {
+        if (!words.length) return true;
+        const when = s.last_used_at || s.created_at;
+        const hay = [s.title, s.id, when ? new Date(when * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }) : ''].join(' ').toLowerCase();
+        return words.every(w => hay.includes(w));
+      });
+      if (!shown.length) {
+        const e = document.createElement('div');
+        e.className = 'cv-sess-empty';
+        e.textContent = t('sessionsNoMatch');
+        rows.appendChild(e);
+      }
+      shown.forEach(s => {
         // Titel „<App>: <Frage>“: der Zusatz (App) wandert in die zweite Zeile
         const full = String(s.title || '').trim();
         const m = /^([^:\n]{1,40}):\s+(\S[\s\S]*)$/.exec(full);
@@ -1913,9 +2001,9 @@
         del.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5M6.5 7v4M9.5 7v4"/></svg>';
         del.addEventListener('click', () => deleteSession(s.id, title));
         row.append(b, del);
-        messagesEl.appendChild(row);
+        rows.appendChild(row);
       });
-      messagesEl.scrollTop = 0;
+      }
     }
     // Bestätigung im Panel selbst (die Dialoge der Host-App lägen im Vollbild / auf dem Smartphone hinter dem Chat)
     function panelConfirm(msg, okLabel, cancelLabel) {
@@ -1978,6 +2066,7 @@
       }
     }
     byId('cv-chat-sessions-menu').addEventListener('click', async () => {
+      sessionQuery = '';
       try {
         const res = await fetch(API + 'chat/sessions', { cache: 'no-store' });
         if (!res.ok) { sessionList = []; renderSessions(); appendMessage(messagesEl, 'error', t('sessionsFailed', { status: res.status })); return; }
