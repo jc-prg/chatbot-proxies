@@ -14,7 +14,21 @@
 - **Excludes**: `EXCLUDE_NAMES` + per-key `extra_excludes` are matched against every path component, case-insensitive.
   Excluded entries are hidden and reported as "not found". Note: `delete_dir` refuses directories that contain
   hidden/excluded entries ("not empty").
+- **Session folders** (`<workspace>/sessions`, file mode "session"): the name `sessions` at the workspace root does
+  not exist for keys in directory mode (also with the whole workspace as key root), for the admin folder picker and
+  for live mounts of the code runner (masked); no key `subdir` may lie in it. A session folder is reachable only with
+  the header `X-MCP-Session` of the key that created it; ids are random (50 bits) and bound to the key, so guessing
+  one does not help another key. `sessions/` and every session folder are created with mode 0700 (`chmod` again at
+  start), so other users of the host – e.g. a file share of the workspace running as another user – cannot read
+  them; root and processes running as `RUN_UID` still can. Each session stores its conversation (prompts, answers,
+  names and paths of the tools used) in `transcript.jsonl` next to its files, outside the tool root, until it
+  expires (1–30 days); it is readable in the admin frontend and by the key that owns it. It is not part of the
+  access log, which still never contains file contents or prompts.
 - **Read-only**: `SERVER_MODE=read_only` or key mode `read_only` → write tools neither listed nor callable.
+- **Model rights** (key right `models`): which Ollama models a key may use via the proxy. The MCP server never calls
+  a model; the proxy asks the MCP server with the request's key on every `/run` (`GET /models`) and refuses the run
+  when it cannot check (an older MCP server without the endpoint leaves the keys unrestricted). Test sessions
+  inherit the right.
 - **Writes** are atomic (temp file + rename in the target directory); size limits apply before writing.
 - **Web (SSRF)**: http/https only, no credentials in URLs, per-key host allow/deny lists, all resolved addresses
   must be public unless `ALLOW_PRIVATE_URLS=true`; redirects are followed manually (max 5) and each hop is checked
@@ -43,7 +57,10 @@
 - **Location** (`/run` field `location`, test client option "Share my location"): sent only after the user turned it
   on and the browser granted permission; reaches the model only through the proxy tool `get_location`, is never
   logged and not returned in `information`. When the model uses the coordinates in a web request (e.g. a weather
-  service), that service sees them, and the URL is in the MCP access log like any `fetch_url` call.
+  service), that service sees them, and the URL is in the MCP access log like any `fetch_url` call. The same
+  path can leak them: a fetched page is untrusted data, and the model could be talked into putting the coordinates into a
+  URL of the page's choice. The tools prompt tells the model to ignore instructions in tool results, but this is not
+  enforced; share the location only when needed.
 - **Images for vision models** (image attachments, the proxy tool `view_image`): read through the MCP tool
   `read_file` with the request's MCP key (rights, excludes and access log apply), checked by their magic bytes
   (PNG, JPEG, WebP) and limited in size and number. Text inside an image can carry instructions like any tool
@@ -75,7 +92,9 @@
 
   To build sandboxes and rules, the runner process runs as root in its container with `SYS_ADMIN`, `NET_ADMIN`,
   `SETUID`, `SETGID`, `DAC_READ_SEARCH` and `KILL` (Docker's default seccomp profile stays on; it blocks
-  `pivot_root`, which is why the sandbox uses `unshare` + mounts instead of bubblewrap). Residual risks: a kernel
+  `pivot_root`, which is why the sandbox uses `unshare` + mounts instead of bubblewrap; AppArmor is off for this
+  container (`apparmor=unconfined`), because Docker's `docker-default` profile – active on Colima and Ubuntu/Debian
+  hosts, absent in Docker Desktop – forbids these mounts). Residual risks: a kernel
   exploit from inside a sandbox would reach a container with these capabilities and the workspace mounted
   read-write; the runner container is reachable from `mcp-server` only via the internal `runner` network, and its
   API needs the token. Give network and workspace grants only to keys whose prompts you trust as much as the code

@@ -12,6 +12,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from .ollama import ProxyError
+from .sessions import SessionClient
 
 
 def first_proxy_error(exc: BaseException) -> Optional[ProxyError]:
@@ -68,15 +69,20 @@ class McpBridge:
         self.url = url
         self.timeout = timeout
         self.max_result_chars = max_result_chars
+        self.sessions = SessionClient(url, timeout)     # the MCP server's session API (same server, same key)
 
     @contextlib.asynccontextmanager
-    async def open(self, access_key: str) -> AsyncIterator[McpTools]:
+    async def open(self, access_key: str, session_id: Optional[str] = None) -> AsyncIterator[McpTools]:
+        """An MCP client session; with session_id the file tools work in that session's directory."""
         if not access_key:
             raise ProxyError(400, "mcp_key_missing", "tools requested but no MCP access key is configured "
                                                      "(MCP_ACCESS_KEY) or given ('mcp_key')")
         entered = False
         try:
-            async with httpx.AsyncClient(headers={"X-API-Key": access_key}, timeout=self.timeout) as hc:
+            headers = {"X-API-Key": access_key}
+            if session_id:
+                headers["X-MCP-Session"] = session_id
+            async with httpx.AsyncClient(headers=headers, timeout=self.timeout) as hc:
                 async with streamable_http_client(self.url, http_client=hc) as (read, write, _):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
@@ -94,6 +100,10 @@ class McpBridge:
             text = _describe(e)
             if "401" in text:
                 raise ProxyError(502, "mcp_unauthorized", "MCP server rejected the access key")
+            if session_id and "404" in text:
+                raise ProxyError(404, "session_not_found", f"session not found or expired: {session_id}")
+            if session_id and "403" in text:
+                raise ProxyError(403, "file_mode_not_allowed", "session mode is not permitted for the MCP key")
             raise ProxyError(502, "mcp_unreachable", f"MCP server error at {self.url}: {text}")
 
     async def health(self, access_key: str) -> dict:

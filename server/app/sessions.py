@@ -1,0 +1,261 @@
+"""Session directories: one private working directory per session (conversation) inside the workspace.
+
+Layout: <workspace>/sessions/<id>/files/        root of the file tools in session mode (Resolver, session=True)
+        <workspace>/sessions/<id>/transcript.jsonl  the conversation (one JSON object per turn), outside the tool root
+
+sessions/ and every session directory are created with mode 0700, so other users of the host cannot read them;
+for the tools of every key in directory mode, the admin folder picker and live mounts of the code runner the name
+'sessions' at the workspace root does not exist (paths.RESERVED_TOP). A session belongs to exactly one key; other
+keys get "not found". Metadata (owner, title, expiry, counters) is stored in the 'sessions' table; expired
+sessions are deleted with their directory by purge_expired(). This module is the only place that touches the
+session directories outside the file tools.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
+from .db import Database
+from .keys import KeyContext
+from .paths import Invalid, NotFound, Resolver, ToolError
+
+SESSIONS_DIR = "sessions"
+FILES_DIR = "files"
+TRANSCRIPT = "transcript.jsonl"
+SESSION_ID_RE = re.compile(r"^\d{8}-\d{6}-[a-z2-7]{10}$")
+MAX_TITLE = 200
+MAX_TREE_ENTRIES = 2000
+_B32 = "abcdefghijklmnopqrstuvwxyz234567"
+
+
+class TooLarge(ToolError):
+    status = "error"
+
+
+def new_id(now: Optional[float] = None) -> str:
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now or time.time()))
+    return f"{stamp}-{''.join(secrets.choice(_B32) for _ in range(10))}"
+
+
+def valid_id(session_id: Any) -> bool:
+    return isinstance(session_id, str) and bool(SESSION_ID_RE.fullmatch(session_id))
+
+
+def subdir(session_id: str) -> str:
+    """The session's tool root relative to the workspace."""
+    return f"{SESSIONS_DIR}/{session_id}/{FILES_DIR}"
+
+
+def base_dir(settings: Settings) -> Path:
+    return Path(os.path.realpath(settings.workspace)) / SESSIONS_DIR
+
+
+def session_dir(settings: Settings, session_id: str) -> Path:
+    if not valid_id(session_id):
+        raise Invalid("invalid session id")
+    return base_dir(settings) / session_id
+
+
+def ensure_base(settings: Settings) -> Path:
+    """Create <workspace>/sessions (0700) or tighten its mode. Refuses a symlink or a file in its place."""
+    base = base_dir(settings)
+    if base.is_symlink() or (base.exists() and not base.is_dir()):
+        raise ToolError("the session directory 'sessions' in the workspace is not a plain directory")
+    base.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(base, 0o700)
+    return base
+
+
+def check_ttl(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not SESSION_TTL_MIN <= value <= SESSION_TTL_MAX:
+        raise Invalid(f"'ttl_days' must be an integer from {SESSION_TTL_MIN} to {SESSION_TTL_MAX}")
+    return value
+
+
+def clean_title(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise Invalid("'title' must be a string")
+    return " ".join(value.split())[:MAX_TITLE]
+
+
+# ---------------------------------------------------------------------------- lifecycle
+
+def create(db: Database, settings: Settings, kc: KeyContext, ttl_days: Optional[int] = None,
+           title: Any = None) -> dict:
+    if not kc.session_allowed:
+        raise ToolError("session mode is not permitted for this access key")
+    ttl = check_ttl(ttl_days) if ttl_days is not None else kc.session_ttl_days
+    base = ensure_base(settings)
+    now = time.time()
+    for _ in range(5):
+        sid = new_id(now)
+        d = base / sid
+        try:
+            d.mkdir(mode=0o700)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ToolError("could not create a session directory")
+    (d / FILES_DIR).mkdir(mode=0o700)
+    row = {"id": sid, "key_id": kc.id, "key_name": kc.name, "title": clean_title(title), "created_at": now,
+           "expires_at": now + ttl * 86400}
+    db.insert_session(row)
+    return public(db.get_session(sid))
+
+
+def public(row: dict) -> dict:
+    out = {k: row[k] for k in ("id", "key_id", "key_name", "title", "created_at", "last_used_at", "expires_at",
+                               "turns", "bytes")}
+    if "current_key_name" in row:
+        out["key_deleted"] = row["current_key_name"] is None
+    return out
+
+
+def get_active(db: Database, session_id: str, key_id: Optional[int] = None) -> dict:
+    """The session row if it exists, is not expired and (with key_id) belongs to that key; else NotFound."""
+    row = db.get_session(session_id) if valid_id(session_id) else None
+    if row is None or row["expires_at"] < time.time() or (key_id is not None and row["key_id"] != key_id):
+        raise NotFound(f"session not found: {session_id}")
+    return row
+
+
+def set_expiry(db: Database, session_id: str, ttl_days: Any) -> None:
+    db.update_session(session_id, expires_at=time.time() + check_ttl(ttl_days) * 86400)
+
+
+def delete(db: Database, settings: Settings, session_id: str) -> bool:
+    found = db.delete_session(session_id)
+    d = session_dir(settings, session_id)
+    if d.is_dir() and not d.is_symlink():
+        shutil.rmtree(d, ignore_errors=True)
+        found = True
+    return found
+
+
+def purge_expired(db: Database, settings: Settings) -> int:
+    """Delete expired sessions and session directories without a database row. Returns the number removed."""
+    n = 0
+    for sid in db.expired_sessions(time.time()):
+        delete(db, settings, sid)
+        n += 1
+    base = base_dir(settings)
+    if base.is_dir() and not base.is_symlink():
+        known = db.session_ids()
+        for entry in base.iterdir():
+            # orphans only after an hour: create() makes the directory just before the database row
+            if valid_id(entry.name) and entry.name not in known and entry.is_dir() and not entry.is_symlink() \
+                    and entry.stat().st_mtime < time.time() - 3600:
+                shutil.rmtree(entry, ignore_errors=True)
+                n += 1
+    return n
+
+
+# ---------------------------------------------------------------------------- content
+
+def resolver(settings: Settings, kc_or_excludes, session_id: str) -> Resolver:
+    excludes = kc_or_excludes.excludes if isinstance(kc_or_excludes, KeyContext) else kc_or_excludes
+    return Resolver(settings.workspace, subdir(session_id), excludes, settings.follow_symlinks, session=True)
+
+
+def append_turn(db: Database, settings: Settings, session_id: str, turn: dict) -> int:
+    """Append one turn to the transcript. Returns the bytes written."""
+    t = path_of_transcript(settings, session_id)
+    line = json.dumps({"ts": time.time(), **turn}, ensure_ascii=False) + "\n"
+    data = line.encode("utf-8")
+    size = t.stat().st_size if t.exists() else 0
+    if size + len(data) > settings.session_transcript_max_bytes:
+        raise TooLarge(f"the session transcript would exceed {settings.session_transcript_max_bytes} bytes")
+    fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "ab") as f:
+        f.write(data)
+    db.add_session_turn(session_id, len(data))
+    return len(data)
+
+
+TURN_FIELDS = {"prompt": str, "answer": (str, dict, list), "error": str, "model": str, "duration_ms": int,
+               "attachments": list, "tool_calls": list, "request_not_finished": bool, "unfinished_reason": str}
+
+
+def clean_turn(body: dict) -> dict:
+    """Validate a turn sent by a client (proxy): known fields with the expected types only."""
+    unknown = set(body) - set(TURN_FIELDS)
+    if unknown:
+        raise Invalid(f"unknown turn fields: {', '.join(sorted(unknown))}")
+    if not isinstance(body.get("prompt"), str):
+        raise Invalid("'prompt' must be a string")
+    out = {}
+    for k, typ in TURN_FIELDS.items():
+        if k in body and body[k] is not None:
+            v = body[k]
+            if isinstance(v, bool) and typ is int or not isinstance(v, typ):
+                raise Invalid(f"'{k}' has the wrong type")
+            out[k] = v
+    return out
+
+
+def path_of_transcript(settings: Settings, session_id: str) -> Path:
+    d = session_dir(settings, session_id)
+    if not d.is_dir() or d.is_symlink():
+        raise NotFound(f"session not found: {session_id}")
+    return d / TRANSCRIPT
+
+
+def read_transcript(settings: Settings, session_id: str) -> list[dict]:
+    t = path_of_transcript(settings, session_id)
+    if not t.is_file() or t.is_symlink():
+        return []
+    out = []
+    with open(t, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue      # a damaged line (e.g. an interrupted write) is skipped
+    return out
+
+
+def file_tree(settings: Settings, excludes: list[str], session_id: str) -> dict:
+    """The visible files of the session: [{path, size, modified}] (directories are implied by the paths)."""
+    try:
+        res = resolver(settings, excludes, session_id)
+    except ToolError:
+        return {"files": [], "truncated": False}
+    files: list[dict] = []
+    truncated = False
+
+    def walk(d: Path) -> None:
+        nonlocal truncated
+        for name in sorted(os.listdir(d)):
+            if not res.visible(name, d):
+                continue
+            if len(files) >= MAX_TREE_ENTRIES:
+                truncated = True
+                return
+            try:
+                p = res.resolve(res.rel(d / name))
+            except ToolError:
+                continue
+            if p.is_dir():
+                walk(p)
+            elif p.is_file():
+                st = p.stat()
+                files.append({"path": res.rel(p), "size": st.st_size, "modified": st.st_mtime})
+
+    walk(res.root)
+    return {"files": files, "truncated": truncated}
+
+
+def details(db: Database, settings: Settings, excludes: list[str], row: dict) -> dict:
+    return {**public(row), "transcript": read_transcript(settings, row["id"]),
+            **file_tree(settings, excludes, row["id"])}

@@ -23,6 +23,48 @@ reports "not found").
 | `fetch_url_markdown` | | `url` | metadata `{url, status, title, truncated}` + Markdown block (trafilatura, markdownify fallback) |
 | `download_file` | ✓ | `url`, `path`, `overwrite` | `{url, path, size, content_type, status}`; HTTP ≥ 400 or over the size limit → error, nothing written |
 
+## File modes: directory and session
+
+A key's right `file_modes` (see [access-keys-and-rights.md](access-keys-and-rights.md)) says where the file tools
+work:
+
+- **directory** (default): the key root, as above.
+- **session**: every session (conversation) has its own, initially empty folder
+  `<workspace>/sessions/<id>/files`. A request works in it when it carries the header `X-MCP-Session: <id>`; the
+  tools then see that folder as their root (`.`). The conversation is stored next to it in
+  `sessions/<id>/transcript.jsonl`, outside the tool root, so the model can neither read nor change it.
+
+`sessions` at the workspace root belongs to the server: for every key in directory mode (also with the whole
+workspace as key root), the admin folder picker and live mounts of the code runner it does not exist (listing hides
+it, access reports "not found", the runner masks it), and no key `subdir` may lie in it. A folder named `sessions`
+further down is an ordinary folder. `sessions/` and each session folder are created with mode 0700. Skills are
+still found in the key root and the workspace root; code tools with `run_workspace` mount the session folder.
+
+A session belongs to the key that created it; other keys get "not found". It expires after 1–30 days (given when
+it is created; default the key's right `session_ttl_days`, else `SESSION_TTL_DAYS`, 7) and is then deleted with its folder and conversation (checked hourly). Errors of the
+`X-MCP-Session` header: 403 `session_mode_not_allowed` (the key lacks `session`), 404 `session_not_found`
+(unknown, expired or another key's). A key with only `session` and no header: the file tools are refused.
+
+Session API on the MCP port (same key headers as `/mcp`, JSON):
+
+| Method & path | Purpose |
+|---|---|
+| `GET /sessions/info` | `{file_modes, ttl_days, ttl_range}` of the key (`ttl_days` = its default lifetime of new sessions; also for keys without `session`) |
+| `POST /sessions` | `{ttl_days?, title?}` → 201 `{id, key_id, key_name, title, created_at, last_used_at, expires_at, turns, bytes}` |
+| `GET /sessions` | The key's sessions that have not expired: `{sessions: [...], ttl_days}` |
+| `GET /sessions/{id}` | Metadata plus `transcript` (list of turns) and `files: [{path, size, modified}]`, `truncated`; `?brief=1` = metadata only |
+| `PATCH /sessions/{id}` | `{ttl_days?, title?}` – `ttl_days` sets the expiry to now + 1–30 days |
+| `DELETE /sessions/{id}` | Deletes the session with its folder and conversation |
+| `POST /sessions/{id}/turns` | Appends a turn: `{prompt, answer?, error?, model?, duration_ms?, attachments?, tool_calls?, request_not_finished?, unfinished_reason?}` (unknown fields → 400; over `SESSION_TRANSCRIPT_MAX_BYTES` → 413) |
+
+Every call is logged (`event` `session`, the method and path in the `tool` column, the session in `session_id`;
+never prompts or answers). Tool calls in a session carry its id in the log as well.
+
+The MCP port also answers `GET /models` (same key headers, no session involved): the key's Ollama models
+`{"models": [...]}` (`null` = all, `[]` = none) – the right the proxy enforces before a model call (see
+[proxy.md](proxy.md#model-rights)). The lookup is logged like the session API's (`event` `models`,
+`tool` `GET /models`); failed authentication is logged as `auth`.
+
 ## Code (`run_js`, `run_python`)
 
 | Tool | Args | Result |

@@ -79,6 +79,12 @@
   #form .session-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px;
     border-top: 1px solid var(--line); }
   #form .session-row label.check { margin: 0; }
+  #form .archive { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  #form .archive .item { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  #form .archive .item.current { border-color: var(--accent); }
+  #form .archive .title { font-weight: 500; overflow-wrap: anywhere; }
+  #form .archive .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  #form .archive .acts button { padding: 2px 8px; font-size: 12px; }
   #form .run-info { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
   textarea { resize: vertical; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
@@ -192,6 +198,20 @@
   .turn .q { background: var(--bg); border-left: 3px solid var(--accent); border-radius: 4px; padding: 6px 10px;
     margin-bottom: 8px; white-space: pre-wrap; font-weight: 500; }
   .turn + .turn { border-top: 1px solid var(--line); padding-top: 16px; }
+  /* image overlay: large images fit the window, smaller ones keep their original size */
+  .md figure.svg img, .md img.wsimg[src] { cursor: zoom-in; }
+  #imgDlg { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; padding: 0; border: 0;
+    background: transparent; overflow: hidden; }
+  #imgDlg::backdrop { background: rgba(0, 0, 0, .88); }
+  #imgDlg .img-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 52px 16px 16px; box-sizing: border-box; cursor: zoom-out; }
+  #imgDlg img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;
+    background: #fff; border-radius: 4px; box-shadow: 0 4px 24px rgba(0, 0, 0, .5); cursor: default; }
+  #imgDlg .img-bar { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 8px; align-items: center;
+    padding: 10px 14px; color: #eee; font-size: 13px; }
+  #imgDlg .img-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #imgDlg .img-bar button { background: rgba(255, 255, 255, .12); color: #fff; border: 1px solid rgba(255, 255, 255, .3); }
+  #imgDlg .img-bar button:hover { background: rgba(255, 255, 255, .25); }
   /* dialog: the assembled system prompt */
   #systemDlg { width: min(900px, 92vw); max-height: 86vh; padding: 0; border: 1px solid var(--line); border-radius: 8px;
     background: var(--card); color: var(--text); }
@@ -215,7 +235,7 @@
       <div id="sessionBox" class="session-box" hidden></div>
       <label for="key">Proxy API key <span class="info" tabindex="0" data-tip="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab." aria-label="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab.">i</span></label>
       <input id="key" type="password" autocomplete="off">
-      <label for="mcpKey">MCP access key <span class="info" tabindex="0" data-tip="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated." aria-label="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js). Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated.">i</span> <span class="opt">optional – overrides the server default</span></label>
+      <label for="mcpKey">MCP access key <span class="info" tabindex="0" data-tip="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js), and which Ollama models are available to it. Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated." aria-label="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js), and which Ollama models are available to it. Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated.">i</span> <span class="opt">optional – overrides the server default</span></label>
       <input id="mcpKey" type="password" autocomplete="off">
     </fieldset>
 
@@ -254,6 +274,15 @@
         <option value="thinking">Thinking only</option>
         <option value="off">Off – only the final answer (no streaming)</option>
       </select>
+      <div class="grid2">
+        <div><label for="fileMode">Files <span class="opt">where the file tools work</span></label>
+          <select id="fileMode">
+            <option value="directory">Directory – the key's folder</option>
+            <option value="session">Session – an own folder per conversation</option>
+          </select></div>
+        <div><label for="sessionTtl">Session kept for</label><select id="sessionTtl"></select></div>
+      </div>
+      <div id="fileModeInfo" class="hint"></div>
       <label for="toolNames">Only these tools <span class="opt">comma-separated, empty = all permitted</span></label>
       <input id="toolNames" placeholder="list_dir, read_file">
       <div class="checks">
@@ -271,6 +300,12 @@
         <div><label for="timeout">Timeout (s)</label><input id="timeout" type="number" min="30" max="900" placeholder="300 (default)">
           <div id="timeoutLabel" class="hint">default 300 s, range 30–900 s</div></div>
       </div>
+    </fieldset>
+
+    <fieldset data-section="archive">
+      <legend tabindex="0" role="button" aria-expanded="true">Session archive<span class="sec-sum"></span><button type="button" id="archiveRefresh" class="sec-icon" title="Reload the list of sessions" aria-label="Reload the list of sessions"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></legend>
+      <div class="hint">Conversations in file mode “Session” of this MCP key: their folder and their questions and answers, kept until they expire.</div>
+      <div id="archiveList" class="archive"></div>
     </fieldset>
 
     <fieldset data-section="prompt">
@@ -311,6 +346,15 @@
     <div id="out" class="json">–</div>
   </section>
 </main>
+<dialog id="imgDlg" aria-label="Image">
+  <div class="img-stage" id="imgStage"><img id="imgView" alt=""></div>
+  <div class="img-bar">
+    <span class="img-name" id="imgName"></span><span id="imgSize" class="img-size"></span>
+    <button type="button" id="imgTab" title="Show the image alone in a new tab">New tab</button>
+    <button type="button" id="imgSave">Download</button>
+    <button type="button" id="imgClose" title="Close (Esc)" aria-label="Close">✕</button>
+  </div>
+</dialog>
 <dialog id="systemDlg" aria-labelledby="systemTitle">
   <div class="dlg-body">
     <h3 id="systemTitle">Assembled system prompt</h3>
@@ -365,7 +409,24 @@ $("key").value = sessionStorage.getItem("proxyKey") || "";
 $("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
 
 // ---- Form state survives a reload (sessionStorage: this tab only, cleared when the tab is closed).
-const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "liveView", "toolNames", "skills", "skillNames", "shareLocation", "rounds", "mcpKey", "timeout", "model", "temperature"];
+const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "liveView", "toolNames", "skills", "skillNames", "shareLocation", "rounds", "mcpKey", "timeout", "model", "temperature", "fileMode", "sessionTtl"];
+// the TTL options must exist before the saved value is restored; "" = the MCP key's default (sent as nothing)
+const keyTtl = { days: null };
+{
+  const o = document.createElement("option");
+  o.value = "";
+  o.textContent = "key default";
+  $("sessionTtl").append(o);
+}
+for (let d = 1; d <= 30; d++) {
+  const o = document.createElement("option");
+  o.value = String(d);
+  o.textContent = d === 1 ? "1 day" : `${d} days`;
+  $("sessionTtl").append(o);
+}
+$("sessionTtl").value = "";
+// the chosen lifetime in days: the own choice, else the key's default (null = not known yet)
+const ttlChoice = () => ($("sessionTtl").value ? Number($("sessionTtl").value) : keyTtl.days);
 const store = {
   get(name, fallback) { try { return JSON.parse(sessionStorage.getItem(name)) ?? fallback; } catch { return fallback; } },
   set(name, value) { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* storage full */ } },
@@ -444,13 +505,16 @@ const SECTION_SUMMARY = {
   model: () => [$("model").value || "server default model", "temperature " + ($("temperature").value || "default"),
     $("think").checked ? "think on" : "think off", $("json").checked ? "JSON" : ""],
   prompt: () => [($("systemprompt").value.trim() ? "system prompt · " : "") + $("prompt").value.trim().replace(/\s+/g, " ")],
+  archive: () => [archiveCount === null ? "" : `${archiveCount} ${archiveCount === 1 ? "session" : "sessions"}`],
   tools: () => [!$("tools").checked ? "no tools" : $("toolNames").value.trim() || "all permitted tools",
+    $("tools").checked ? ($("fileMode").value === "session" ? "session files" : "directory files") : "",
     $("tools").checked ? (!$("skills").checked ? "no skills" : $("skillNames").value.trim() ? "skills: " + $("skillNames").value.trim() : "all skills") : "",
     { steps: "live steps", thinking: "live thinking", off: "" }[$("liveView").value] || "", $("rounds").value ? $("rounds").value + " rounds" : "",
     $("timeout").value ? "timeout " + $("timeout").value + " s" : ""],
 };
 // until the user opens or closes a section: only the prompt is open
-const collapsedSections = new Set(store.get("collapsedSections", ["connection", "model", "tools"]));
+const collapsedSections = new Set(store.get("collapsedSections", ["connection", "model", "tools", "archive"]));
+let archiveCount = null;
 function updateSectionSummaries() {
   document.querySelectorAll("#form fieldset.collapsed").forEach((fs) => {
     const f = SECTION_SUMMARY[fs.dataset.section];
@@ -465,7 +529,11 @@ function setSection(fs, collapsed) {
 }
 document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => {
   const lg = fs.querySelector("legend");
-  const toggle = () => { setSection(fs, !fs.classList.contains("collapsed")); store.set("collapsedSections", [...collapsedSections]); };
+  const toggle = () => {
+    setSection(fs, !fs.classList.contains("collapsed"));
+    store.set("collapsedSections", [...collapsedSections]);
+    if (fs.dataset.section === "archive" && !fs.classList.contains("collapsed")) loadArchive();
+  };
   lg.addEventListener("click", toggle);
   lg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
 });
@@ -621,9 +689,10 @@ function wsPath(raw) {
 const IMAGE_TYPES = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 const imageType = (path) => IMAGE_TYPES[(path.split(".").pop() || "").toLowerCase()] || "";
 // a preview of a workspace image (loaded with GET /file by loadWsImages; shown as <img> only)
+let renderSid = null;      // session of the turn turnInner() is rendering (for the preview cache)
 function wsPreviewHtml(path, cls = "wsimg") {
   if (!imageType(path)) return "";
-  const attr = esc(path), have = wsImages.get(path);
+  const attr = esc(path), have = wsImages.get(wsKey(renderSid, path));
   return have && have.error ? `<span class="hint"> (preview not available: ${esc(have.error)})</span>`
     : `<img class="${cls}" alt="${attr}" title="${attr}" data-path="${attr}"${typeof have === "string" ? ` src="${have}"` : ""}>`;
 }
@@ -888,6 +957,7 @@ function writingAnswer(steps, live) {
 }
 
 function turnInner(t, open) {
+  renderSid = t.sessionId || viewSession();
   const hasSteps = !!(t.steps && t.steps.length);
   const writing = writingAnswer(t.steps, t.live);
   const only = writing && t.steps.length === 1;    // nothing but the answer: no steps section at all
@@ -939,8 +1009,15 @@ function keyHeaders() {
   if ($("mcpKey").value.trim()) h["X-MCP-Key"] = $("mcpKey").value.trim();
   return h;
 }
-async function fetchWsFile(path) {
-  const res = await fetch("/file?path=" + encodeURIComponent(path), { headers: keyHeaders() });
+// the session folder a file of the answer column belongs to: that of its turn (data-session), else the current one
+function sessionOf(elem) {
+  const turn = elem && elem.closest ? elem.closest(".turn") : null;
+  return (turn && turn.dataset.session) || viewSession();     // turns stored before sessions: the current one
+}
+async function fetchWsFile(path, sid) {
+  if (sid === undefined) sid = viewSession();
+  const res = await fetch("/file?path=" + encodeURIComponent(path) + (sid ? "&session_id=" + encodeURIComponent(sid) : ""),
+    { headers: keyHeaders() });
   if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `HTTP ${res.status}`); }
   return res;
 }
@@ -954,26 +1031,34 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-// path → blob URL of a loaded .svg preview, a Promise while loading, or {error}; cleared after every request
-// (the model may have changed the file).
+// "<session id>|path" → blob URL of a loaded preview, a Promise while loading, or {error}; cleared after every
+// request (the model may have changed the file). wsGen tells results of loads started before a clear apart.
 const wsImages = new Map();
+let wsGen = 0;
+const wsKey = (sid, path) => `${sid || ""}|${path}`;
 function clearWsImages() {
   for (const v of wsImages.values()) if (typeof v === "string") URL.revokeObjectURL(v);
   wsImages.clear();
+  wsGen++;
 }
 function loadWsImages() {
   document.querySelectorAll("#answer img.wsimg:not([src])").forEach((img) => {
-    const path = img.dataset.path;
-    const have = wsImages.get(path);
+    const path = img.dataset.path, sid = sessionOf(img), key = wsKey(sid, path), gen = wsGen;
+    const have = wsImages.get(key);
     if (typeof have === "string") { img.src = have; return; }
     if (have) return;
-    const each = (fn) => document.querySelectorAll("#answer img.wsimg").forEach((i) => { if (i.dataset.path === path) fn(i); });
-    wsImages.set(path, fetchWsFile(path).then(async (res) => {
-      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: imageType(path) }));
-      wsImages.set(path, url);
+    const each = (fn) => document.querySelectorAll("#answer img.wsimg").forEach((i) => {
+      if (i.dataset.path === path && wsKey(sessionOf(i), path) === key) fn(i);
+    });
+    wsImages.set(key, fetchWsFile(path, sid).then(async (res) => {
+      const blob = new Blob([await res.arrayBuffer()], { type: imageType(path) });
+      if (gen !== wsGen) return;          // cleared meanwhile: a newer load takes over
+      const url = URL.createObjectURL(blob);
+      wsImages.set(key, url);
       each((i) => { i.src = url; });
     }).catch((e) => {
-      wsImages.set(path, { error: e.message || String(e) });
+      if (gen !== wsGen) return;
+      wsImages.set(key, { error: e.message || String(e) });
       each((i) => { const span = document.createElement("span"); span.className = "hint"; span.textContent = ` (preview not available: ${e.message || e})`; i.replaceWith(span); });
     }));
   });
@@ -999,19 +1084,41 @@ $("answer").addEventListener("click", async (e) => {
     const path = link.dataset.path;
     setStatus(`Downloading ${path}…`);
     try {
-      const blob = await (await fetchWsFile(path)).blob();
+      const blob = await (await fetchWsFile(path, sessionOf(link))).blob();
       saveBlob(blob, path.split("/").pop() || "download");
       setStatus(`Downloaded ${path} (${fmtBytes(blob.size)}).`);
     } catch (err) { setStatus(`Download of ${path} failed: ${err.message}`, true); }
     return;
   }
-  const thumb = e.target.closest("img.wsimg.thumb");
-  if (thumb && thumb.src) return openImage(thumb.src, thumb.dataset.path);
+  const pic = e.target.closest("img.wsimg[src], figure.svg > img");
+  if (pic) return showImageOverlay(pic.src, pic.dataset.path || "");
   const btn = e.target.closest("button[data-svg]");
   if (!btn) return;
   const src = btn.closest("figure").querySelector("img").src;
   if (btn.dataset.svg === "open") openImage(src, "SVG image");
   else saveBlob(await (await fetch(src)).blob(), `image-${stampNow()}.svg`);
+});
+
+// Image overlay: the image on a dark backdrop, as large as the window allows (never enlarged beyond its original
+// size); closed with ✕, Esc or a click next to the image. Still only an <img> (no scripts, no external loads).
+function showImageOverlay(src, path) {
+  const dlg = $("imgDlg"), img = $("imgView");
+  img.onload = () => { $("imgSize").textContent = img.naturalWidth ? `${img.naturalWidth} × ${img.naturalHeight}` : ""; };
+  $("imgSize").textContent = "";
+  img.src = src;
+  img.alt = path || "Image from the answer";
+  $("imgName").textContent = path || "Image from the answer";
+  dlg.dataset.path = path;
+  if (!dlg.open) dlg.showModal();
+}
+$("imgClose").addEventListener("click", () => $("imgDlg").close());
+$("imgStage").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("imgDlg").close(); });
+$("imgDlg").addEventListener("close", () => { $("imgView").removeAttribute("src"); });
+$("imgTab").addEventListener("click", () => openImage($("imgView").src, $("imgName").textContent));
+$("imgSave").addEventListener("click", async () => {
+  const path = $("imgDlg").dataset.path;
+  const blob = await (await fetch($("imgView").src)).blob();
+  saveBlob(blob, path ? path.split("/").pop() : `image-${stampNow()}.${blob.type === "image/svg+xml" ? "svg" : "png"}`);
 });
 
 // Files attached to the next prompt: uploaded to uploads/ in the workspace on Send, then named in /run 'attachments'.
@@ -1051,7 +1158,11 @@ async function loadMcpTools() {
   try {
     const res = await fetch("/mcp/tools", { headers: keyHeaders() });
     const d = await res.json().catch(() => ({}));
-    if (res.ok && Array.isArray(d.tools)) { mcpTools = d.tools; mcpToolsError = ""; }
+    if (res.ok && Array.isArray(d.tools)) {
+      mcpTools = d.tools;
+      mcpToolsError = "";
+      applyFileModes(d.file_modes, d.session_ttl_days);
+    }
     else mcpToolsError = "MCP key check failed: " + (d.error || `HTTP ${res.status}`);
   } catch (e) { mcpToolsError = "MCP key check failed: " + e; }
   updateAttach();
@@ -1069,12 +1180,13 @@ function addFiles(files) {
   if (skipped.length) setStatus("Not attached: " + skipped.join(", "), true);
   updateAttach();
 }
-// uploads what is not uploaded yet; returns the attachments for /run
-async function uploadPending() {
+// uploads what is not uploaded yet (sid: into that session's folder); returns the attachments for /run
+async function uploadPending(sid) {
   for (const p of pendingFiles) {
     if (p.uploaded) continue;
     setStatus(`Uploading ${p.file.name}…`);
-    const res = await fetch("/upload?name=" + encodeURIComponent(p.file.name), { method: "POST", headers: keyHeaders(), body: p.file });
+    const res = await fetch("/upload?name=" + encodeURIComponent(p.file.name) + (sid ? "&session_id=" + encodeURIComponent(sid) : ""),
+      { method: "POST", headers: keyHeaders(), body: p.file });
     const d = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
     if (!res.ok) throw new Error(`${p.file.name}: ${d.error || "HTTP " + res.status}`);
     p.uploaded = { path: d.path, name: d.name, size: d.size };
@@ -1132,7 +1244,7 @@ function renderView(pending) {
   if (cur) list.push({ t: cur, live: !!pending });
   if (list.length) {
     box.innerHTML = list.map(({ t, live }, i) =>
-      `<div class="turn"${live ? ' id="liveTurn"' : ""}>${turnInner(t, i === list.length - 1)}</div>`).join("");
+      `<div class="turn"${live ? ' id="liveTurn"' : ""} data-session="${esc(t.sessionId || "")}">${turnInner(t, i === list.length - 1)}</div>`).join("");
   }
   else box.textContent = "–";
   scrollAnswerEnd();
@@ -1143,6 +1255,7 @@ function renderView(pending) {
 function renderLive(cur) {
   const el = document.getElementById("liveTurn"), box = $("answer");
   if (!el) return renderView(cur);
+  el.dataset.session = cur.sessionId || "";
   const atBottom = answerFollow || answerNearEnd(box);
   const next = document.createElement("div");
   next.innerHTML = turnInner(cur, true);
@@ -1264,9 +1377,145 @@ function updateSessionInfo() {
   updateSectionSummaries();
 }
 
+// ---- File mode "session": the MCP server keeps an own folder and the transcript per conversation. The id of the
+// current one is kept with the turns; "New session" starts a new one, the archive reopens an old one.
+let fileSession = store.get("fileSession", null);       // {id, expires_at, title}
+let fileModesAllowed = null;                            // from GET /mcp/tools; null = not known yet
+const mcpHeaders = () => ({ ...keyHeaders(), "Content-Type": "application/json" });
+async function sessionCall(method, path, body) {
+  const res = await fetch(path, { method, headers: mcpHeaders(), body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+function setFileSession(sess) {
+  fileSession = sess;
+  store.set("fileSession", sess);
+  updateFileModeInfo();
+}
+// the session the shown answers belong to (their file links and previews are read from its folder)
+function viewSession() {
+  if ($("keepSession").checked) return fileSession ? fileSession.id : null;
+  return lastSingle && lastSingle.sessionId || null;
+}
+const daysLeft = (ts) => {
+  const d = (ts * 1000 - Date.now()) / 86400000;
+  return d < 0 ? "expired" : d < 1 ? `expires in ${Math.max(1, Math.round(d * 24))} h` : `expires in ${Math.round(d)} days`;
+};
+function updateFileModeInfo() {
+  const session = $("fileMode").value === "session";
+  $("sessionTtl").disabled = !session;
+  const notAllowed = fileModesAllowed && !fileModesAllowed.includes($("fileMode").value);
+  $("fileModeInfo").textContent = notAllowed ? "⚠ The MCP key does not permit this file mode."
+    : !session ? "The file tools work in the MCP key's folder."
+    : fileSession && $("keepSession").checked ? `Session folder ${fileSession.id} – ${daysLeft(fileSession.expires_at)}.`
+    : "The next request starts a new session with an empty folder.";
+  $("fileModeInfo").classList.toggle("err", !!notAllowed);
+}
+function applyFileModes(modes, ttlDays) {
+  fileModesAllowed = Array.isArray(modes) ? modes : ["directory"];
+  for (const o of $("fileMode").options) o.disabled = !fileModesAllowed.includes(o.value);
+  if (!fileModesAllowed.includes($("fileMode").value)) { $("fileMode").value = fileModesAllowed[0]; saveForm(); }
+  keyTtl.days = Number.isInteger(ttlDays) ? ttlDays : null;
+  $("sessionTtl").options[0].textContent = keyTtl.days ? `key default (${keyTtl.days === 1 ? "1 day" : keyTtl.days + " days"})` : "key default";
+  updateFileModeInfo();
+  if (!$("form").querySelector('fieldset[data-section="archive"]').classList.contains("collapsed")) loadArchive();
+}
+$("fileMode").addEventListener("change", () => {
+  // the answers shown belong to the folder they were made in: a new file mode starts a new conversation
+  if (turns.length && !confirm("Switching the file mode starts a new session. Continue?")) {
+    $("fileMode").value = $("fileMode").value === "session" ? "directory" : "session";
+    saveForm();
+    return;
+  }
+  if (turns.length) { turns = []; saveTurns(); showRaw(null); renderView(); }
+  setFileSession(null);
+});
+$("sessionTtl").addEventListener("change", updateFileModeInfo);
+$("keepSession").addEventListener("change", updateFileModeInfo);
+
+async function loadArchive() {
+  const box = $("archiveList");
+  if (!$("key").value) { box.innerHTML = '<div class="hint">Enter the proxy API key first.</div>'; return; }
+  if (fileModesAllowed && !fileModesAllowed.includes("session")) {
+    archiveCount = null;
+    box.innerHTML = '<div class="hint">The MCP key does not use sessions.</div>';
+    return updateSectionSummaries();
+  }
+  box.innerHTML = '<div class="hint">Loading…</div>';
+  try {
+    const { sessions } = await sessionCall("GET", "/sessions");
+    archiveCount = sessions.length;
+    box.innerHTML = sessions.length ? sessions.map((x) => `<div class="item${fileSession && fileSession.id === x.id ? " current" : ""}">`
+      + `<div class="title">${esc(x.title || "(untitled)")}</div>`
+      + `<div class="hint">${new Date(x.created_at * 1000).toLocaleString()} · ${x.turns} ${x.turns === 1 ? "turn" : "turns"} · ${daysLeft(x.expires_at)}</div>`
+      + `<div class="acts"><button type="button" data-arch="open" data-id="${esc(x.id)}">Open</button>`
+      + (ttlChoice() ? `<button type="button" data-arch="extend" data-id="${esc(x.id)}" title="Keep it for the time chosen in “Session kept for” from now on">Keep ${ttlChoice() === 1 ? "1 day" : ttlChoice() + " days"}</button>` : "")
+      + `<button type="button" data-arch="delete" data-id="${esc(x.id)}">Delete</button></div></div>`).join("")
+      : '<div class="hint">No sessions yet.</div>';
+  } catch (e) {
+    archiveCount = null;
+    box.innerHTML = `<div class="hint err">${esc(e.message)}</div>`;
+  }
+  updateSectionSummaries();
+}
+// an archived session as the current conversation (its successful turns become the history)
+async function openArchived(id) {
+  const d = await sessionCall("GET", "/sessions/" + encodeURIComponent(id));
+  turns = d.transcript.filter((t) => !t.error && t.answer !== undefined).map((t) => ({
+    prompt: t.prompt,
+    attachments: (t.attachments || []).map((a) => ({ path: a.path, name: a.name || a.path.split("/").pop() })),
+    data: { ...(typeof t.answer === "string" ? { answer: t.answer } : t.answer), information: {
+      tool_calls: (t.tool_calls || []).map((c) => ({ name: c.name, ok: c.ok, args: c.path ? { path: c.path } : {} })),
+      model: t.model, duration_ms: t.duration_ms,
+      ...(t.request_not_finished ? { request_not_finished: true, unfinished_reason: t.unfinished_reason } : {}) } },
+    at: t.ts * 1000, sessionId: id, settings: { model: t.model }, original: t.prompt,
+  }));
+  turns.forEach((t) => { if (!t.attachments.length) delete t.attachments; });
+  saveTurns();
+  $("keepSession").checked = true;
+  sessionStorage.setItem("keepSession", "1");
+  $("fileMode").value = "session";
+  saveForm();
+  setFileSession({ id: d.id, expires_at: d.expires_at, title: d.title });
+  clearWsImages();
+  showRaw(null);
+  renderView();
+  loadArchive();
+  setStatus(`Opened session “${d.title || d.id}” (${turns.length} ${turns.length === 1 ? "exchange" : "exchanges"}).`);
+}
+$("archiveList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-arch]");
+  if (!b || $("send").disabled) return;
+  const id = b.dataset.id;
+  try {
+    if (b.dataset.arch === "open") {
+      if (turns.length && !(fileSession && fileSession.id === id) && !confirm("Replace the conversation shown with this session?")) return;
+      await openArchived(id);
+    } else if (b.dataset.arch === "extend") {
+      const r = await sessionCall("PATCH", "/sessions/" + encodeURIComponent(id), { ttl_days: ttlChoice() });
+      if (fileSession && fileSession.id === id) setFileSession({ ...fileSession, expires_at: r.expires_at });
+      setStatus(`Session kept until ${new Date(r.expires_at * 1000).toLocaleString()}.`);
+      loadArchive();
+    } else if (b.dataset.arch === "delete") {
+      if (!confirm("Delete this session with its folder and conversation?")) return;
+      await sessionCall("DELETE", "/sessions/" + encodeURIComponent(id));
+      if (fileSession && fileSession.id === id) {
+        setFileSession(null);
+        turns = []; saveTurns(); showRaw(null); renderView();
+      }
+      setStatus("Session deleted.");
+      loadArchive();
+    }
+  } catch (err) { setStatus(err.message, true); }
+});
+$("archiveRefresh").addEventListener("keydown", (e) => e.stopPropagation());
+$("archiveRefresh").addEventListener("click", (e) => { e.stopPropagation(); loadArchive(); });
+
 $("newSession").addEventListener("click", () => {
   turns = [];
   saveTurns();
+  setFileSession(null);
   showRaw(null);
   renderView();
   setStatus("New session started.");
@@ -1462,20 +1711,30 @@ async function loadModels() {
   const { res, data } = await call("GET", "/models");
   if (!res.ok) return setStatus(data.error || res.status, true);
   const want = $("model").value || formState.model;
-  const pick = data.models.some((m) => m.id === want) ? want : (data.models.find((m) => m.default) || {}).id;
+  const usable = data.models.filter((m) => m.allowed !== false);   // the key's "models" right (and ALLOWED_MODELS)
+  const blocked = data.models.length - usable.length;
+  const pick = usable.some((m) => m.id === want) ? want
+    : (usable.find((m) => m.default) || usable[0] || {}).id;
   $("model").replaceChildren(...data.models.map((m) => {
     const o = document.createElement("option");
     o.value = m.id;
     o.textContent = m.id + (m.display_name ? ` (${m.display_name})` : "") + (m.tools === false ? " – no tool support" : "")
-      + (m.vision ? " · vision" : "");
+      + (m.vision ? " · vision" : "") + (m.allowed === false ? " – not allowed for this key" : "");
+    o.disabled = m.allowed === false;
     modelVision[m.id] = m.vision;
     o.selected = m.id === pick;
     return o;
   }));
   saveForm();
   updateAttach();
-  setStatus(`${data.models.length} models (source: ${data.source})` + (data.api_error ? `\n⚠ ${data.api_error}` : "")
-    + (want && want !== pick ? `\nSaved model ${want} is no longer available.` : ""), !!data.api_error || (want && want !== pick));
+  const savedGone = want && want !== pick
+    ? `\nSaved model ${want} is ` + (data.models.some((m) => m.id === want && m.allowed === false)
+        ? "not allowed for this key." : "no longer available.")
+    : "";
+  setStatus(`${data.models.length} models (source: ${data.source})`
+    + (blocked ? `\n${blocked} not allowed for this key` : "")
+    + (data.api_error ? `\n⚠ ${data.api_error}` : "") + savedGone,
+    !!data.api_error || !!savedGone);
 }
 $("loadModels").addEventListener("click", loadModels);
 
@@ -1582,6 +1841,7 @@ function settingsBody() {
   if ($("rounds").value) body.max_tool_rounds = Number($("rounds").value);
   if ($("mcpKey").value.trim()) body.mcp_key = $("mcpKey").value.trim();
   if ($("timeout").value) body.timeout = Number($("timeout").value);
+  if ($("tools").checked) body.file_mode = $("fileMode").value;
   return body;
 }
 
@@ -1624,11 +1884,25 @@ async function send(promptOverride, continueFrom, original, attachments) {
   const prompt = (promptOverride ?? $("prompt").value).trim();
   if (!prompt) return setStatus("Enter a prompt first.", true);
   attachments = attachments || [];
+  // file mode "session": the conversation's session (kept session) or, for Retry/Proceed without one, the session
+  // of the answer being repeated; a new one is created by the proxy – or here, when files must be uploaded first
+  const useSession = $("tools").checked && $("fileMode").value === "session";
+  let runSession = !useSession ? null : $("keepSession").checked ? fileSession
+    : promptOverride !== undefined && lastSingle && lastSingle.sessionId ? { id: lastSingle.sessionId } : null;
   if (promptOverride === undefined && pendingFiles.length) {
     const why = uploadBlocker();
     if (why) return setStatus("Cannot upload the attached files: " + why, true);
     $("send").disabled = true;
-    try { attachments = await uploadPending(); }
+    try {
+      if (useSession && !runSession) {
+        setStatus("Creating the session…");
+        const c = await sessionCall("POST", "/sessions", { title: prompt.replace(/\s+/g, " ").slice(0, 80),
+          ...($("sessionTtl").value ? { ttl_days: Number($("sessionTtl").value) } : {}) });
+        runSession = { id: c.id, expires_at: c.expires_at, title: c.title };
+        if ($("keepSession").checked) setFileSession(runSession);
+      }
+      attachments = await uploadPending(runSession && runSession.id);
+    }
     catch (e) { return setStatus("Upload failed – nothing sent: " + e.message, true); }
     finally { $("send").disabled = false; }
     pendingFiles = [];        // uploaded: they belong to this turn now (retry sends them again)
@@ -1648,9 +1922,14 @@ async function send(promptOverride, continueFrom, original, attachments) {
   }
   const dropped = session ? turns.length - (body.history ? body.history.length / 2 : 0) : 0;
   Object.assign(body, settingsBody());
+  if (useSession) {
+    if (runSession) body.session_id = runSession.id;
+    else if ($("sessionTtl").value) body.session_ttl_days = Number($("sessionTtl").value);
+  }
   const effTimeout = body.timeout ? Math.max(timeoutCfg.min, Math.min(timeoutCfg.max, Math.trunc(body.timeout))) : timeoutCfg.def;
 
   const cur = { prompt, attachments: attachments.length ? attachments : undefined, steps: [], live: true,
+    sessionId: runSession ? runSession.id : undefined,
     view: view === "thinking" ? "thinking" : undefined };
   liveCur = cur;
   const started = Date.now();
@@ -1666,6 +1945,7 @@ async function send(promptOverride, continueFrom, original, attachments) {
   const onEvent = (ev) => {
     if (ev.type === "ping") return;   // keep-alive from the proxy
     lastOutput = Date.now();
+    if (ev.type === "start" && ev.session) cur.sessionId = ev.session.id;   // a new session: known from here on
     applyEvent(cur.steps, ev);
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLive(cur); tick(); });
   };
@@ -1687,7 +1967,13 @@ async function send(promptOverride, continueFrom, original, attachments) {
     Object.assign(cur, { live: false, data, stepsOpen });
     const hasSteps = cur.steps.length > 0;
     clearWsImages();      // the run may have changed files: previews are loaded again
-    const kept = { prompt, attachments: cur.attachments, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined,
+    const sinfo = (data.information || data._information || {}).session;
+    if (sinfo && session) setFileSession({ id: sinfo.id, expires_at: sinfo.expires_at, title: (fileSession && fileSession.id === sinfo.id && fileSession.title) || prompt.slice(0, 80) });
+    if (data.code === "session_not_found" && session) {
+      setFileSession(null);
+      data = { ...data, error: data.error + " – the session has expired or was deleted; press “New session” to start a new one" };
+    }
+    const kept = { prompt, sessionId: sinfo ? sinfo.id : cur.sessionId, attachments: cur.attachments, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined,
       view: cur.view, original: original || prompt, continueFrom, stepsOpen, at: started, raw: data,
       settings: { model: body.model, temperature: body.temperature, think: body.think, json: body.json, tools: body.tools,
         skills: body.skills, systemprompt: body.systemprompt, location: !!body.location } };
@@ -1699,6 +1985,8 @@ async function send(promptOverride, continueFrom, original, attachments) {
       if (promptOverride === undefined) { $("prompt").value = ""; saveForm(); }
       renderView();
     } else renderView(cur);
+    // the archive shows the new or changed session (only when that section is open)
+    if (sinfo && !$("form").querySelector('fieldset[data-section="archive"]').classList.contains("collapsed")) loadArchive();
   };
   try {
     let r;
@@ -1737,6 +2025,7 @@ showRaw(store.get("lastRaw", null), store.get("lastRawAt", null));
 renderView();
 if ($("key").value) loadModels().catch(() => {});
 loadMcpTools();
+updateFileModeInfo();
 initLocation();
 </script>
 </body>

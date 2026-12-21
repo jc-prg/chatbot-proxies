@@ -18,8 +18,9 @@ from typing import Callable
 
 import httpx
 
+from . import sessions
 from .keys import KeyContext
-from .paths import Denied, Invalid, NotFound, Resolver, ToolError
+from .paths import RESERVED_TOP, Denied, Invalid, NotFound, Resolver, ToolError
 from .tools_fs import Result
 
 LANGUAGES = {"js": (".js", ".cjs", ".mjs"), "python": (".py",)}
@@ -34,7 +35,7 @@ def copy_tree(kc: KeyContext, res: Resolver, base: Path, dest: Path) -> tuple[in
     def walk(d: Path, out: Path) -> None:
         nonlocal files, size
         for name in sorted(os.listdir(d)):
-            if not res.visible(name):
+            if not res.visible(name, d):
                 continue
             try:
                 p = res.resolve(res.rel(d / name))     # exclude and symlink rules of the key
@@ -75,10 +76,21 @@ def network_grant(kc: KeyContext) -> str:
 
 
 def workspace_grant(kc: KeyContext) -> dict | None:
-    """The key root for a live mount in the sandbox, or None. Read-write only for keys in read_write mode."""
+    """The key root (in session mode: the session's files directory) for a live mount in the sandbox, or None.
+    Read-write only for keys in read_write mode. 'hide' = top-level names the runner masks as well (the session
+    directories, when the mount is the workspace root)."""
     if not kc.rights.get("run_workspace"):
         return None
-    return {"subdir": kc.rights.get("subdir", "") or "", "writable": kc.can_write, "excludes": kc.excludes}
+    if kc.session_id:
+        sub = sessions.subdir(kc.session_id)
+    elif kc.directory_allowed:
+        sub = kc.rights.get("subdir", "") or ""
+    else:
+        return None
+    grant = {"subdir": sub, "writable": kc.can_write, "excludes": kc.excludes}
+    if sub == "":
+        grant["hide"] = list(RESERVED_TOP)
+    return grant
 
 
 def grants_note(kc: KeyContext) -> str:
@@ -89,7 +101,7 @@ def grants_note(kc: KeyContext) -> str:
            "all": "access to the local network and the internet"}[network_grant(kc)]
     if ws:
         mode = "read-write" if ws["writable"] else "read-only"
-        where = (f"The workspace (your key root) is mounted live and {mode} at /workspace inside the sandbox "
+        where = (f"The workspace (your key root, in session mode the session directory) is mounted live and {mode} at /workspace inside the sandbox "
                  "(environment variable MCP_WORKSPACE); workspace scripts run there directly, not on a copy")
     else:
         where = "Scripts see only their copied files"

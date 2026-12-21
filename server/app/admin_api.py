@@ -13,6 +13,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import mimetypes
+from urllib.parse import quote
+
 import httpx
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -20,12 +23,12 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import skills, test_sessions, upstream
+from . import sessions, skills, test_sessions, upstream
 from .catalog import TOOLS
-from .config import Settings
+from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
 from .keys import (KeyContext, RightsError, default_rights, display_prefix, generate_key, hash_key, normalize_rights)
-from .paths import ALWAYS_EXCLUDED, Resolver, ToolError, is_excluded, split_rel
+from .paths import ALWAYS_EXCLUDED, Resolver, ToolError, is_excluded, is_reserved_top, split_rel
 
 log = logging.getLogger("mcp.admin")
 # folder names the admin may create: no leading dot (hidden), no separators or control/special characters
@@ -167,8 +170,24 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         keys = db.list_keys()
         servers = db.list_mcp_servers()
         runner, proxy = await asyncio.gather(runner_status(), proxy_status())
+        active = [k for k in keys if k["enabled"] and not (k.get("expires_at") and k["expires_at"] < now)]
         return JSONResponse({
             "checked_at": now,
+            # summaries for the area tiles (access keys, MCP servers, sessions, logs)
+            "areas": {
+                "keys": {"total": len(keys), "active": len(active),
+                         "disabled": sum(1 for k in keys if not k["enabled"]),
+                         "expired": sum(1 for k in keys if k["enabled"] and k.get("expires_at")
+                                        and k["expires_at"] < now),
+                         "read_write": sum(1 for k in active if k["rights"].get("mode") == "read_write"),
+                         "sessions": sum(1 for k in active if "session" in (k["rights"].get("file_modes") or [])),
+                         "run_code": sum(1 for k in active if k["rights"].get("run_code")),
+                         "last_used": max((k["last_used_at"] or 0 for k in keys), default=0) or None},
+                "servers": {"total": len(servers), "enabled": sum(1 for s in servers if s.get("enabled")),
+                            "keys_using": sum(1 for k in active if k["rights"].get("mcp_servers"))},
+                "sessions": {**db.session_stats(now), "ttl_days": settings.session_ttl_days},
+                "logs": {**db.log_stats(now - 86400), "retention_days": settings.log_retention_days},
+            },
             "mcp": {"workspace": str(settings.workspace), "server_mode": settings.server_mode,
                     "keys": len(keys), "keys_active": sum(1 for k in keys if k["enabled"]
                                                           and not (k.get("expires_at") and k["expires_at"] < now)),
@@ -283,7 +302,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         offset = max(0, _int_param(request, "offset", 0))
         rows, total = db.query_logs(key_id=key_id, no_key=no_key, status=request.query_params.get("status") or None,
                                     tool=request.query_params.get("tool") or None, since=since, limit=limit,
-                                    offset=offset)
+                                    offset=offset, session_id=request.query_params.get("session_id") or None)
         return JSONResponse({"logs": rows, "total": total, "limit": limit, "offset": offset})
 
     async def dirs(request: Request) -> Response:
@@ -293,14 +312,15 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
             parts = split_rel(rel)
         except ToolError as e:
             raise ApiError(400, str(e))
-        if any(is_excluded(p, settings.exclude_names) for p in parts):
+        if any(is_excluded(p, settings.exclude_names) for p in parts) or (parts and is_reserved_top(parts[0])):
             raise ApiError(404, "not found")
         base = Path(os.path.realpath(settings.workspace)).joinpath(*parts)
         if not base.is_dir() or base.is_symlink():
             raise ApiError(404, "not found")
         names = sorted(n for n in os.listdir(base)
                        if (base / n).is_dir() and not (base / n).is_symlink()
-                       and not is_excluded(n, settings.exclude_names))
+                       and not is_excluded(n, settings.exclude_names)
+                       and not (not parts and is_reserved_top(n)))   # the session directories
 
         def empty(name: str) -> bool:   # hidden and excluded entries count too
             try:
@@ -389,6 +409,81 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
             "warnings": skills.warnings(idx),
         })
 
+    async def ollama_models(request: Request) -> Response:
+        """The installed Ollama chat models (for the key editor's model list), via the proxy's /status."""
+        status = await proxy_status()
+        ollama = status.get("ollama") or {}
+        models = [{"name": m.get("name"), "size": m.get("size"), "family": m.get("family"),
+                   "parameter_size": m.get("parameter_size")}
+                  for m in ollama.get("models") or [] if m.get("name")]
+        message = ollama.get("message") or status.get("message")
+        if message is None and not status.get("configured"):
+            message = "the proxy is not configured (PROXY_URL)"
+        return JSONResponse({"ok": bool(ollama.get("ok")),
+                             "default_model": (status.get("proxy") or {}).get("default_model"),
+                             "models": models, "message": message})
+
+    # ------------------------------------------------------------------ sessions
+
+    def admin_excludes() -> list[str]:
+        return list(settings.exclude_names) + [n for n in ALWAYS_EXCLUDED if n not in settings.exclude_names]
+
+    def session_or_404(sid: str) -> dict:
+        row = db.get_session(sid) if sessions.valid_id(sid) else None
+        if row is None:
+            raise ApiError(404, "session not found")
+        return row
+
+    async def list_sessions(request: Request) -> Response:
+        key_id = _int_param(request, "key_id") if request.query_params.get("key_id") else None
+        rows = db.list_sessions(key_id=key_id, query=(request.query_params.get("q") or "").strip()[:100])
+        return JSONResponse({"sessions": [sessions.public(r) for r in rows], "ttl_days": settings.session_ttl_days,
+                             "ttl_range": [SESSION_TTL_MIN, SESSION_TTL_MAX]})
+
+    async def get_session(request: Request) -> Response:
+        row = session_or_404(request.path_params["id"])
+        rows = db.list_sessions(query=row["id"])
+        row = next((r for r in rows if r["id"] == row["id"]), row)
+        data = await asyncio.to_thread(sessions.details, db, settings, admin_excludes(), row)
+        return JSONResponse(data)
+
+    async def session_file(request: Request) -> Response:
+        """A file of the session as download (through the session resolver: excludes and symlink rules apply)."""
+        row = session_or_404(request.path_params["id"])
+        try:
+            res = sessions.resolver(settings, admin_excludes(), row["id"])
+            p = res.resolve(request.query_params.get("path", ""))
+        except ToolError:
+            raise ApiError(404, "file not found")
+        if not p.is_file():
+            raise ApiError(404, "file not found")
+        name = p.name
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        return FileResponse(p, media_type=ctype, headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    async def update_session(request: Request) -> Response:
+        row = session_or_404(request.path_params["id"])
+        data = await body(request)
+        unknown = set(data) - {"ttl_days", "title"}
+        if unknown:
+            raise ApiError(400, f"unknown fields: {', '.join(sorted(unknown))}")
+        try:
+            if "ttl_days" in data:
+                sessions.set_expiry(db, row["id"], data["ttl_days"])
+            if "title" in data:
+                db.update_session(row["id"], title=sessions.clean_title(data["title"]))
+        except ToolError as e:
+            raise ApiError(400, str(e))
+        return JSONResponse(sessions.public(db.get_session(row["id"])))
+
+    async def delete_session(request: Request) -> Response:
+        row = session_or_404(request.path_params["id"])
+        await asyncio.to_thread(sessions.delete, db, settings, row["id"])
+        log.info("admin deleted session %s", row["id"])
+        return JSONResponse({"deleted": row["id"]})
+
     # ------------------------------------------------------------------ upstream MCP servers
 
     def server_or_404(name: str) -> dict:
@@ -465,6 +560,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/api/keys/{id:int}/rotate", api(rotate_key), methods=["POST"]),
         Route("/api/keys/{id:int}/skills", api(key_skills), methods=["GET"]),
         Route("/api/keys/{id:int}/test-session", api(test_session), methods=["POST"]),
+        Route("/api/ollama-models", api(ollama_models), methods=["GET"]),
         Route("/api/mcp-servers", api(list_servers), methods=["GET"]),
         Route("/api/mcp-servers", api(create_server), methods=["POST"]),
         Route("/api/mcp-servers/{name}", api(update_server), methods=["PATCH"]),
@@ -472,6 +568,11 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/api/mcp-servers/{name}/test", api(test_server), methods=["POST"]),
         Route("/api/mcp-servers/{name}/tools", api(server_tools), methods=["GET"]),
         Route("/api/logs", api(logs)),
+        Route("/api/sessions", api(list_sessions), methods=["GET"]),
+        Route("/api/sessions/{id}", api(get_session), methods=["GET"]),
+        Route("/api/sessions/{id}", api(update_session), methods=["PATCH"]),
+        Route("/api/sessions/{id}", api(delete_session), methods=["DELETE"]),
+        Route("/api/sessions/{id}/file", api(session_file), methods=["GET"]),
         Route("/api/dirs", api(dirs), methods=["GET"]),
         Route("/api/dirs", api(create_dir), methods=["POST"]),
         Route("/api/dirs", api(delete_dir), methods=["DELETE"]),

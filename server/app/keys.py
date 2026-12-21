@@ -11,14 +11,16 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from .catalog import BY_NAME, TOOL_NAMES
-from .config import MODES, READ_ONLY, READ_WRITE, Settings
+from .config import (FILE_MODE_DIRECTORY, FILE_MODE_SESSION, FILE_MODES, MODES, READ_ONLY, READ_WRITE,
+                     SESSION_TTL_MAX, SESSION_TTL_MIN, Settings)
 from .db import Database
-from .paths import ALWAYS_EXCLUDED
+from .paths import ALWAYS_EXCLUDED, is_reserved_top
 from . import test_sessions
 
 KEY_PREFIX = "mcpk_"
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 MCP_SERVER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,29}$")   # same as upstream.NAME_RE
+MODEL_NAME_RE = re.compile(r"[A-Za-z0-9._:/\-]{1,100}")      # same as the proxy's model names
 DISPLAY_PREFIX_LEN = len(KEY_PREFIX) + 6
 
 
@@ -58,6 +60,15 @@ def default_rights() -> dict:
         # upstream MCP servers (names, see upstream.py) whose tools the key may use – never included in "all
         # tools"; the server's own credentials decide what is allowed there (mode, tools, subdir do not apply)
         "mcp_servers": [],
+        # where the file tools work: the key root ("directory") and/or a directory per session ("session",
+        # <workspace>/sessions/<id>/files, chosen per request with the X-MCP-Session header)
+        "file_modes": [FILE_MODE_DIRECTORY],
+        # default lifetime of the key's new sessions in days (1–30); None = the server's SESSION_TTL_DAYS. A request
+        # may still choose its own (ttl_days)
+        "session_ttl_days": None,
+        # Ollama models the key may use via the proxy (n8n, test client): None = all models, or a list of model
+        # names (empty = none). The proxy enforces them before a model call; the MCP server never calls a model
+        "models": None,
     }
 
 
@@ -98,6 +109,8 @@ def normalize_rights(raw: Any) -> dict:
     parts = [p for p in subdir.split("/") if p not in ("", ".")]
     if any(p == ".." for p in parts) or "\x00" in subdir:
         raise RightsError("'subdir' must be a relative path inside the workspace")
+    if parts and is_reserved_top(parts[0]):
+        raise RightsError(f"'subdir' must not be in '{parts[0]}' (reserved for session directories)")
     r["subdir"] = "/".join(parts)
     if r["tools"] is not None:
         tools = _str_list(r["tools"], "tools")
@@ -118,6 +131,24 @@ def normalize_rights(raw: Any) -> dict:
     if bad:
         raise RightsError(f"invalid MCP server names: {', '.join(bad)}")
     r["mcp_servers"] = sorted(set(servers))
+    modes = _str_list(r["file_modes"], "file_modes")
+    bad = [m for m in modes if m not in FILE_MODES]
+    if bad:
+        raise RightsError(f"unknown file modes: {', '.join(bad)} (allowed: {', '.join(FILE_MODES)})")
+    if not modes:
+        raise RightsError("'file_modes' needs at least one of: " + ", ".join(FILE_MODES))
+    r["file_modes"] = [m for m in FILE_MODES if m in modes]
+    ttl = r["session_ttl_days"]
+    if ttl in (None, ""):
+        r["session_ttl_days"] = None
+    elif isinstance(ttl, bool) or not isinstance(ttl, int) or not SESSION_TTL_MIN <= ttl <= SESSION_TTL_MAX:
+        raise RightsError(f"'session_ttl_days' must be empty or an integer from {SESSION_TTL_MIN} to {SESSION_TTL_MAX}")
+    if r["models"] is not None:
+        models = _str_list(r["models"], "models")
+        bad = [m for m in models if not MODEL_NAME_RE.fullmatch(m)]
+        if bad:
+            raise RightsError(f"invalid model names (letters, digits, '.', '-', '_', ':', '/'): {', '.join(bad)}")
+        r["models"] = list(dict.fromkeys(models))
     return r
 
 
@@ -142,6 +173,29 @@ class KeyContext:
     prefix: str
     rights: dict
     settings: Settings
+    session_id: Optional[str] = None     # set per request from the X-MCP-Session header (sessions.py)
+
+    @property
+    def file_modes(self) -> list[str]:
+        return list(self.rights.get("file_modes") or [FILE_MODE_DIRECTORY])
+
+    @property
+    def directory_allowed(self) -> bool:
+        return FILE_MODE_DIRECTORY in self.file_modes
+
+    @property
+    def session_allowed(self) -> bool:
+        return FILE_MODE_SESSION in self.file_modes
+
+    @property
+    def session_ttl_days(self) -> int:
+        """Default lifetime of the key's new sessions: its own setting, else the server's."""
+        return self.rights.get("session_ttl_days") or self.settings.session_ttl_days
+
+    @property
+    def models(self) -> Optional[list[str]]:
+        """Ollama models this key may use via the proxy: None = all models, a list = only those."""
+        return self.rights.get("models")
 
     @property
     def mode(self) -> str:

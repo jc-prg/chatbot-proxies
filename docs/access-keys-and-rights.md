@@ -22,7 +22,7 @@ docker compose exec mcp-server python -m app.cli list-keys
 | Field | Default | Meaning |
 |---|---|---|
 | `mode` | `read_only` | `read_only` or `read_write`. Effective mode = stricter of key mode and `SERVER_MODE` |
-| `subdir` | `""` | Key root inside the workspace; must exist and not be excluded. The key cannot see anything outside it |
+| `subdir` | `""` | Key root inside the workspace; must exist and not be excluded, and must not lie in `sessions` (the session folders). The key cannot see anything outside it |
 | `tools` | `null` | `null` = all tools (also future ones), or a list of tool names. Write tools additionally need write mode |
 | `extra_excludes` | `[]` | Additional excluded names on top of `EXCLUDE_NAMES` |
 | `url_allow` | `[]` | Host patterns (`example.com`, `*.example.org`) the web tools may access; empty = all public hosts |
@@ -33,7 +33,10 @@ docker compose exec mcp-server python -m app.cli list-keys
 | `run_local_network` | `false` | Scripts may reach private addresses (LAN, Docker host) – never the MCP stack itself |
 | `run_internet` | `false` | Scripts may reach public addresses |
 | `skills` | `false` | Skills (see [mcp-tools.md](mcp-tools.md#skills)): `false` = off, `true` = all skills found for the key (also future ones), or a list of skill names. Never implied by `tools: null` |
+| `file_modes` | `["directory"]` | Where the file tools work: `directory` (the key root) and/or `session` (an own folder per session, chosen per request with the header `X-MCP-Session`; see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)). At least one |
+| `session_ttl_days` | `null` | Lifetime of the key's new sessions in days (1–30); `null` = `SESSION_TTL_DAYS` of the server. A request may still choose its own (`session_ttl_days` of `/run`, `ttl_days` of `POST /sessions`), and the expiry of a single session can be changed later |
 | `mcp_servers` | `[]` | Names of other MCP servers (see [mcp-tools.md](mcp-tools.md#other-mcp-servers)) whose tools the key may use. Never implied by `tools: null`; `mode`, `tools`, `subdir` and the limits do **not** apply to them – the server's stored credentials decide what is allowed |
+| `models` | `null` | Ollama models the key may use **via the proxy** (n8n, test client): `null` = all models, or a list of model names (an empty list = none). The proxy enforces it before a model call – the MCP server itself never calls a model – and asks the MCP server with the key on every `/run`, so changes take effect right away; a run is refused when the MCP server cannot be reached. Test sessions inherit the right |
 
 Allowed tools = in `tools` (or all) AND (not a write tool OR effective mode is `read_write`) AND (not a code tool
 OR (`run_code` AND the runner is configured)) AND (not a skill tool OR `skills` is not `false`).
@@ -45,6 +48,7 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 
 | Method & path | Purpose |
 |---|---|
+| `GET /api/overview` | Start page: `areas` (summaries of keys, MCP servers, sessions, logs of the last 24 h), `mcp`, `runner`, `proxy` (status of the services) |
 | `GET /api/config` | Effective server config, tool catalog, default rights |
 | `GET /api/keys` | Keys incl. `calls_24h`, `failures_24h`, `last_used_at` |
 | `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?}` → `{key, secret}` |
@@ -53,9 +57,15 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 | `POST /api/keys/{id}/rotate` | New secret (old one stops working; also ends its test sessions) → `{key, secret}` |
 | `POST /api/keys/{id}/test-session` | Test session for the proxy's test client → `{token, expires_at, key: {id, name}, proxy_url, proxy_port}`; 409 if the key is disabled/expired or `TEST_SESSION_SECRET` is not set. The token (`mcpt_<payload>.<HMAC>`, signed with `TEST_SESSION_SECRET`, payload: key id, expiry, fingerprint of the key's hash) is accepted by the MCP server as access key with that key's rights (log entries carry the key prefix plus "(test session)") and by the proxy instead of `PROXY_API_KEY`. Rotating, disabling, expiring or deleting the key ends it |
 | `DELETE /api/keys/{id}` | Delete (log entries are kept) |
-| `GET /api/logs` | Filters: `key_id` (or `none` = unauthenticated), `status` (`ok`/`denied`/`error`/`failed`), `tool`, `since`, `limit` (≤500), `offset` |
+| `GET /api/logs` | Filters: `key_id` (or `none` = unauthenticated), `status` (`ok`/`denied`/`error`/`failed`), `tool`, `session_id`, `since`, `limit` (≤500), `offset`; entries carry `session_id` |
+| `GET /api/sessions` | All sessions (also of deleted keys, `key_deleted: true`) until they expire; filters `key_id`, `q` (title or id) → `{sessions: [...], ttl_days, ttl_range}` |
+| `GET /api/sessions/{id}` | Metadata, `transcript` (the turns) and `files: [{path, size, modified}]` |
+| `GET /api/sessions/{id}/file?path=` | A file of the session as download (through the session's resolver: excluded names and symlink rules apply) |
+| `PATCH /api/sessions/{id}` | `{ttl_days?, title?}` – `ttl_days` (1–30) sets the expiry to now + that many days |
+| `DELETE /api/sessions/{id}` | Deletes the session with its folder and conversation |
 | `GET /api/keys/{id}/skills` | Skills found for the key's roots: `{enabled, skills: [{name, description, origin, location, allowed, allowed_tools?}], conflicts: [{name, used, shadowed}], invalid: [{location, error}], warnings}` |
-| `GET /api/dirs?path=` | Subdirectories of a workspace path (for the subdir picker) → `{path, dirs, entries: [{name, empty}], can_create}` (`empty`: no entries at all, hidden and excluded ones included; `can_create`: a new folder here would be on level 1 or 2) |
+| `GET /api/ollama-models` | The installed Ollama chat models for the key editor's model list, via the proxy's `/status`: `{ok, default_model, models: [{name, size, family, parameter_size}], message}`; `ok: false` with a `message` says why there are none (proxy not configured/unreachable, Ollama down) |
+| `GET /api/dirs?path=` | Subdirectories of a workspace path (for the subdir picker; `sessions` at the root is hidden and refused for all folder actions) → `{path, dirs, entries: [{name, empty}], can_create}` (`empty`: no entries at all, hidden and excluded ones included; `can_create`: a new folder here would be on level 1 or 2) |
 | `POST /api/dirs` | `{"path": "a"}` or `{"path": "a/b"}`: creates an empty folder on the first level of the workspace or one level below (201). Names: no leading dot, none of `/ \ : * ? " < > \|`, max. 100 characters; excluded names are refused; 409 if it exists, 404 if the parent is missing |
 | `DELETE /api/dirs?path=` | Deletes an **empty** folder (any level; hidden/excluded entries count as content → 409). Refused (409) if it is the subdirectory of a key or contains one |
 | `GET /api/mcp-servers` | Other MCP servers: `{servers: [{name, description, url, headers: [{name, set, env}], enabled, timeout, keys: [{id, name}], …}]}` – header values are never returned |

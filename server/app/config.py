@@ -9,6 +9,11 @@ from pathlib import Path
 READ_ONLY = "read_only"
 READ_WRITE = "read_write"
 MODES = (READ_ONLY, READ_WRITE)
+# file modes of a key: its key root ("directory") and/or one directory per session ("session")
+FILE_MODE_DIRECTORY = "directory"
+FILE_MODE_SESSION = "session"
+FILE_MODES = (FILE_MODE_DIRECTORY, FILE_MODE_SESSION)
+SESSION_TTL_MIN, SESSION_TTL_MAX = 1, 30
 
 DEFAULT_EXCLUDES = ".env,.env.*,.git,.claude,.skills,.ssh,.DS_Store"
 
@@ -66,6 +71,9 @@ class Settings:
     proxy_published_port: int = 8098
     proxy_url: str = ""                 # where the admin overview asks the proxy for its status (/status)
     proxy_api_key: str = ""
+    # session directories (<workspace>/sessions/<id>): default lifetime and transcript size limit
+    session_ttl_days: int = 7
+    session_transcript_max_bytes: int = 5_000_000
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -102,6 +110,8 @@ class Settings:
             proxy_published_port=_int("PROXY_PUBLISHED_PORT", 8098),
             proxy_url=os.environ.get("PROXY_URL", "").strip().rstrip("/"),
             proxy_api_key=os.environ.get("PROXY_API_KEY", "").strip(),
+            session_ttl_days=min(SESSION_TTL_MAX, max(SESSION_TTL_MIN, _int("SESSION_TTL_DAYS", 7))),
+            session_transcript_max_bytes=max(10_000, _int("SESSION_TRANSCRIPT_MAX_BYTES", 5_000_000)),
         )
 
     @property
@@ -130,4 +140,7 @@ class Settings:
             "test_session_ttl": self.test_session_ttl,
             "mcp_port": self.mcp_port,
             "proxy_url": self.proxy_url or None,
+            "session_ttl_days": self.session_ttl_days,
+            "session_ttl_range": [SESSION_TTL_MIN, SESSION_TTL_MAX],
+            "session_transcript_max_bytes": self.session_transcript_max_bytes,
         }

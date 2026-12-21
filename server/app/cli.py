@@ -20,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--mode", default="read_only", choices=["read_only", "read_write"])
     c.add_argument("--subdir", default="")
     c.add_argument("--tools", default="", help="comma-separated tool names (default: all)")
+    c.add_argument("--models", default="", help="comma-separated Ollama models the key may use via the proxy "
+                                                 "(default: all)")
     sub.add_parser("list-keys", help="list keys (without secrets)")
     args = p.parse_args(argv)
 
@@ -31,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         rights = normalize_rights({"mode": args.mode, "subdir": args.subdir,
-                                   "tools": [t for t in args.tools.split(",") if t.strip()] or None})
+                                   "tools": [t for t in args.tools.split(",") if t.strip()] or None,
+                                   "models": [m for m in args.models.split(",") if m.strip()] or None})
         Resolver(settings.workspace, rights["subdir"], settings.exclude_names, settings.follow_symlinks)
     except (RightsError, ToolError) as e:
         print(f"error: {e}", file=sys.stderr)

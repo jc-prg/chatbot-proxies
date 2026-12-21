@@ -111,7 +111,7 @@ def list_dir(kc: KeyContext, res: Resolver, path: str = ".", recursive: bool = F
         except OSError as e:
             raise ToolError(f"cannot list {res.rel(d)}: {e.strerror}")
         for name in names:
-            if not res.visible(name):
+            if not res.visible(name, d):
                 continue
             if len(entries) >= limit:
                 truncated = True

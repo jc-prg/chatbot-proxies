@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 
 from app.jsonfix import extract_json, format_answer
 from app.main import build_app, build_system_prompt, current_date, split_unfinished
+from app.ollama import ProxyError
 from conftest import API_KEY, FakeBridge
 
 H = {"X-API-Key": API_KEY}
@@ -87,6 +88,7 @@ def test_get_location_only_with_a_location(client, ollama, bridge):
     assert 55 <= result["age_seconds"] <= 120
     assert "wttr.in/53.5511,9.9937" in result["note"] and "IP address" in result["note"]
     assert data["information"]["tool_calls"][0]["name"] == "get_location" and bridge.calls == []
+    assert "53.5511" not in json.dumps(data["information"]) and "53.5511" not in json.dumps(data["answer"])
     assert "53.5511" not in ollama.requests[0]["messages"][0]["content"]       # not in the system prompt
     # without a location the tool is not offered; with a tool list only if listed
     ollama.requests.clear()
@@ -119,6 +121,37 @@ def test_workspace_links_are_parsed():
     text = ("[a](workspace:images/a%20b.png) [b](workspace:./x.md) [a again](workspace:/images/a%20b.png) "
             "[web](https://x/y.png) [c](workspace:c.png#top)")
     assert workspace_links(text) == ["images/a b.png", "x.md", "c.png"]
+    assert workspace_links("[p](workspace:photo (1).png) [q](workspace:photo(1).png?x=1) [r](workspace:a.png)") == [
+        "photo(1).png", "a.png"]
+
+
+def test_link_check_only_counts_not_found_as_missing(cfg, ollama, monkeypatch):
+    from conftest import FakeMcpTools
+    original_call = FakeMcpTools.call
+
+    async def failing_call(self, name, args, truncate=True):
+        if name == "file_info":
+            return "error: backend unavailable", False       # not a "not found": the link stays unchecked
+        return await original_call(self, name, args, truncate)
+    monkeypatch.setattr(FakeMcpTools, "call", failing_call)
+    client = TestClient(build_app(cfg, bridge=FakeBridge(("read_file", "file_info"))))
+    ollama.replies = [{"role": "assistant", "content": "[x](workspace:x.png)"}]
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    assert "link_check" not in data["information"] and len(ollama.requests) == 1
+
+
+def test_generated_image_with_unnormalized_path_needs_no_file_info(cfg, ollama):
+    from app.main import Runner
+    images = {"generated": ["./img/a.png"]}
+
+    class Mcp:
+        tools = {"file_info": object()}
+
+        async def call(self, *a, **k):
+            raise AssertionError("file_info must not be called")
+    import asyncio
+    runner = Runner(cfg, None, FakeBridge())
+    assert asyncio.run(runner._missing_links(Mcp(), "[a](workspace:img/a.png)", images)) == []
 
 
 def test_link_to_missing_file_asks_once_and_is_corrected(cfg, ollama):
@@ -298,6 +331,90 @@ def test_mcp_key_override_and_missing(cfg, ollama, bridge):
     assert r.json()["code"] == "mcp_key_missing"
 
 
+# ---------------------------------------------------------------------------- model rights
+
+
+def test_model_right(cfg, ollama):
+    """The key's "models" right: only its models may run – the default model too, when a request names none."""
+    client = TestClient(build_app(cfg, bridge=FakeBridge(models=["m2"])))
+    r = client.post("/run", json={"prompt": "x"}, headers=H)
+    assert r.status_code == 400 and r.json()["code"] == "model_not_allowed"
+    assert "the default model 'm1'" in r.json()["error"] and "(allowed: m2)" in r.json()["error"]
+    assert ollama.requests == []                                     # refused before any model call
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    r = client.post("/run", json={"prompt": "x", "model": "m2"}, headers=H)
+    assert r.status_code == 200 and r.json()["answer"] == "ok"
+    r = client.post("/run", json={"prompt": "x", "model": "m1"}, headers=H)
+    assert r.status_code == 400 and "model 'm1'" in r.json()["error"]
+
+
+def test_model_right_empty_list_and_no_key(cfg, ollama):
+    client = TestClient(build_app(cfg, bridge=FakeBridge(models=[])))
+    r = client.post("/run", json={"prompt": "x"}, headers=H)
+    assert r.status_code == 400 and "(allowed: none)" in r.json()["error"]
+    # without the right every model may run
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    client = TestClient(build_app(cfg, bridge=FakeBridge()))
+    assert client.post("/run", json={"prompt": "x"}, headers=H).status_code == 200
+    # without an MCP key there is no restriction to check
+    cfg.mcp_access_key = ""
+    client = TestClient(build_app(cfg, bridge=FakeBridge(models=["m2"])))
+    assert client.post("/run", json={"prompt": "x"}, headers=H).status_code == 200
+
+
+def test_model_right_narrows_the_global_list(cfg, ollama):
+    cfg.allowed_models = ["m1", "m2"]
+    client = TestClient(build_app(cfg, bridge=FakeBridge(models=["m2"])))
+    assert client.post("/run", json={"prompt": "x"}, headers=H).status_code == 400    # m1: only in the global list
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    assert client.post("/run", json={"prompt": "x", "model": "m2"}, headers=H).status_code == 200
+    # a model outside the global list is refused as before, without asking the MCP server
+    bridge = FakeBridge(models=["m1", "m2"])
+    client = TestClient(build_app(cfg, bridge=bridge))
+    r = client.post("/run", json={"prompt": "x", "model": "m3"}, headers=H)
+    assert r.status_code == 400 and r.json()["code"] == "model_not_allowed"
+    assert bridge.sessions.requests == []
+
+
+def test_model_right_unreachable_and_older_server(cfg, ollama):
+    # an older MCP server without the endpoint: unrestricted
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    client = TestClient(build_app(cfg, bridge=FakeBridge(models_endpoint=False)))
+    assert client.post("/run", json={"prompt": "x"}, headers=H).status_code == 200
+    # the MCP server unreachable: the run is refused (the restriction is not best-effort)
+    ollama.requests.clear()
+    bridge = FakeBridge()
+
+    async def down(access_key):
+        raise ProxyError(502, "mcp_unreachable", "MCP server error")
+
+    bridge.sessions.key_models = down
+    client = TestClient(build_app(cfg, bridge=bridge))
+    r = client.post("/run", json={"prompt": "x"}, headers=H)
+    assert r.status_code == 502 and r.json()["code"] == "mcp_unreachable"
+    assert ollama.requests == []
+
+
+def test_models_endpoint_marks_allowed(cfg, ollama):
+    client = TestClient(build_app(cfg, bridge=FakeBridge(models=["m2"])))
+    assert client.get("/models", headers=H).json()["models"][0]["allowed"] is False   # m1 is not in the right
+    client = TestClient(build_app(cfg, bridge=FakeBridge()))
+    assert "allowed" not in client.get("/models", headers=H).json()["models"][0]
+    cfg.allowed_models = ["m1"]                                                        # the global list marks too
+    assert client.get("/models", headers=H).json()["models"][0]["allowed"] is True
+    # the MCP server unreachable: best effort, no marking and no error
+    cfg.allowed_models = []
+    bridge = FakeBridge()
+
+    async def down(access_key):
+        raise ProxyError(502, "mcp_unreachable", "down")
+
+    bridge.sessions.key_models = down
+    client = TestClient(build_app(cfg, bridge=bridge))
+    data = client.get("/models", headers=H).json()
+    assert "allowed" not in data["models"][0] and data["models"][0]["id"] == "m1"
+
+
 def test_json_mode_with_tools_retries_once(client, ollama):
     ollama.replies = [{"role": "assistant", "content": "Here you go: result is 3"},
                       {"role": "assistant", "content": '{"result": 3}'}]
@@ -471,7 +588,8 @@ def test_rich_output_adds_prompt_section_only_when_asked(client, ollama):
 def test_mcp_tools_endpoint(client, bridge):
     assert client.get("/mcp/tools").status_code == 401
     r = client.get("/mcp/tools", headers={**H, "X-MCP-Key": "mcpk_other"})
-    assert r.json() == {"tools": ["list_dir", "read_file"]}
+    assert r.json() == {"tools": ["list_dir", "read_file"], "file_modes": ["directory"], "session_ttl_days": 7,
+                        "session_ttl_range": [1, 30]}
     assert bridge.keys == ["mcpk_other"]
     client.get("/mcp/tools", headers=H)
     assert bridge.keys[-1] == "mcpk_default"
@@ -776,3 +894,113 @@ def test_test_session_replaces_proxy_key_and_pins_mcp_key(cfg, bridge):
                        headers={"X-API-Key": _session_token("x" * 32, int(time.time()) + 600)}).status_code == 401
     cfg.test_session_secret = ""
     assert TestClient(build_app(cfg, bridge=bridge)).post("/run", json={"prompt": "hi"}, headers=S).status_code == 401
+
+
+# ---------------------------------------------------------------------------- session directories
+
+
+def test_session_mode_creates_session_and_records_turn(cfg, ollama):
+    bridge = FakeBridge(file_modes=("directory", "session"))
+    client = TestClient(build_app(cfg, bridge=bridge))
+    ollama.replies = [tool_call("list_dir", path="."), {"role": "assistant", "content": "Done."}]
+    r = client.post("/run", json={"prompt": "make  a\nreport", "tools": True, "file_mode": "session",
+                                  "session_ttl_days": 3}, headers=H)
+    data = r.json()
+    assert r.status_code == 200 and data["answer"] == "Done."
+    s = data["information"]["session"]
+    assert s["created"] is True and "transcript_error" not in s
+    sid = s["id"]
+    assert bridge.session_ids == [sid]
+    created = [x for x in bridge.sessions.requests if x[:2] == ("POST", "/sessions")][0][2]
+    assert created == {"title": "make a report", "ttl_days": 3}
+    turn = bridge.sessions.turns[sid][0]
+    assert turn["prompt"] == "make  a\nreport" and turn["answer"] == "Done." and turn["model"] == "m1"
+    assert turn["tool_calls"] == [{"name": "list_dir", "ok": True, "path": "."}]
+    assert "File mode: session" in ollama.requests[0]["messages"][0]["content"]
+
+    # continue the session
+    ollama.replies = [{"role": "assistant", "content": "Again."}]
+    r = client.post("/run", json={"prompt": "more", "tools": True, "session_id": sid}, headers=H)
+    assert r.json()["information"]["session"] == {"id": sid, "created": False, "expires_at": 1e12}
+    assert bridge.session_ids[-1] == sid and len(bridge.sessions.turns[sid]) == 2
+
+
+def test_default_file_mode_follows_the_key(cfg, ollama):
+    bridge = FakeBridge()          # directory only: no session, no session API calls but the info
+    client = TestClient(build_app(cfg, bridge=bridge))
+    ollama.replies = [{"role": "assistant", "content": "x"}]
+    data = client.post("/run", json={"prompt": "p", "tools": True}, headers=H).json()
+    assert "session" not in data["information"] and bridge.session_ids == [None]
+    assert "File mode: session" not in ollama.requests[0]["messages"][0]["content"]
+
+    only = FakeBridge(file_modes=("session",))
+    client = TestClient(build_app(cfg, bridge=only))
+    ollama.replies = [{"role": "assistant", "content": "x"}]
+    data = client.post("/run", json={"prompt": "p", "tools": True}, headers=H).json()
+    assert data["information"]["session"]["created"] is True and only.session_ids[0] is not None
+
+    # without tools no file mode is needed; only the key's model right is asked
+    plain = FakeBridge()
+    client = TestClient(build_app(cfg, bridge=plain))
+    ollama.replies = [{"role": "assistant", "content": "x"}]
+    client.post("/run", json={"prompt": "p"}, headers=H)
+    assert plain.sessions.requests == [("GET", "/models", None)]
+
+
+@pytest.mark.parametrize("body,code", [
+    ({"file_mode": "folder"}, "invalid_file_mode"),
+    ({"session_id": "nope"}, "invalid_session"),
+    ({"session_id": "20261218-120000-abcdefghij", "file_mode": "directory"}, "invalid_session"),
+    ({"file_mode": "session", "session_ttl_days": 31}, "invalid_session"),
+    ({"file_mode": "session", "session_ttl_days": True}, "invalid_session"),
+    ({"file_mode": "session", "session_title": 5}, "invalid_session"),
+])
+def test_session_validation(client, body, code):
+    r = client.post("/run", json={"prompt": "x", **body}, headers=H)
+    assert r.status_code == 400 and r.json()["code"] == code
+
+
+def test_session_errors_from_the_server(cfg, ollama):
+    client = TestClient(build_app(cfg, bridge=FakeBridge()))
+    r = client.post("/run", json={"prompt": "x", "tools": True, "file_mode": "session"}, headers=H)
+    assert r.status_code == 403 and r.json()["code"] == "file_mode_not_allowed"
+    client = TestClient(build_app(cfg, bridge=FakeBridge(file_modes=("session",))))
+    r = client.post("/run", json={"prompt": "x", "tools": True, "session_id": "20261218-120000-zzzzzzzzzz"},
+                    headers=H)
+    assert r.status_code == 404 and r.json()["code"] == "session_not_found"
+
+
+class BrokenBridge(FakeBridge):
+    def open(self, access_key, session_id=None):
+        raise ProxyError(502, "mcp_unreachable", "down")
+
+
+def test_failed_run_is_recorded(cfg, ollama):
+    bridge = BrokenBridge(file_modes=("session",))
+    client = TestClient(build_app(cfg, bridge=bridge))
+    r = client.post("/run", json={"prompt": "x", "tools": True}, headers=H)
+    assert r.status_code == 502
+    sid = next(iter(bridge.sessions.sessions))
+    assert "error" in bridge.sessions.turns[sid][0] and "answer" not in bridge.sessions.turns[sid][0]
+
+
+def test_session_endpoints_and_file_session(cfg, ollama):
+    bridge = FakeBridge(file_modes=("directory", "session"))
+    client = TestClient(build_app(cfg, bridge=bridge))
+    tools = client.get("/mcp/tools", headers=H).json()
+    assert tools["file_modes"] == ["directory", "session"] and tools["session_ttl_days"] == 7
+    ollama.replies = [{"role": "assistant", "content": "ok"}]
+    sid = client.post("/run", json={"prompt": "x", "tools": True, "file_mode": "session"},
+                      headers=H).json()["information"]["session"]["id"]
+    assert [s["id"] for s in client.get("/sessions", headers=H).json()["sessions"]] == [sid]
+    assert client.get(f"/sessions/{sid}", headers=H).json()["transcript"][0]["answer"] == "ok"
+    assert client.get("/sessions/bad", headers=H).json()["code"] == "invalid_session"
+    assert client.get("/sessions", headers={}).status_code == 401
+    bridge.files["a.txt"] = b"hi"
+    client.get(f"/file?path=a.txt&session_id={sid}", headers=H)
+    assert bridge.session_ids[-1] == sid
+    assert client.get("/file?path=a.txt&session_id=x", headers=H).json()["code"] == "invalid_session"
+    new = client.post("/sessions", json={"ttl_days": 2, "title": "upload first"}, headers=H).json()
+    assert new["title"] == "upload first" and new["id"] in bridge.sessions.sessions
+    assert client.delete(f"/sessions/{sid}", headers=H).json() == {"deleted": sid}
+    assert client.get(f"/sessions/{sid}", headers=H).status_code == 404

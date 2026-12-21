@@ -1,7 +1,8 @@
 """Ollama proxy for n8n with optional MCP tool use.
 
 Same API as ../proxy (POST /run, GET /health, /models, /models/check, GET / test client); new optional /run
-fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills, rich_output, attachments, location. Always answers
+fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills, rich_output, attachments, location,
+file_mode, session_id, session_ttl_days, session_title (session directories, sessions.py). Always answers
 with JSON (with stream: NDJSON events, the last one carrying the normal JSON answer). For the test client also
 GET /mcp/tools, GET /file and POST /upload, which reach the workspace only through the MCP tools (files.py).
 """
@@ -16,9 +17,9 @@ import logging
 import re
 import sys
 import time
-from urllib.parse import unquote
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import uvicorn
@@ -29,7 +30,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import files, test_session
+from . import files, sessions, test_session
 from .config import TIMEOUT_LIMIT, Config
 from .jsonfix import extract_json, format_answer
 from .mcp_bridge import McpBridge, McpTools, parse_arguments
@@ -88,7 +89,7 @@ GET_LOCATION_TOOL = {"type": "function", "function": {
                    "coordinates, never rely on a service locating the user by IP address.",
     "parameters": {"type": "object", "properties": {}}}}
 # workspace links in an answer ([name](workspace:path)); checked with file_info before the answer is returned
-WORKSPACE_LINK_RE = re.compile(r"\]\(workspace:([^)\s]+)\)")
+WORKSPACE_LINK_RE = re.compile(r"\]\(workspace:((?:[^()\s]|\([^()\s]*\))+)\)")   # one level of () allowed in a path
 MAX_LINK_CHECKS = 10
 LINK_NUDGE = ("Your answer links files that do not exist in the workspace: {paths}. Nothing was created for them "
               "in this turn – files mentioned in earlier answers of the conversation do not count. If the user wants "
@@ -107,6 +108,10 @@ STEP_EXCERPT_CHARS = 600   # tool result excerpt in stream events (never logged)
 # stream mode: a {"type": "ping"} line after this many seconds without events, so browsers and proxies do not
 # drop the connection while the model is silent (e.g. while it writes a long tool call, Ollama sends nothing)
 HEARTBEAT_SECONDS = 15.0
+# appended to the tool rules in session mode
+SESSION_NOTE = ("File mode: session. The workspace root of the file tools is this conversation's own working "
+                "directory; it starts empty and is kept with the conversation (other workspace folders are not "
+                "visible). Save files for the user there.")
 
 Emit = Optional[Callable[[dict], Awaitable[None]]]
 
@@ -292,8 +297,9 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
     sp = body.get("systemprompt")
     if sp is not None and not isinstance(sp, str):
         raise ProxyError(400, "invalid_systemprompt", "'systemprompt' must be a string")
-    model = body.get("model")
-    model = validate_model(cfg, cfg.default_model if model in (None, "") else model)
+    raw_model = body.get("model")
+    model_explicit = raw_model not in (None, "")
+    model = validate_model(cfg, raw_model if model_explicit else cfg.default_model)
     raw_timeout = body.get("timeout")
     try:
         # float() instead of int(): "900" or 900.5 (e.g. from n8n expressions) are accepted too
@@ -335,6 +341,7 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
     if attachments and tools is False:
         raise ProxyError(400, "attachments_need_tools", "attachments need tools: set 'tools' to true or a list of tools")
     prompt = prompt.strip()
+    prompt_raw = prompt
     if attachments:
         prompt += "\n\n" + files.attachments_note(attachments)
     rounds = body.get("max_tool_rounds")
@@ -346,6 +353,7 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         "prompt": prompt,
         "systemprompt": (sp.strip() or None) if sp else None,
         "model": model,
+        "model_explicit": model_explicit,
         "timeout": timeout,
         "think": _bool_field(body, "think"),
         "json_mode": _bool_field(body, "json"),
@@ -362,14 +370,21 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         "location": location,
         "mark_unfinished": cfg.mark_unfinished if body.get("mark_unfinished") is None
         else _bool_field(body, "mark_unfinished"),
+        "prompt_raw": prompt_raw,
+        **sessions.parse_fields(body),        # file_mode, session_id, session_ttl_days, session_title
     }
 
 
 # ---------------------------------------------------------------------------- run
 
+def session_id(r: dict) -> Optional[str]:
+    return r["session"]["id"] if r.get("session") else None
+
+
 class Runner:
     def __init__(self, cfg: Config, ollama: Ollama, bridge: McpBridge):
         self.cfg, self.ollama, self.bridge = cfg, ollama, bridge
+        self.sessions: sessions.SessionClient = bridge.sessions
 
     async def run(self, body: Any, emit: Emit = None) -> dict:
         return await self.run_parsed(parse_run_request(self.cfg, body), emit)
@@ -378,6 +393,8 @@ class Runner:
         """Reads the prompt files the request needs; the result builds the system prompt for a skill state."""
         guard = read_prompt(self.cfg.guard_prompt_file, "guard_prompt_missing")
         tools_section = read_prompt(self.cfg.tools_prompt_file, "tools_prompt_missing") if r["tools"] else None
+        if tools_section and r.get("session_mode"):
+            tools_section += "\n\n" + SESSION_NOTE
         unfinished_section = (read_prompt(self.cfg.unfinished_prompt_file, "unfinished_prompt_missing")
                               if r["mark_unfinished"] else None)
         skill_rules = (read_prompt(self.cfg.skills_prompt_file, "skills_prompt_missing")
@@ -393,19 +410,77 @@ class Runner:
 
     async def system_prompt(self, r: dict) -> dict:
         """The system prompt /run would send for this request (skills asked from the MCP server; no model call)."""
+        mode = r.get("file_mode")
+        if mode is None and r["tools"] and r["mcp_key"]:
+            modes = (await self.sessions.info(r["mcp_key"]))["file_modes"]
+            mode = "directory" if "directory" in modes else "session"
+        r["session_mode"] = mode == "session"
         build = self._system_prompt_builder(r)
         skill_state = None
         if r["tools"]:
+            # no session is opened (or created) for this: skills come from the key root anyway
             async with self.bridge.open(r["mcp_key"]) as mcp:
                 skill_state = await self._prepare_skills(r, mcp)
-        out = {"system_prompt": build(skill_state), "tools": bool(r["tools"])}
+        out = {"system_prompt": build(skill_state), "tools": bool(r["tools"]), "file_mode": mode or "directory"}
         if skill_state is not None:
             out["skills"] = sorted(skill_state.names)
             out["skill_warnings"] = skill_state.warnings
         return out
 
     async def run_parsed(self, r: dict, emit: Emit = None) -> dict:
-        """With emit, every step is reported as an event while it happens (stream mode)."""
+        """With emit, every step is reported as an event while it happens (stream mode). In session mode the
+        session is created (or checked) first and the turn is appended to its transcript afterwards, also when
+        the run fails."""
+        if self.ollama.slots.locked():
+            raise ProxyError(429, "busy", f"too many concurrent requests (max {self.cfg.max_concurrent})")
+        await self._check_models(r)
+        session = await self.sessions.resolve(r["mcp_key"], r)
+        r["session"] = session
+        r["session_mode"] = session is not None
+        if session is None:
+            return await self._run(r, emit)
+        key, sid = r["mcp_key"], session["id"]
+        try:
+            result = await self._run(r, emit)
+        except ProxyError as e:
+            await self.sessions.add_turn(key, sid, sessions.turn_record(r, error=f"{e.code}: {e.message}"))
+            raise
+        except asyncio.CancelledError:
+            # the client went away: record it without delaying the cancellation
+            asyncio.get_running_loop().create_task(
+                self.sessions.add_turn(key, sid, sessions.turn_record(r, error="cancelled: the client disconnected")))
+            raise
+        except Exception as e:
+            await self.sessions.add_turn(key, sid, sessions.turn_record(r, error=f"internal_error: {e}"))
+            raise
+        info_key = "information" if isinstance(result.get("information"), dict) else "_information"
+        info = result.get(info_key)
+        problem = await self.sessions.add_turn(key, sid, sessions.turn_record(r, result))
+        if isinstance(info, dict):
+            info["session"] = {"id": sid, "created": session["created"], "expires_at": session["expires_at"]}
+            if problem:
+                info["session"]["transcript_error"] = problem
+        return result
+
+    async def _check_models(self, r: dict) -> None:
+        """Enforce the key's "models" right: the model of the request (or the default) must be among them. The
+        right is asked from the MCP server with the request's key on every run, so changes take effect right
+        away; without an MCP key there is no restriction to check, and a run is refused when the MCP server
+        cannot be reached (the restriction is not best-effort). The global ALLOWED_MODELS applies as well."""
+        key = r["mcp_key"]
+        if not key:
+            return
+        allowed = set(self.cfg.allowed_models) if self.cfg.allowed_models else None
+        models = await self.sessions.key_models(key)
+        if models is not None:
+            allowed = set(models) if allowed is None else (allowed & set(models))
+        if allowed is not None and r["model"] not in allowed:
+            which = "the default model" if not r.get("model_explicit") else "model"
+            listed = ", ".join(sorted(allowed)) if allowed else "none"
+            raise ProxyError(400, "model_not_allowed",
+                             f"{which} '{r['model']}' is not allowed for this access key (allowed: {listed})")
+
+    async def _run(self, r: dict, emit: Emit = None) -> dict:
         build = self._system_prompt_builder(r)
 
         def messages_for(skill_state: Optional[SkillState], images: Optional[list[str]] = None) -> list[dict]:
@@ -423,6 +498,8 @@ class Runner:
                     ev["vision"] = vision
                 if skill_state:
                     ev.update(skills=sorted(skill_state.names), skill_warnings=skill_state.warnings)
+                if r.get("session"):
+                    ev["session"] = {k: r["session"][k] for k in ("id", "created", "expires_at")}
                 await emit(ev)
 
         if self.ollama.slots.locked():
@@ -432,7 +509,7 @@ class Runner:
         async with self.ollama.slots:
             t0 = time.monotonic()
             if r["tools"]:
-                async with self.bridge.open(r["mcp_key"]) as mcp:
+                async with self.bridge.open(r["mcp_key"], session_id(r)) as mcp:
                     skill_state = await self._prepare_skills(r, mcp)
                     vision = await self.ollama.supports_vision(r["model"])
                     attached = await self._attached_images(r, mcp, vision, images)
@@ -637,15 +714,21 @@ class Runner:
 
     async def _missing_links(self, mcp: McpTools, text: str, images: dict) -> list[str]:
         """Workspace files linked in the answer that do not exist (checked with file_info, so the key's rights apply;
-        files generated in this request count as existing). Empty if file_info is not available."""
+        files generated in this request count as existing). Only a "not found" answer counts as missing; any other
+        failure (timeout, MCP error, other error) leaves the link unchecked. Empty if file_info is not available."""
         if "file_info" not in mcp.tools:
             return []
+        generated = {normalize_workspace_path(p) for p in images.get("generated", [])}
         missing = []
         for path in workspace_links(text)[:MAX_LINK_CHECKS]:
-            if path in images.get("generated", []):
+            if path in generated:
                 continue
-            _, ok = await mcp.call("file_info", {"path": path}, truncate=False)
-            if not ok:
+            try:
+                result, ok = await mcp.call("file_info", {"path": path}, truncate=False)
+            except ProxyError as e:
+                log.warning("link check for a workspace link skipped: %s", e.message)
+                continue
+            if not ok and result.lstrip().lower().startswith("not found"):
                 missing.append(path)
         return missing
 
@@ -806,13 +889,19 @@ def strip_tools_notes(text: str) -> str:
     return TOOLS_NOTE_RE.sub("", text).strip() if "tools used in this turn" in text.lower() else text
 
 
+def normalize_workspace_path(path: str) -> str:
+    """A workspace path as compared for links: no leading slash or "./"."""
+    path = path.lstrip("/")
+    while path.startswith("./"):
+        path = path[2:].lstrip("/")
+    return path
+
+
 def workspace_links(text: str) -> list[str]:
     """Distinct workspace paths linked in an answer, in order."""
     out: list[str] = []
     for m in WORKSPACE_LINK_RE.finditer(text):
-        path = unquote(m.group(1)).split("#")[0].lstrip("/")
-        while path.startswith("./"):
-            path = path[2:]
+        path = normalize_workspace_path(unquote(m.group(1)).split("#")[0].split("?")[0])
         if path and path not in out:
             out.append(path)
     return out
@@ -1024,6 +1113,21 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         }
         if error:
             info.update(api_error=error["message"], api_error_code=error["code"])
+        # best effort: the models a request with the MCP key may use (ALLOWED_MODELS and the key's "models"
+        # right), so a client can mark the ones it may not use; without a key, or when the MCP server cannot
+        # be reached, the marking stays out (the run itself is still refused by _check_models)
+        allowed = set(cfg.allowed_models) if cfg.allowed_models else None
+        try:
+            key = mcp_key_of(request)
+            if key:
+                models = await runner.sessions.key_models(key)
+                if models is not None:
+                    allowed = set(models) if allowed is None else (allowed & set(models))
+        except ProxyError:
+            pass
+        if allowed is not None:
+            for e in info["models"]:
+                e["allowed"] = e["id"] in allowed
         return JSONResponse(info)
 
     async def models_check(request: Request) -> Response:
@@ -1051,7 +1155,10 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         try:
             if not authorized(request):
                 return unauthorized()
-            async with bridge.open(mcp_key_of(request)) as mcp:
+            sid = request.query_params.get("session_id") or None
+            if sid is not None and not sessions.SESSION_ID_RE.fullmatch(sid):
+                raise ProxyError(400, "invalid_session", "'session_id' is not a valid session id")
+            async with bridge.open(mcp_key_of(request), sid) as mcp:
                 return await work(mcp)
         except ProxyError as e:
             if e.status >= 500:
@@ -1063,8 +1170,40 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
 
     async def mcp_tools(request: Request) -> Response:
         async def work(mcp):
-            return JSONResponse({"tools": list(mcp.tools)})
+            info = await runner.sessions.info(mcp_key_of(request))
+            return JSONResponse({"tools": list(mcp.tools), "file_modes": info["file_modes"],
+                                 "session_ttl_days": info.get("ttl_days"), "session_ttl_range": info.get("ttl_range")})
         return await file_endpoint(request, work)
+
+    async def session_api(request: Request) -> Response:
+        """The MCP key's sessions (archive of the test client): GET|POST /sessions, GET|PATCH|DELETE /sessions/{id},
+        forwarded to the MCP server's session API with the MCP key (X-MCP-Key, test session or MCP_ACCESS_KEY).
+        POST creates a session before a run, e.g. to upload attachments into it."""
+        try:
+            if not authorized(request):
+                return unauthorized()
+            sid = request.path_params.get("id")
+            if sid is not None and not sessions.SESSION_ID_RE.fullmatch(sid):
+                raise ProxyError(400, "invalid_session", "not a valid session id")
+            body = None
+            if request.method in ("PATCH", "POST"):
+                raw = await request.body()
+                if len(raw) > 10_000:
+                    raise ProxyError(413, "body_too_large", "body too large")
+                try:
+                    body = json.loads(raw or b"{}")
+                except ValueError as e:
+                    raise ProxyError(400, "invalid_json", f"invalid JSON: {e}")
+            path = "/sessions" + (f"/{sid}" if sid else "")
+            data = await runner.sessions.call(mcp_key_of(request), request.method, path, body)
+            return JSONResponse(data)
+        except ProxyError as e:
+            if e.status >= 500:
+                log.warning("%s failed: %s %s", request.url.path, e.code, e.message)
+            return err(e)
+        except Exception as e:  # noqa: BLE001
+            log.exception("unexpected error")
+            return err(ProxyError(500, "internal_error", str(e)))
 
     async def get_file(request: Request) -> Response:
         """A workspace file as download (read_file in chunks; the MCP server checks and logs every read)."""
@@ -1107,7 +1246,7 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
 
     middleware = []
     if cfg.cors_origins:
-        middleware.append(Middleware(CORSMiddleware, allow_origins=cfg.cors_origins, allow_methods=["GET", "POST"],
+        middleware.append(Middleware(CORSMiddleware, allow_origins=cfg.cors_origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
                                      allow_headers=["Content-Type", "X-API-Key", "X-MCP-Key", "Authorization"]))
     return Starlette(
         routes=[Route("/run", run, methods=["POST"]), Route("/system-prompt", system_prompt, methods=["POST"]),
@@ -1115,6 +1254,8 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                 Route("/models", models),
                 Route("/models/check", models_check), Route("/mcp/tools", mcp_tools), Route("/file", get_file),
                 Route("/upload", upload, methods=["POST"]),
+                Route("/sessions", session_api, methods=["GET", "POST"]),
+                Route("/sessions/{id}", session_api, methods=["GET", "PATCH", "DELETE"]),
                 *[Route(p, client) for p in ("/", "/client", "/client.html")]],
         middleware=middleware, exception_handlers={404: not_found, 405: method_not_allowed})
 

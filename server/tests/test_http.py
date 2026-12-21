@@ -63,6 +63,27 @@ def test_admin_validation(servers):
     assert status == 200 and "sub" in dirs["dirs"] and ".git" not in dirs["dirs"]
 
 
+def test_model_right(servers):
+    """The "models" right: validated on create/update, answered by GET /models on the MCP port, logged."""
+    mcp_url, admin_url = servers
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "k", "rights": {"models": ["bad model!"]}})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "k", "rights": {"models": 5}})[0] == 400
+    key_id, secret = create_key(admin_url, models=["m1", "qwen4:35b-a3b", "m1"])
+    r = httpx.get(mcp_url + "/models", headers={"X-API-Key": secret})
+    assert r.status_code == 200 and r.json()["models"] == ["m1", "qwen4:35b-a3b"]   # duplicates removed
+    _, plain = create_key(admin_url)                       # without the right: all models
+    assert httpx.get(mcp_url + "/models", headers={"X-API-Key": plain}).json()["models"] is None
+    _, none = create_key(admin_url, models=[])             # an empty list: no models
+    assert httpx.get(mcp_url + "/models", headers={"X-API-Key": none}).json()["models"] == []
+    assert httpx.get(mcp_url + "/models").status_code == 401            # unauthenticated
+    _, logs = admin(admin_url, "GET", f"/api/logs?key_id={key_id}")
+    assert any(l["event"] == "models" and l["status"] == "ok" for l in logs["logs"])
+    admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"rights": {"models": ["m2"]}})
+    assert httpx.get(mcp_url + "/models", headers={"X-API-Key": secret}).json()["models"] == ["m2"]
+    admin(admin_url, "PATCH", f"/api/keys/{key_id}", json={"rights": {"models": None}})
+    assert httpx.get(mcp_url + "/models", headers={"X-API-Key": secret}).json()["models"] is None
+
+
 def test_unauthenticated_is_rejected_and_logged(servers):
     mcp_url, admin_url = servers
     r = httpx.post(mcp_url + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
@@ -252,6 +273,11 @@ def test_admin_overview(settings):
         status_code, d = admin(admin_srv.url, "GET", "/api/overview")
         assert status_code == 200 and d["mcp"]["keys"] == 1 and d["mcp"]["keys_active"] == 1
         assert d["proxy"] == {"configured": False} and d["runner"] == {"configured": False}
+        a = d["areas"]
+        assert a["keys"]["total"] == 1 and a["keys"]["active"] == 1 and a["keys"]["sessions"] == 0
+        assert a["servers"] == {"total": 0, "enabled": 0, "keys_using": 0}
+        assert a["sessions"]["active"] == 0 and a["sessions"]["turns"] == 0 and a["sessions"]["ttl_days"] == 7
+        assert a["logs"]["total"] >= 0 and set(a["logs"]) >= {"ok", "denied", "error", "auth_failed", "last_ts"}
     with ServerThread(Starlette(routes=[Route("/status", status)])) as proxy_srv:
         settings.proxy_url, settings.proxy_api_key = proxy_srv.url, "pk"
         with ServerThread(build_admin_app(settings, db)) as admin_srv:
@@ -264,3 +290,37 @@ def test_admin_overview(settings):
         with ServerThread(build_admin_app(settings, db)) as admin_srv:
             p = admin(admin_srv.url, "GET", "/api/overview")[1]["proxy"]
             assert p["ok"] is False and p["message"].startswith("not reachable")
+
+
+def test_ollama_models_endpoint(settings):
+    """GET /api/ollama-models: the installed chat models for the key editor's model list, via the proxy."""
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    async def status(request: Request):
+        if request.headers.get("x-api-key") != "pk":
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({"proxy": {"default_model": "m1", "busy": False},
+                             "ollama": {"url": "http://ollama", "ok": True, "version": "0.99.1",
+                                        "models": [{"name": "m1", "size": 2000, "family": "qwen",
+                                                    "parameter_size": "35B", "loaded": None},
+                                                   {"name": "m2", "loaded": None}]},
+                             "image_ollama": {"configured": False}})
+
+    db = Database(settings.db_path)
+    with ServerThread(build_admin_app(settings, db)) as admin_srv:
+        assert httpx.get(admin_srv.url + "/api/ollama-models").status_code == 401
+        status_code, d = admin(admin_srv.url, "GET", "/api/ollama-models")
+        assert status_code == 200 and d == {"ok": False, "default_model": None, "models": [],
+                                            "message": "the proxy is not configured (PROXY_URL)"}
+    with ServerThread(Starlette(routes=[Route("/status", status)])) as proxy_srv:
+        settings.proxy_url, settings.proxy_api_key = proxy_srv.url, "pk"
+        with ServerThread(build_admin_app(settings, db)) as admin_srv:
+            status_code, d = admin(admin_srv.url, "GET", "/api/ollama-models")
+            assert status_code == 200 and d["ok"] is True and d["default_model"] == "m1" and d["message"] is None
+            assert d["models"][0] == {"name": "m1", "size": 2000, "family": "qwen", "parameter_size": "35B"}
+            assert [m["name"] for m in d["models"]] == ["m1", "m2"]
+            settings.proxy_api_key = "wrong"
+            assert admin(admin_srv.url, "GET", "/api/ollama-models")[1]["message"] == "the proxy rejected PROXY_API_KEY"

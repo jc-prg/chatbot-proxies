@@ -52,6 +52,22 @@ class PureTests(unittest.TestCase):
             masks = server.find_masks(d, [".env", ".git"])
             self.assertEqual(sorted(masks), [("/workspace/a/.env", False), ("/workspace/a/.git", True)])
 
+    def test_find_masks_hide_top_level_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(f"{d}/sessions/20261218-120000-abcdefghij/files")
+            open(f"{d}/sessions/20261218-120000-abcdefghij/files/.env", "w").close()
+            os.makedirs(f"{d}/a/sessions")
+            masks = server.find_masks(d, [".env"], hide=["sessions"])
+            # masked as a whole and not scanned; a nested folder of the same name stays visible
+            self.assertEqual(masks, [("/workspace/sessions", True)])
+
+    def test_validate_hide(self):
+        base = {"run_id": "a" * 24, "lang": "js", "script": "x.js", "timeout": 5}
+        ok = {**base, "workspace": {"subdir": "", "writable": False, "excludes": [], "hide": ["sessions"]}}
+        bad = {**base, "workspace": {"subdir": "", "writable": False, "excludes": [], "hide": ["../x"]}}
+        self.assertIsNone(server.validate(ok))
+        self.assertEqual(server.validate(bad), "invalid workspace")
+
     def test_iptables_rules(self):
         v4 = server.iptables_rules(["172.30.0.0/16"], ["8765"])
         v6 = server.iptables_rules([], ["8765"], v6=True)

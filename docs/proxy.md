@@ -11,7 +11,7 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 |---|---|---|
 | `prompt` | yes | User prompt |
 | `systemprompt` | no | Workflow system prompt (subordinate to the guard prompt) |
-| `model` | no | Ollama model, else `OLLAMA_MODEL`; restricted by `ALLOWED_MODELS` |
+| `model` | no | Ollama model, else `OLLAMA_MODEL`; restricted by `ALLOWED_MODELS` and the MCP key's `models` right (see "Model rights" below) |
 | `think` | no | Thinking mode; text in `information.thinking` (of all model calls, separated by `---`) |
 | `json` | no | Force JSON output |
 | `temperature` | no | 0–2 |
@@ -25,12 +25,26 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files and images as `[name](workspace:path)` links; the user sees only the answer, so lists, trees and images belong in it) – the model is asked to link relevant images and files actively. Default `false` (n8n output unchanged) |
 | `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths. Images (`.png`, `.jpg`/`.jpeg`, `.webp`) are also sent to the model itself, see "Images" below |
 | `location` | no | Only used with tools: the user's position, e.g. from the browser's geolocation: `{"latitude", "longitude", "accuracy"?, "timestamp"?}` (degrees; accuracy in metres; timestamp in ms since the epoch). Not put into the prompt: the model gets it only by calling the proxy tool `get_location` (see "Location" below). Invalid values: 400 `invalid_location` |
+| `file_mode` | no | Where the file tools work: `"directory"` (the MCP key's root) or `"session"` (an own folder per session on the MCP server, see "Session folders" below). Default: `directory` if the key permits it, else `session` (asked from the MCP server with tools only; without tools nothing is asked) |
+| `session_id` | no | Continue a session (implies `file_mode` `session`; with `file_mode` `directory` → 400). Without it, `file_mode` `session` creates a new session |
+| `session_ttl_days` | no | Lifetime of a new session, 1–30 days (default: the MCP key's `session_ttl_days`, else `SESSION_TTL_DAYS` of the MCP server, 7) |
+| `session_title` | no | Title of a new session in the archive (default: the first 80 characters of the prompt) |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
 Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
 arrays, otherwise `{"answer": "..."}`; errors `{"error", "code"}`. `information` (or `_information`) contains
 timings and tokens **summed over all Ollama calls**, plus `ollama_calls` and, with tools,
 `tool_rounds` and `tool_calls: [{name, args, ok, duration_ms, error?}]`.
+
+Session folders (`file_mode: "session"`): the proxy creates the session through the MCP server's session API
+(`POST /sessions` on the MCP port, `MCP_URL` without `/mcp`, same MCP key) or checks the given `session_id`, opens
+the MCP connection with the header `X-MCP-Session`, so every file tool works in the session's folder, and adds a
+line to the tool rules telling the model so. After the run – also after a failed or cancelled one – it appends the
+turn to the session's transcript (prompt as typed, answer without `information`, model, duration, attachments,
+names and `path` arguments of the tool calls, unfinished-request note, or the error). `information.session` is
+`{id, created, expires_at}` (plus `transcript_error` if the turn could not be stored, e.g. over
+`SESSION_TRANSCRIPT_MAX_BYTES`); the stream's `start` event carries `session` as well. The proxy stays stateless:
+`history` is still sent by the client. The model only sees the session folder; earlier sessions are not visible.
 
 Unfinished requests: with `mark_unfinished` (default on) the system prompt contains `unfinished_prompt.md`: if the
 model could not complete everything, it ends its answer with a line `REQUEST_NOT_FINISHED: <what is still open>`.
@@ -48,7 +62,7 @@ lines, and that every new or changed file needs a tool call in the current turn;
 itself is removed from the answer.
 
 Link check (with tools, if the MCP key may use `file_info`): before an answer is returned, the proxy checks every
-`[name](workspace:path)` link in it (up to 10) with `file_info`; files generated in this request count as existing.
+`[name](workspace:path)` link in it (up to 10) with `file_info`; files generated in this request count as existing (paths compared without leading `/` or `./`). Only a "not found" answer counts as missing; other `file_info` failures (timeout, MCP error) leave the link unchecked.
 If a linked file does not exist and tool rounds are left, the model is asked once to create it (e.g. with
 `generate_image`) or to answer again without the link and say why (`note` event; `information.link_check.retried_for`).
 Files still missing afterwards are listed in `information.link_check.missing` (and in a `note`). The `file_info`
@@ -60,7 +74,7 @@ stream starts. Events:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `start` | `model`, `timeout`, `tools`, `history_messages`, with active skills also `skills` (names) and `skill_warnings` | Request accepted (with tools: after the MCP session is open) |
+| `start` | `model`, `timeout`, `tools`, `history_messages`, with active skills also `skills` (names) and `skill_warnings`, in session mode `session` (`{id, created, expires_at}`) | Request accepted (with tools: after the MCP session is open) |
 | `call` | `call`, `tools_offered`, `json` | An Ollama call starts (one per tool round, plus nudges) |
 | `thinking` / `content` | `call`, `text` | Next piece of thinking / answer text of that call |
 | `tool_call` | `call`, `name`, `args` | The model calls a tool (long arguments shortened) |
@@ -73,18 +87,21 @@ stream starts. Events:
 If the client disconnects, the run is cancelled and its Ollama slot freed. Ollama is called with streaming in this
 mode only; without `stream` nothing changes.
 
-New error codes: `invalid_location`, `invalid_attachments`, `attachments_need_tools`, `model_no_vision`, `too_many_images`, `not_an_image` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
+New error codes: `invalid_file_mode`, `invalid_session` (400), `file_mode_not_allowed` (403, the MCP key lacks the
+file mode `session`), `session_not_found` (404, unknown, expired or another key's session), `invalid_location`, `invalid_attachments`, `attachments_need_tools`, `model_no_vision`, `too_many_images`, `not_an_image` (400), `invalid_stream`, `invalid_history`, `history_too_long`, `invalid_skills`, `skills_need_tools` (a skill list
 with `tools: false`), `skill_not_available` (a requested skill is not permitted for the MCP key, or the key has no skills) (400), `tool_not_available` (400, a requested tool is not allowed for the MCP key),
 `mcp_key_missing` (400), `mcp_unauthorized` / `mcp_unreachable` / `mcp_error` (502).
 
 File endpoints for the test client (proxy key as for `/run`; MCP key in the header `X-MCP-Key`, else
-`MCP_ACCESS_KEY`). They reach the workspace only through the MCP tools, so the key's rights apply and every call is
+`MCP_ACCESS_KEY`; `/file`, `/upload` and `/mcp/tools` take `session_id` as query parameter to work in a session's
+folder). They reach the workspace only through the MCP tools, so the key's rights apply and every call is
 in the MCP access log:
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /mcp/tools` | `{"tools": [...]}` – the tools the MCP key may use (the client offers uploads only with `write_file`) |
+| `GET /mcp/tools` | `{"tools": [...], "file_modes", "session_ttl_days", "session_ttl_range"}` – the tools and file modes of the MCP key (the client offers uploads only with `write_file`) |
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
+| `GET\|POST /sessions`, `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
 | `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
 
 `POST /system-prompt` (proxy key or test session, like `/run`): the same body as `/run`, `prompt` optional →
@@ -98,7 +115,7 @@ the model; with `tools` the MCP server is asked for the key's skills. Same valid
 or `error`/`message`; plus `default_model_installed` / `model_installed` and `proxy` (default model, busy, MCP URL).
 
 Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
-connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images), `GET /models/check?model=`,
+connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images; with a MCP key known – test session, `X-MCP-Key` or `MCP_ACCESS_KEY` – each model also carries `allowed: true/false` = the model may run with that key, from `ALLOWED_MODELS` and the key's `models` right, see "Model rights"; the marking is best effort: without a reachable MCP server it stays out), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): "Live view" (in Tools & limits) is "Steps" (default), "Thinking
 only" or "Off" (no `stream`). "Thinking only" streams like "Steps" but shows only the thinking sections (and the
 answer while it is written), without call details: the section is titled "Thinking", each thinking "Step n" (n = its model call, so steps without
@@ -137,13 +154,31 @@ link (previews are reloaded after every request, as the model may have changed t
 download (file names in the text or in code blocks are not turned into links). Images the model looked at with `view_image` or generated with `generate_image` but did not link are listed
 once below the answer with previews ("Images generated in this request", "Images the model looked at", or
 "Images generated and looked at by the model" for an image that is both); linked images are not repeated there.
-"Images the model looked at (n)" is collapsed by default, with an (i) icon in front (click to show the previews). "Attach files" in the Prompt section (or dropping files on the
+"Images the model looked at (n)" is collapsed by default, with an (i) icon in front (click to show the previews). A click on an image in the answer column (workspace previews, thumbnails, attached images, SVGs from the answer)
+opens it in an overlay on a dark backdrop: large images fit the window, smaller ones are shown in their original
+size; the bar shows the name and pixel size, with "New tab", "Download" and ✕ (also Esc or a click next to the
+image). The overlay shows the image as `<img>` too. "Attach files" in the Prompt section (or dropping files on the
 prompt) adds files, shown as removable chips with their size; on Send they are uploaded with `POST /upload` first
 (nothing is sent if an upload fails) and passed as `attachments`. The button is disabled, with the reason as tooltip
 and hint, unless `GET /mcp/tools` lists `write_file` for the MCP key (checked on page load and when a key changes),
 "MCP tools" is on and "Only these tools" (if set) contains `write_file`. The question in the chat shows the attached
 files as download chips; Retry/Proceed send the same uploaded files again, `history` names their paths, and the
 Markdown export lists them. Attached files that are not sent yet are not kept across reloads.
+File mode and session archive: in "Tools & limits" the client offers "Files" – "Directory" or "Session" (only the
+modes the MCP key permits, from `GET /mcp/tools`) – and "Session kept for" ("key default" = no `session_ttl_days` is sent, so the MCP key's lifetime applies; or 1–30
+days); a
+hint below names the current session folder and its expiry. In session mode the client sends `file_mode`, the
+current `session_id` (kept in `sessionStorage` with the conversation) or, for a new session, `session_ttl_days`,
+and stores the id from `information.session` (while a run streams, already from the `start` event); file links,
+previews and downloads use the session of the answer they belong to (each turn keeps its id), uploads the current one (`session_id` on
+`/file` and `/upload`; when files are attached to the first question, the session is created with
+`POST /sessions` before the upload). "New session" also starts a new session folder; switching the file mode
+while a conversation is shown asks first and starts a new conversation. Without "Keep session" every request gets
+its own session (Retry/Proceed reuse the one of the answer). The section "Session archive" (collapsed at first;
+loaded when opened, with a reload icon) lists the key's sessions – title, created, turns, time left – with
+"Open" (the successful turns become the conversation and its history; the session is continued), "Keep n days"
+(sets the expiry to the chosen "Session kept for", or the key's default, from now) and "Delete". A request to an expired session shows the
+error and forgets the session id.
 Test sessions: opened from the admin frontend ("Test client" of a key, see
 [admin-frontend.md](admin-frontend.md)), the page takes the token from the URL fragment and uses it as proxy key; the
 key fields (proxy API key, MCP access key) are hidden and a box names the key and the expiry ("End test session"
@@ -178,6 +213,21 @@ received them – as ```` ```json ```` block, indented when the result is comple
 arguments, status, duration) are known. The client keeps the complete response with each exchange in
 `sessionStorage`; if the storage is full, older exchanges are stored without it (until a reload they stay complete
 in memory) and their protocol shows the answer and key figures instead.
+
+## Model rights
+
+The key's `models` right (see [access-keys-and-rights.md](access-keys-and-rights.md)) decides which Ollama models are
+available to requests that run with this key. Before every `/run` – also in stream mode and without tools – the proxy
+asks the MCP server with the request's MCP key (`GET /models` on the MCP port) and the requested model, or `OLLAMA_MODEL`
+when the request names none, must be in its list; otherwise 400 `model_not_allowed`. The global `ALLOWED_MODELS` applies
+as well (the model has to satisfy both; a model outside it is refused as before, without asking the MCP server). Test
+session tokens inherit the key's right.
+
+The lookup runs on every request, so changes to the key take effect right away and the proxy keeps no state; when the
+MCP server cannot be reached or rejects the key, the run is refused (502 `mcp_unreachable` / `mcp_unauthorized`) – the
+restriction is not best-effort. An older MCP server without the endpoint leaves the keys unrestricted. The test client's
+model list (`GET /models`) marks each model `allowed` when it can resolve the key's right; not-allowed models are
+disabled in the dropdown.
 
 ## Tool loop
 

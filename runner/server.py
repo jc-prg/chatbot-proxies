@@ -146,7 +146,10 @@ def validate(r) -> str | None:
         if not isinstance(ws, dict) or not isinstance(ws.get("subdir", ""), str) \
                 or not isinstance(ws.get("writable", False), bool) \
                 or not isinstance(ws.get("excludes", []), list) \
-                or not all(isinstance(p, str) for p in ws.get("excludes", [])):
+                or not all(isinstance(p, str) for p in ws.get("excludes", [])) \
+                or not isinstance(ws.get("hide", []), list) \
+                or not all(isinstance(p, str) and p and "/" not in p and p not in (".", "..")
+                           for p in ws.get("hide", [])):
             return "invalid workspace"
     elif r.get("script_base") == "workspace":
         return "script_base 'workspace' needs workspace"
@@ -173,10 +176,14 @@ def excluded(name: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(low, p.lower()) for p in patterns)
 
 
-def find_masks(root: str, patterns: list[str], target: str = WORKSPACE) -> list[tuple[str, bool]]:
+def find_masks(root: str, patterns: list[str], target: str = WORKSPACE,
+               hide: list[str] | None = None) -> list[tuple[str, bool]]:
     """Excluded files and directories below root, as (path inside the sandbox, is_dir). Symlinks are not masked:
-    inside the sandbox they can only point to the key root itself or to the container's own files."""
+    inside the sandbox they can only point to the key root itself or to the container's own files. 'hide' = names
+    directly in root that are masked as well (case-insensitive) and not scanned (the server's session
+    directories)."""
     masks: list[tuple[str, bool]] = []
+    hidden = {h.lower() for h in hide or []}
 
     def fail(e: OSError) -> None:     # fail closed: an unreadable directory could hide excluded entries
         raise ValueError(f"cannot scan the key root for excluded names: {e.strerror or e}")
@@ -187,13 +194,16 @@ def find_masks(root: str, patterns: list[str], target: str = WORKSPACE) -> list[
         keep = []
         for name in dirs:
             p = os.path.join(d, name)
-            if excluded(name, patterns) and not os.path.islink(p):
+            if rel == "." and name.lower() in hidden and not os.path.islink(p):
+                masks.append((os.path.join(base, name), True))
+            elif excluded(name, patterns) and not os.path.islink(p):
                 masks.append((os.path.join(base, name), True))
             elif not os.path.islink(p):
                 keep.append(name)
         dirs[:] = keep
         for name in files:
-            if excluded(name, patterns) and not os.path.islink(os.path.join(d, name)):
+            if (excluded(name, patterns) or (rel == "." and name.lower() in hidden)) \
+                    and not os.path.islink(os.path.join(d, name)):
                 masks.append((os.path.join(base, name), False))
         if len(masks) > MAX_MASKS:
             raise ValueError(f"too many excluded entries in the key root (more than {MAX_MASKS})")
@@ -244,7 +254,7 @@ def build_spec(r: dict, run_dir: str) -> dict:
     network = r.get("network", "none")
     return {
         "run": run_dir, "ws": root, "ws_rw": writable,
-        "masks": find_masks(root, ws.get("excludes", [])) if ws else [],
+        "masks": find_masks(root, ws.get("excludes", []), hide=ws.get("hide", [])) if ws else [],
         "uid": SCRIPT_UID, "gid": SCRIPT_GID,
         "groups": [NET_GROUPS[network]] if network in NET_GROUPS else [],
         "cwd": os.path.dirname(sandbox_script), "argv": argv + list(r.get("args") or []), "env": env,

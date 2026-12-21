@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import skills, tools_exec, tools_fs
 from .keys import KeyContext
-from .paths import Invalid, NotFound, Resolver
+from .paths import Denied, Invalid, NotFound, Resolver
 from .tools_fs import Result
 
 
@@ -61,6 +61,8 @@ def run_skill_script(kc: KeyContext, res: Resolver, name: str, path: str, args: 
     live = tools_exec.workspace_grant(kc) is not None
     ws = None
     if workspace_root not in (None, "") and not live:
+        if res is None:
+            raise Denied("'workspace_root' needs a workspace: this access key works in session mode")
         ws = res.resolve(workspace_root)
         if not ws.is_dir():
             raise NotFound(f"workspace_root is not a directory: {workspace_root}")

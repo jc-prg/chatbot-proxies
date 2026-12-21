@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import HERE, Config  # noqa: E402
 from app.ollama import ProxyError  # noqa: E402
+from app.sessions import SessionClient  # noqa: E402
 
 API_KEY = "proxy-key-0123456789"
 
@@ -160,19 +161,66 @@ class FakeMcpTools:
         return f"result of {name}({args.get('path', '')})", True
 
 
+class FakeSessions(SessionClient):
+    """The MCP server's session API in memory: request() answers like the server."""
+
+    def __init__(self, file_modes=("directory",), models=None, models_endpoint=True):
+        super().__init__("http://mcp.invalid/mcp", 5)
+        self.file_modes = list(file_modes)
+        self.models_right = models                  # None = unrestricted; list = the key's "models" right
+        self.models_endpoint = models_endpoint      # False = an older MCP server without GET /models
+        self.sessions: dict = {}
+        self.turns: dict = {}
+        self.requests: list = []
+
+    async def request(self, access_key, method, path, json=None):
+        self.requests.append((method, path, json))
+        path = path.split("?")[0]
+        if path == "/models":
+            if not self.models_endpoint:
+                return 404, {"error": "not found"}
+            return 200, {"models": self.models_right}
+        if path == "/sessions/info":
+            return 200, {"file_modes": self.file_modes, "ttl_days": 7, "ttl_range": [1, 30]}
+        if "session" not in self.file_modes:
+            return 403, {"error": "session mode is not permitted", "code": "session_mode_not_allowed"}
+        if path == "/sessions" and method == "POST":
+            sid = "20261218-120000-abcdefghi" + "abcdefghij"[len(self.sessions) % 10]
+            row = {"id": sid, "title": (json or {}).get("title", ""), "expires_at": 1e12,
+                   "ttl_days": (json or {}).get("ttl_days")}
+            self.sessions[sid] = row
+            return 201, row
+        if path == "/sessions":
+            return 200, {"sessions": list(self.sessions.values())}
+        sid = path.split("/")[2]
+        if sid not in self.sessions:
+            return 404, {"error": "session not found", "code": "session_not_found"}
+        if path.endswith("/turns"):
+            self.turns.setdefault(sid, []).append(json)
+            return 200, {"ok": True}
+        if method == "DELETE":
+            del self.sessions[sid]
+            return 200, {"deleted": sid}
+        return 200, {**self.sessions[sid], "transcript": self.turns.get(sid, [])}
+
+
 class FakeBridge:
-    def __init__(self, names=("list_dir", "read_file"), skills=None):
+    def __init__(self, names=("list_dir", "read_file"), skills=None, file_modes=("directory",),
+                 models=None, models_endpoint=True):
         self.names = list(names)
         self.skills = skills
         self.calls: list = []
         self.keys: list = []
+        self.session_ids: list = []
         self.files: dict = {}
+        self.sessions = FakeSessions(file_modes, models, models_endpoint)
 
     @contextlib.asynccontextmanager
-    async def open(self, access_key):
+    async def open(self, access_key, session_id=None):
         if not access_key:
             raise ProxyError(400, "mcp_key_missing", "no key")
         self.keys.append(access_key)
+        self.session_ids.append(session_id)
         yield FakeMcpTools(self.names, self.calls, self.skills, self.files)
 
     async def health(self, access_key):

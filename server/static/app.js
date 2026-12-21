@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const state = { token: sessionStorage.getItem("adminToken") || "", config: null, keys: [], editing: null,
-  logOffset: 0, logLimit: 100, logTotal: 0, dirPath: "" };
+  logOffset: 0, logLimit: 100, logTotal: 0, dirPath: "", logSession: "", session: null };
 
 // ---------------------------------------------------------------- helpers
 
@@ -36,18 +36,23 @@ async function api(method, path, body) {
 
 // ---------------------------------------------------------------- views
 
+const VIEW_TITLES = { overview: "Overview", keys: "Access keys", edit: "Access keys", servers: "MCP servers",
+  "server-edit": "MCP servers", sessions: "Sessions", session: "Sessions", logs: "Logs", config: "Server config", login: "" };
+
 function show(view) {
   document.body.classList.toggle("editing", view === "edit");   // fixed editor frame, see style.css
-  for (const v of ["login", "overview", "keys", "edit", "servers", "server-edit", "logs", "config"]) $("view-" + v).hidden = v !== view;
+  $("view-title").textContent = VIEW_TITLES[view] || "";
+  closeMenu();
+  for (const v of ["login", "overview", "keys", "edit", "servers", "server-edit", "sessions", "session", "logs", "config"]) $("view-" + v).hidden = v !== view;
   document.querySelectorAll("#nav .tab").forEach((b) =>
     b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")
-      || (view === "server-edit" && b.dataset.view === "servers")));
+      || (view === "server-edit" && b.dataset.view === "servers") || (view === "session" && b.dataset.view === "sessions")));
 }
 
 function logout() {
   sessionStorage.removeItem("adminToken");
   state.token = "";
-  $("nav").hidden = true;
+  $("menu-wrap").hidden = true;
   show("login");
 }
 
@@ -58,7 +63,7 @@ async function start() {
     $("login-error").textContent = e.message;
     return logout();
   }
-  $("nav").hidden = false;
+  $("menu-wrap").hidden = false;
   const toolSel = $("l-tool");
   toolSel.replaceChildren(el("option", { value: "" }, "Any tool"),
     ...state.config.tools.map((t) => el("option", { value: t.name }, t.name)));
@@ -86,12 +91,15 @@ async function loadKeys() {
       el("td", {}, el("strong", {}, k.name), k.description ? el("div", { class: "muted small" }, k.description) : null),
       el("td", {}, el("code", {}, k.prefix + "…")),
       el("td", {}, k.rights.mode === "read_write" ? "read & write" : "read-only"),
-      el("td", {}, k.rights.subdir ? el("code", {}, k.rights.subdir) : el("span", { class: "muted" }, "(all)")),
+      el("td", {}, k.rights.subdir ? el("code", {}, k.rights.subdir) : el("span", { class: "muted" }, "(all)"),
+        fileModesNote(k.rights.file_modes, k.rights.session_ttl_days)),
       el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`,
         k.rights.skills ? el("div", { class: "muted small" },
           k.rights.skills === true ? "+ all skills" : `+ ${k.rights.skills.length} skill(s)`) : null,
         (k.rights.mcp_servers || []).length ? el("div", { class: "muted small" },
           "+ MCP: " + k.rights.mcp_servers.join(", ")) : null,
+        Array.isArray(k.rights.models) ? el("div", { class: "muted small" },
+          k.rights.models.length ? "+ models: " + k.rights.models.join(", ") : "+ models: none") : null,
         k.rights.run_code ? el("div", { class: "muted small" }, "+ code" + [
           k.rights.run_workspace ? "live workspace" : "", k.rights.run_local_network ? "local network" : "",
           k.rights.run_internet ? "internet" : ""].filter(Boolean).map((g) => " · " + g).join("")) : null),
@@ -109,6 +117,18 @@ async function loadKeys() {
   sel.replaceChildren(el("option", { value: "" }, "All keys"), el("option", { value: "none" }, "Unauthenticated"),
     ...state.keys.map((k) => el("option", { value: k.id }, `${k.name} (${k.prefix}…)`)));
   sel.value = cur;
+  const ss = $("sess-key");
+  const scur = ss.value;
+  ss.replaceChildren(el("option", { value: "" }, "All keys"),
+    ...state.keys.map((k) => el("option", { value: k.id }, `${k.name} (${k.prefix}…)`)));
+  ss.value = scur;
+}
+
+function fileModesNote(modes, ttl) {
+  modes = modes || ["directory"];
+  if (modes.length === 1 && modes[0] === "directory") return null;
+  return el("div", { class: "muted small" }, (modes.includes("directory") ? "+ sessions" : "sessions only")
+    + (ttl ? ` (${ttl} d)` : ""));
 }
 
 // "Test client": the proxy's test client in a new tab, acting with this key's rights (a short-lived test session
@@ -175,7 +195,7 @@ function renderToolChecks(selected) {
 // ---------------------------------------------------------------- key editor layout: overview, sections, changes
 
 const SECTIONS = { general: "General", access: "Workspace access", tools: "Tools", code: "Running code",
-  skills: "Skills", servers: "Other MCP servers", restrictions: "Restrictions", limits: "Limits" };
+  skills: "Skills", servers: "Other MCP servers", models: "Models", restrictions: "Restrictions", limits: "Limits" };
 const COLLAPSED_KEY = "keyEditorCollapsed";
 const VIEW_KEY = "keyEditorView";   // "one" (default): only the selected section is open; "free": each on its own
 const fmtBytes = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)} kB` : `${n} B`;
@@ -202,6 +222,8 @@ function sectionSummaries() {
       .concat(lines($("f-skills-names").value))).size;
   }
   const servers = [...$("f-servers").querySelectorAll("input:checked")].map((i) => i.value);
+  const allModels = $("f-allmodels").checked;
+  const modelNames = allModels ? [] : selectedModelNames();
   const ex = lines($("f-excludes").value).length, allow = lines($("f-urlallow").value).length,
     deny = lines($("f-urldeny").value).length;
   const limits = [["f-maxread", "read"], ["f-maxwrite", "write"], ["f-maxdownload", "download"]]
@@ -209,8 +231,11 @@ function sectionSummaries() {
   return {
     general: [[$("f-enabled").checked ? "enabled" : "disabled",
       exp ? "expires " + new Date(exp).toLocaleString() : "never expires"].join(" · "), !$("f-enabled").checked],
-    access: [(rw ? "read & write" : "read-only") + " · " + ($("f-subdir").value.trim() ? "/" + $("f-subdir").value.trim() : "whole workspace")
-      + (state.subdirMissing ? " (missing!)" : ""), (rw && !$("f-subdir").value.trim()) || !!state.subdirMissing],
+    access: [(rw ? "read & write" : "read-only") + " · " + (!$("f-fm-directory").checked ? "" : $("f-subdir").value.trim() ? "/" + $("f-subdir").value.trim() : "whole workspace")
+      + (state.subdirMissing ? " (missing!)" : "")
+      + ($("f-fm-session").checked ? ($("f-fm-directory").checked ? " · sessions" : "sessions only")
+        + ` (${$("f-session-ttl").value ? $("f-session-ttl").value + " d" : "default"})` : ""),
+      (rw && $("f-fm-directory").checked && !$("f-subdir").value.trim()) || !!state.subdirMissing || !collectFileModes().length],
     tools: [all ? "all tools" : `${tools.length} of ${$("f-tools").querySelectorAll("input").length} selected`
       + (selWrites.length ? (rw ? ` · ${selWrites.length} write` : " · write tools inactive (read-only)") : ""), false],
     code: [!$("f-runcode").checked ? "off" : !cfg.config.runner_enabled ? "on – runner not configured"
@@ -218,6 +243,7 @@ function sectionSummaries() {
       $("f-runcode").checked && grants.length > 0],
     skills: [skillsMode === "off" ? "off" : skillsMode === "all" ? "all skills" : `${skillCount} selected`, false],
     servers: [servers.length ? servers.join(", ") : (state.servers || []).length ? "none" : "none defined", false],
+    models: [allModels ? "all models" : `${modelNames.length}${state.ollamaModels?.length ? ` of ${state.ollamaModels.length}` : ""} selected`, false],
     restrictions: [ex || allow || deny ? [ex ? `${ex} excluded` : "", allow ? `allow ${allow} host(s)` : "",
       deny ? `deny ${deny} host(s)` : ""].filter(Boolean).join(" · ") : "none", false],
     limits: [limits.length ? limits.join(" · ") : "server limits", false],
@@ -384,6 +410,11 @@ function openEditor(k) {
   $("f-enabled").checked = k ? k.enabled : true;
   $("f-mode").value = r.mode;
   $("f-subdir").value = r.subdir || "";
+  const fm = r.file_modes || ["directory"];
+  $("f-fm-directory").checked = fm.includes("directory");
+  $("f-fm-session").checked = fm.includes("session");
+  $("f-fm-hint").hidden = true;
+  fillSessionTtl(r.session_ttl_days);
   $("f-excludes").value = (r.extra_excludes || []).join("\n");
   $("f-urlallow").value = (r.url_allow || []).join("\n");
   $("f-urldeny").value = (r.url_deny || []).join("\n");
@@ -392,6 +423,11 @@ function openEditor(k) {
   $("f-maxdownload").value = r.max_download_bytes ?? "";
   renderToolChecks(r.tools);
   renderServerChecks(r.mcp_servers || []);
+  const models = r.models ?? null;   // keys from before the right existed have no field: that means all
+  $("f-allmodels").checked = models === null;
+  state.modelNames = Array.isArray(models) ? [...models] : [];
+  renderModelChecks();
+  loadOllamaModels();
   $("f-runcode").checked = !!r.run_code;
   $("f-runws").checked = !!r.run_workspace;
   $("f-runlocal").checked = !!r.run_local_network;
@@ -427,6 +463,7 @@ function collectForm() {
   const tools = $("f-alltools").checked ? null
     : [...$("f-tools").querySelectorAll("input:checked")].map((i) => i.value);
   const expires = $("f-expires").value;
+  const models = $("f-allmodels").checked ? null : [...new Set(selectedModelNames())];
   return {
     name: $("f-name").value.trim(),
     description: $("f-description").value.trim(),
@@ -448,8 +485,30 @@ function collectForm() {
       run_internet: $("f-runinet").checked,
       skills: collectSkills(),
       mcp_servers: [...$("f-servers").querySelectorAll("input:checked")].map((i) => i.value),
+      file_modes: collectFileModes(),
+      session_ttl_days: $("f-session-ttl").value ? Number($("f-session-ttl").value) : null,
+      models,
     },
   };
+}
+
+// "Sessions are deleted after": empty = the server default (SESSION_TTL_DAYS), else 1–30 days
+function fillSessionTtl(value) {
+  const c = state.config.config, [lo, hi] = c.session_ttl_range || [1, 30];
+  const days = (d) => (d === 1 ? "1 day" : `${d} days`);
+  const opts = [el("option", { value: "" }, `server default (${days(c.session_ttl_days || 7)})`)];
+  for (let d = lo; d <= hi; d++) opts.push(el("option", { value: d }, days(d)));
+  $("f-session-ttl").replaceChildren(...opts);
+  $("f-session-ttl").value = value ? String(value) : "";
+  syncSessionTtl();
+}
+function syncSessionTtl() {
+  $("f-session-ttl").disabled = !$("f-fm-session").checked;
+  $("f-ttl-wrap").classList.toggle("muted", !$("f-fm-session").checked);
+}
+
+function collectFileModes() {
+  return [["f-fm-directory", "directory"], ["f-fm-session", "session"]].filter(([id]) => $(id).checked).map(([, m]) => m);
 }
 
 async function saveKey(ev) {
@@ -459,6 +518,12 @@ async function saveKey(ev) {
     gotoSection("general");
     $("f-name").focus();
     $("edit-error").textContent = "A name is required.";
+    return;
+  }
+  if (!collectFileModes().length) {
+    gotoSection("access");
+    $("f-fm-hint").hidden = false;
+    $("edit-error").textContent = "Choose at least one file mode.";
     return;
   }
   try {
@@ -550,6 +615,69 @@ function collectSkills() {
     .concat(lines($("f-skills-names").value));
   if (!names.length) throw new Error("Select at least one skill or choose “off”.");
   return [...new Set(names)];
+}
+
+// ---------------------------------------------------------------- models (the key's "models" right)
+
+const selectedModelNames = () => [...$("f-models").querySelectorAll("input:checked")].map((i) => i.value)
+  .concat(lines($("f-modelnames").value));
+
+async function loadOllamaModels() {
+  try {
+    const res = await api("GET", "/api/ollama-models");
+    state.ollamaModels = res.models || [];
+    state.ollamaDefault = res.default_model || null;
+    state.ollamaError = res.message || null;
+  } catch (e) {
+    state.ollamaModels = [];
+    state.ollamaDefault = null;
+    state.ollamaError = "Could not load the models: " + e.message;
+  }
+  if ($("view-edit").hidden) return;   // the editor was left meanwhile: the list stays cached for the next open
+  // what the textarea holds (typed or not installed) belongs to the selection, not to the loaded list
+  const names = new Set(state.modelNames || []);
+  for (const n of lines($("f-modelnames").value)) names.add(n);
+  state.modelNames = [...names];
+  // the checkboxes belong to the loaded state, not to the user's changes: keep the baseline when untouched
+  const untouched = state.editorBaseline && state.editorBaseline.models === editorSnapshot().models;
+  renderModelChecks();
+  if (untouched) state.editorBaseline.models = editorSnapshot().models;
+  updateOverview();
+}
+
+function renderModelChecks() {
+  const all = $("f-allmodels").checked;
+  const models = state.ollamaModels || [];
+  const box = $("f-models");
+  box.replaceChildren();
+  box.append(el("h4", {}, models.length ? `Installed models (${models.length})` : "No models listed"));
+  if (!models.length) {
+    box.append(el("p", { class: "muted small" }, state.ollamaError
+      || "The models of the proxy's Ollama appear here when it is reachable."));
+  }
+  for (const m of models) {
+    const details = [m.family, m.parameter_size, m.size ? fmtBytes(m.size) : null].filter(Boolean).join(" · ");
+    box.append(el("label", { title: details || m.name },
+      el("input", { type: "checkbox", value: m.name, checked: (state.modelNames || []).includes(m.name),
+        disabled: all, onchange: (ev) => {
+          const names = new Set(state.modelNames || []);
+          ev.target.checked ? names.add(m.name) : names.delete(m.name);
+          state.modelNames = [...names];
+          syncAllModels();
+        } }),
+      m.name, m.name === state.ollamaDefault ? el("span", { class: "muted small" }, "default") : null));
+  }
+  // the key's names that are not installed stay in the textarea (like the skill names)
+  const installed = new Set(models.map((m) => m.name));
+  $("f-modelnames").value = (state.modelNames || []).filter((n) => !installed.has(n)).join("\n");
+  syncAllModels();
+}
+
+function syncAllModels() {
+  const all = $("f-allmodels").checked;
+  $("f-models").querySelectorAll("input").forEach((i) => { i.disabled = all; });
+  $("f-modelnames-wrap").hidden = all;
+  $("f-models-nonearn").hidden = all || selectedModelNames().length > 0;
 }
 
 // ---------------------------------------------------------------- subdir picker
@@ -775,6 +903,7 @@ async function deleteServer() {
 // ---------------------------------------------------------------- logs
 
 function showLogsFor(keyId) {
+  state.logSession = "";
   $("l-key").value = String(keyId);
   state.logOffset = 0;
   show("logs");
@@ -791,6 +920,11 @@ async function loadLogs() {
   for (const [id, name] of [["l-key", "key_id"], ["l-status", "status"], ["l-tool", "tool"]]) {
     if ($(id).value) q.set(name, $(id).value);
   }
+  if (state.logSession) q.set("session_id", state.logSession);
+  const chip = $("l-session");
+  chip.hidden = !state.logSession;
+  chip.replaceChildren(...(state.logSession ? ["Session " + state.logSession, el("button", { type: "button", class: "link",
+    title: "Show all sessions", onclick: () => { state.logSession = ""; state.logOffset = 0; loadLogs(); } }, "✕")] : []));
   const res = await api("GET", "/api/logs?" + q);
   state.logTotal = res.total;
   const names = Object.fromEntries(state.keys.map((k) => [k.id, k.name]));
@@ -798,6 +932,8 @@ async function loadLogs() {
     el("tr", { class: l.status !== "ok" ? "failed" : "" },
       el("td", {}, fmtTime(l.ts)),
       el("td", {}, l.key_id ? (names[l.key_id] || `#${l.key_id} (deleted)`) : el("span", { class: "muted" }, l.key_prefix || "–")),
+      el("td", {}, l.session_id ? el("a", { href: "#", title: l.session_id,
+        onclick: (ev) => { ev.preventDefault(); openSession(l.session_id); } }, l.session_id.slice(-10)) : ""),
       el("td", {}, l.event),
       el("td", {}, l.tool || ""),
       el("td", { class: "args" }, argsText(l.args)),
@@ -806,17 +942,145 @@ async function loadLogs() {
       el("td", {}, l.duration_ms ?? ""),
       el("td", {}, l.bytes ?? ""),
       el("td", {}, l.client_ip || "")))
-    : [el("tr", {}, el("td", { colspan: 10, class: "muted" }, "No log entries."))]));
+    : [el("tr", {}, el("td", { colspan: 11, class: "muted" }, "No log entries."))]));
   const from = res.total ? state.logOffset + 1 : 0;
   $("l-info").textContent = `${from}–${state.logOffset + res.logs.length} of ${res.total}`;
   $("l-prev").disabled = state.logOffset === 0;
   $("l-next").disabled = state.logOffset + res.logs.length >= res.total;
 }
 
+// ---------------------------------------------------------------- sessions
+
+const ttlLeft = (ts) => {
+  const d = (ts * 1000 - Date.now()) / 86400000;
+  return d < 0 ? "expired" : d < 1 ? `in ${Math.max(1, Math.round(d * 24))} h` : `in ${Math.round(d)} days`;
+};
+
+async function loadSessions() {
+  $("sess-error").textContent = "";
+  if (!state.keys.length) await loadKeys();
+  const q = new URLSearchParams();
+  if ($("sess-key").value) q.set("key_id", $("sess-key").value);
+  if ($("sess-q").value.trim()) q.set("q", $("sess-q").value.trim());
+  let res;
+  try { res = await api("GET", "/api/sessions?" + q); } catch (e) { $("sess-error").textContent = e.message; return; }
+  state.sessionTtl = { days: res.ttl_days, range: res.ttl_range };
+  $("sess-body").replaceChildren(...(res.sessions.length ? res.sessions.map((s) => el("tr", {},
+    el("td", {}, el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); openSession(s.id); } }, s.title || "(untitled)"),
+      el("div", { class: "muted small" }, el("code", {}, s.id))),
+    el("td", {}, s.key_deleted ? el("span", { class: "muted" }, `${s.key_name} (deleted key)`) : s.key_name),
+    el("td", {}, fmtTime(s.created_at)),
+    el("td", {}, fmtTime(s.last_used_at)),
+    el("td", {}, fmtTime(s.expires_at), el("div", { class: "muted small" }, ttlLeft(s.expires_at))),
+    el("td", {}, s.turns),
+    el("td", {}, fmtBytes(s.bytes)),
+    el("td", {}, el("button", { onclick: () => openSession(s.id) }, "Open"), " ",
+      el("button", { class: "danger", onclick: () => deleteSession(s.id, false) }, "Delete"))))
+    : [el("tr", {}, el("td", { colspan: 8, class: "muted" }, "No sessions."))]));
+}
+
+async function openSession(id) {
+  let s;
+  try { s = await api("GET", "/api/sessions/" + encodeURIComponent(id)); } catch (e) { alert(e.message); return; }
+  state.session = s;
+  $("sd-title").textContent = "Session: " + (s.title || "(untitled)");
+  $("sd-error").textContent = "";
+  $("sd-meta").replaceChildren(...[
+    ["Id", el("code", {}, s.id)],
+    ["Key", s.key_deleted ? `${s.key_name} (deleted key)` : s.key_name],
+    ["Created", fmtTime(s.created_at)], ["Last used", fmtTime(s.last_used_at)],
+    ["Expires", `${fmtTime(s.expires_at)} (${ttlLeft(s.expires_at)})`],
+    ["Turns", String(s.turns)], ["Transcript size", fmtBytes(s.bytes)],
+    ["Directory", el("code", {}, `sessions/${s.id}/files`)],
+  ].map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, v))));
+  const range = (state.sessionTtl && state.sessionTtl.range) || (state.config.config.session_ttl_range) || [1, 30];
+  const owner = state.keys.find((k) => k.id === s.key_id);
+  const def = (owner && owner.rights.session_ttl_days) || (state.sessionTtl && state.sessionTtl.days)
+    || state.config.config.session_ttl_days || 7;
+  const opts = [];
+  for (let d = range[0]; d <= range[1]; d++) opts.push(el("option", { value: d }, d === 1 ? "1 day" : `${d} days`));
+  $("sd-ttl").replaceChildren(...opts);
+  $("sd-ttl").value = String(def);
+  $("sd-files").replaceChildren(...(s.files.length ? s.files.map((f) => el("li", {},
+    el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); downloadSessionFile(s.id, f.path); } }, f.path),
+    el("span", { class: "muted small" }, fmtBytes(f.size)), el("span", { class: "muted small" }, fmtTime(f.modified))))
+    : [el("li", { class: "muted" }, "No files.")]).concat(s.truncated ? [el("li", { class: "muted" }, "… more files not listed")] : []));
+  $("sd-turns").replaceChildren(...(s.transcript.length ? s.transcript.map(renderTurn)
+    : [el("p", { class: "muted" }, "No turns recorded.")]));
+  show("session");
+}
+
+function renderTurn(t, i) {
+  const answer = t.answer === undefined ? null : typeof t.answer === "string" ? t.answer : JSON.stringify(t.answer, null, 2);
+  const tools = (t.tool_calls || []).map((c) => c.name + (c.path ? ` (${c.path})` : "") + (c.ok ? "" : " ✗"));
+  return el("div", { class: "turn" + (t.error ? " failed" : "") },
+    el("div", { class: "muted small" }, `#${i + 1} · ${fmtTime(t.ts)}` + (t.model ? ` · ${t.model}` : "")
+      + (t.duration_ms ? ` · ${(t.duration_ms / 1000).toFixed(1)} s` : "")),
+    el("div", { class: "who" }, "User"), el("div", { class: "text" }, t.prompt || ""),
+    (t.attachments || []).length ? el("div", { class: "tools" }, "Attachments: " + t.attachments.map((a) => a.path).join(", ")) : null,
+    tools.length ? el("div", { class: "tools" }, "Tools: " + tools.join(" · ")) : null,
+    answer !== null ? [el("div", { class: "who" }, "Assistant"), el("div", { class: "text" }, answer)] : null,
+    t.request_not_finished ? el("div", { class: "tools warn-text" }, "Not finished: " + (t.unfinished_reason || "")) : null,
+    t.error ? el("div", { class: "error" }, t.error) : null);
+}
+
+async function downloadSessionFile(id, path) {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+      { headers: { "Authorization": "Bearer " + state.token } });
+    if (!res.ok) throw new Error(((await res.json().catch(() => null)) || {}).error || `HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = el("a", { href: url, download: path.split("/").pop() });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { $("sd-error").textContent = e.message; }
+}
+
+async function setSessionExpiry() {
+  try {
+    await api("PATCH", "/api/sessions/" + encodeURIComponent(state.session.id), { ttl_days: Number($("sd-ttl").value) });
+    await openSession(state.session.id);
+  } catch (e) { $("sd-error").textContent = e.message; }
+}
+
+async function deleteSession(id, fromDetail) {
+  if (!confirm("Delete this session with all its files and the conversation?")) return;
+  try {
+    await api("DELETE", "/api/sessions/" + encodeURIComponent(id));
+  } catch (e) { (fromDetail ? $("sd-error") : $("sess-error")).textContent = e.message; return; }
+  show("sessions");
+  loadSessions();
+}
+
 // ---------------------------------------------------------------- overview
 
 const fmtGB = (n) => (n == null ? "–" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : fmtBytes(n));
 const stateBadge = (ok, text) => el("span", { class: "badge " + (ok === true ? "ok" : ok === false ? "error" : "") }, text);
+
+// a summary tile that opens its section
+function areaTile(title, main, lines, onclick, warn) {
+  return el("button", { type: "button", class: "card ov-tile" + (warn ? " warn" : ""), onclick, title: "Open " + title },
+    el("div", { class: "ov-tile-head" }, title), el("div", { class: "ov-tile-main" }, main),
+    el("div", { class: "ov-lines" }, ...lines.filter(Boolean).map((l) => el("div", { class: "muted small" }, l))));
+}
+
+function renderAreas(a) {
+  const k = a.keys, s = a.servers, se = a.sessions, l = a.logs;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const failed = l.denied + l.error;
+  const off = [k.disabled ? `${k.disabled} disabled` : "", k.expired ? `${k.expired} expired` : ""].filter(Boolean).join(" · ");
+  $("ov-areas").replaceChildren(
+    areaTile("Access keys", `${k.active} of ${k.total} active`, [off || "last use " + fmtTime(k.last_used)],
+      () => navigate("keys"), k.expired > 0),
+    areaTile("MCP servers", s.total ? `${s.enabled} of ${s.total} enabled` : "none defined",
+      [s.total ? `used by ${plural(s.keys_using, "key", "keys")}` : "tools of other MCP servers"], () => navigate("servers")),
+    areaTile("Sessions", plural(se.active, "session", "sessions"), [`${se.created_24h} new in 24 h`], () => navigate("sessions")),
+    areaTile("Logs (24 h)", plural(l.total, "entry", "entries"), [failed ? `${failed} failed` : "no failures"],
+      () => navigate("logs", () => { state.logSession = ""; $("l-key").value = ""; $("l-tool").value = ""; $("l-status").value = ""; }),
+      failed > 0));
+}
 
 function tile(title, ok, main, detail) {
   return el("div", { class: "card ov-tile " + (ok === true ? "ok" : ok === false ? "bad" : "off") },
@@ -852,6 +1116,7 @@ async function loadOverview() {
   try { d = await api("GET", "/api/overview"); } catch (e) { $("ov-time").textContent = e.message; return; }
   $("ov-time").textContent = "Checked " + new Date(d.checked_at * 1000).toLocaleTimeString();
   const m = d.mcp, r = d.runner, p = d.proxy;
+  if (d.areas) renderAreas(d.areas);
   const chat = p.ok ? p.ollama : null, img = p.ok ? p.image_ollama : null;
   const imgOff = !img || img.configured === false;
   const imgOk = img && !imgOff ? img.ok && img.model_installed : null;
@@ -920,15 +1185,39 @@ $("login-form").addEventListener("submit", (ev) => {
   start();
 });
 $("logout").addEventListener("click", logout);
-document.querySelectorAll("#nav .tab").forEach((b) => b.addEventListener("click", () => {
+// opens a section (menu, overview tiles); leaving the key editor with unsaved changes asks first
+function navigate(view, prepare) {
+  closeMenu();
   if (!$("view-edit").hidden && editorDirty() && !confirm("Discard the unsaved changes?")) return;
   state.editorBaseline = null;
-  show(b.dataset.view);
-  if (b.dataset.view === "overview") loadOverview();
-  if (b.dataset.view === "logs") { state.logOffset = 0; loadLogs(); }
-  if (b.dataset.view === "keys") loadKeys();
-  if (b.dataset.view === "servers") { $("server-test").hidden = true; loadServers(); }
-}));
+  if (prepare) prepare();
+  show(view);
+  if (view === "overview") loadOverview();
+  if (view === "logs") { state.logOffset = 0; loadLogs(); }
+  if (view === "sessions") loadSessions();
+  if (view === "keys") loadKeys();
+  if (view === "servers") { $("server-test").hidden = true; loadServers(); }
+}
+document.querySelectorAll("#nav .tab[data-view]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.view)));
+document.querySelector("h1").addEventListener("click", () => navigate("overview"));
+
+// burger menu: opens below the button; closed by a choice, Esc or a click elsewhere
+function closeMenu() {
+  if (!$("nav") || $("nav").hidden) return;
+  $("nav").hidden = true;
+  $("menu-btn").setAttribute("aria-expanded", "false");
+}
+$("menu-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const open = $("nav").hidden;
+  $("nav").hidden = !open;
+  $("menu-btn").setAttribute("aria-expanded", String(open));
+  if (open) ($("nav").querySelector(".tab.active") || $("nav").querySelector(".tab")).focus();
+});
+document.addEventListener("click", (e) => { if (!e.target.closest("#menu-wrap")) closeMenu(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("nav").hidden) { closeMenu(); $("menu-btn").focus(); }
+});
 $("ov-refresh").addEventListener("click", loadOverview);
 $("new-server").addEventListener("click", () => openServerEditor(null));
 $("server-form").addEventListener("submit", saveServer);
@@ -942,6 +1231,8 @@ initEditorLayout();
 $("edit-rotate").addEventListener("click", rotateKey);
 $("edit-delete").addEventListener("click", deleteKey);
 $("f-alltools").addEventListener("change", syncAllTools);
+$("f-allmodels").addEventListener("change", syncAllModels);
+$("f-modelnames").addEventListener("change", syncAllModels);
 $("f-runcode").addEventListener("change", syncGrants);
 $("f-skills-mode").addEventListener("change", () => {
   state.skillNames = [...new Set((state.skillNames || []).concat(lines($("f-skills-names").value)))];
@@ -953,10 +1244,25 @@ $("dir-new-name").addEventListener("keydown", (ev) => { if (ev.key === "Enter") 
 $("dir-up").addEventListener("click", () => loadDirs(state.dirPath.split("/").slice(0, -1).join("/")));
 $("dir-choose").addEventListener("click", () => { $("f-subdir").value = state.dirPath; $("dir-picker").hidden = true; checkSubdir(); });
 $("f-subdir").addEventListener("input", checkSubdirSoon);
+for (const id of ["f-fm-directory", "f-fm-session"]) {
+  $(id).addEventListener("change", () => { $("f-fm-hint").hidden = collectFileModes().length > 0; syncSessionTtl(); });
+}
 $("secret-copy").addEventListener("click", () => navigator.clipboard.writeText($("secret-value").textContent));
 $("secret-close").addEventListener("click", () => { $("secret-box").hidden = true; $("secret-value").textContent = ""; });
 $("log-filter").addEventListener("submit", (ev) => { ev.preventDefault(); state.logOffset = 0; loadLogs(); });
 $("l-refresh").addEventListener("click", loadLogs);
+$("sess-filter").addEventListener("submit", (ev) => { ev.preventDefault(); loadSessions(); });
+$("sess-refresh").addEventListener("click", loadSessions);
+$("sd-back").addEventListener("click", () => { show("sessions"); loadSessions(); });
+$("sd-ttl-save").addEventListener("click", setSessionExpiry);
+$("sd-delete").addEventListener("click", () => deleteSession(state.session.id, true));
+$("sd-logs").addEventListener("click", () => {
+  state.logSession = state.session.id;
+  $("l-key").value = "";
+  state.logOffset = 0;
+  show("logs");
+  loadLogs();
+});
 $("l-prev").addEventListener("click", () => { state.logOffset = Math.max(0, state.logOffset - state.logLimit); loadLogs(); });
 $("l-next").addEventListener("click", () => { state.logOffset += state.logLimit; loadLogs(); });
 
