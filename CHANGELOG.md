@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.5 — 2026-12-21
+
+- “Load earlier session”: the search field now also searches the conversations (questions, answers, errors) via the MCP server; hits show highlighted snippets
+- Session list: sans-serif title with a capital first letter; the second row is smaller, single-line (`del: 14d` = days until deletion) with the full text (app, date, messages, deletion) as tooltip
+
 ## v0.2.4 — 2026-12-21
 
 - The chat checks every 30 s whether the Claude and Ollama proxies are reachable; models of an unreachable backend are greyed out in the model menu
