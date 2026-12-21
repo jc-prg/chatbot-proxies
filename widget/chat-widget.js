@@ -48,7 +48,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
-      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
+      exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: heute', sessionsFull: '{n} Nachrichten', sessionsFullDel: 'gelöscht in {n} Tagen', sessionsFullDelToday: 'wird heute gelöscht', sessionsWhere: { prompt: 'Frage', answer: 'Antwort', error: 'Fehler', id: 'ID' }, sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
@@ -90,7 +90,7 @@
       statusFailedHint: 'Log: `docker compose logs --tail 50 chatbot`',
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
-      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
+      exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: today', sessionsFull: '{n} messages', sessionsFullDel: 'deleted in {n} days', sessionsFullDelToday: 'deleted today', sessionsWhere: { prompt: 'Question', answer: 'Answer', error: 'Error', id: 'ID' }, sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
@@ -1914,6 +1914,32 @@
     // Liste früherer Sessions (statt des Verlaufs im Chatbereich); null = normaler Chat
     let sessionList = null;
     let sessionQuery = '';
+    let sessionHits = null;      // Ergebnis der Volltextsuche (Server) für sessionHitsQuery; null = noch keins
+    let sessionHitsQuery = '';
+    let sessionSearchTimer = null;
+    function sessionSearchReset() { clearTimeout(sessionSearchTimer); sessionHits = null; sessionHitsQuery = ''; }
+    // Volltextsuche im Session-Archiv (Titel + Gespräch) über den Dienst; bei Fehler bleibt der Titelfilter
+    async function runSessionSearch(q) {
+      try {
+        const res = await fetch(API + 'chat/sessions?q=' + encodeURIComponent(q), { cache: 'no-store' });
+        if (!res.ok || sessionQuery.trim() !== q || !sessionList) return;
+        const d = await res.json();
+        const cur = new Map(sessionList.map(x => [x.id, x.current]));
+        sessionHits = (Array.isArray(d.sessions) ? d.sessions : []).filter(x => x && x.id)
+          .map(x => ({ ...x, current: !!cur.get(x.id) }));
+        sessionHitsQuery = q;
+        const rowsEl = document.querySelector('#cv-chat-panel .cv-sess-rows');
+        if (rowsEl && rowsEl._fill) rowsEl._fill();
+      } catch (_) { /* Titelfilter bleibt */ }
+    }
+    function markText(el, text, words) {
+      const re = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+      text.split(re).forEach((part, i) => {
+        if (!part) return;
+        if (i % 2) { const m = document.createElement('mark'); m.textContent = part; el.appendChild(m); }
+        else el.appendChild(document.createTextNode(part));
+      });
+    }
     function renderSessions() {
       const hadFocus = document.activeElement && document.activeElement.id === 'cv-sess-search';
       messagesEl.innerHTML = '';
@@ -1921,7 +1947,7 @@
       back.type = 'button';
       back.className = 'cv-sess-back';
       back.textContent = t('sessionsBack');
-      back.addEventListener('click', () => { sessionList = null; sessionQuery = ''; renderChat(); });
+      back.addEventListener('click', () => { sessionList = null; sessionQuery = ''; sessionSearchReset(); renderChat(); });
       // back link, title and search stay pinned at the top while the list scrolls
       const top = document.createElement('div');
       top.className = 'cv-sess-top';
@@ -1951,7 +1977,18 @@
       const rows = document.createElement('div');
       rows.className = 'cv-sess-rows';
       messagesEl.appendChild(rows);
-      search.addEventListener('input', () => { sessionQuery = search.value; fillRows(); });
+      rows._fill = fillRows;
+      search.addEventListener('input', () => {
+        sessionQuery = search.value;
+        clearTimeout(sessionSearchTimer);
+        const q = sessionQuery.trim();
+        if (!q) sessionSearchReset();
+        else sessionSearchTimer = setTimeout(() => runSessionSearch(q), 350);
+        fillRows();
+      });
+      search.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && sessionQuery.trim()) { clearTimeout(sessionSearchTimer); runSessionSearch(sessionQuery.trim()); }
+      });
       fillRows();
       if (hadFocus) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
       messagesEl.scrollTop = 0;
@@ -1959,7 +1996,8 @@
       function fillRows() {
       rows.innerHTML = '';
       const words = sessionQuery.toLowerCase().split(/\s+/).filter(Boolean);
-      const shown = sessionList.filter(s => {
+      const serverHits = words.length && sessionHits && sessionHitsQuery === sessionQuery.trim();
+      const shown = serverHits ? sessionHits : sessionList.filter(s => {
         if (!words.length) return true;
         const when = s.last_used_at || s.created_at;
         const hay = [s.title, s.id, when ? new Date(when * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }) : ''].join(' ').toLowerCase();
@@ -1985,13 +2023,34 @@
         b.title = full || title;
         const ti = document.createElement('span');
         ti.className = 'cv-sess-title';
-        ti.textContent = title;
+        ti.textContent = title.charAt(0).toUpperCase() + title.slice(1);
         const me = document.createElement('span');
         me.className = 'cv-sess-meta';
         const when = s.last_used_at || s.created_at;
         me.textContent = [prefix, when ? new Date(when * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }) : '',
-          s.turns != null ? t('sessionsTurns', { n: s.turns }) : ''].filter(Boolean).join(' · ');
+          s.turns != null ? t('sessionsTurns', { n: s.turns }) : '',
+          s.expires_at ? (days => days > 0 ? t('sessionsExpires', { n: days }) : t('sessionsExpiresToday'))(Math.ceil((s.expires_at * 1000 - Date.now()) / 86400000)) : ''].filter(Boolean).join(' · ');
+        {
+          // Tooltip: „<App>: TT.MM.JJ, HH:MM - 5 Nachrichten - gelöscht in x Tagen“
+          const p2 = n => String(n).padStart(2, '0');
+          const d = when ? new Date(when * 1000) : null;
+          const ds = d ? `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${p2(d.getFullYear() % 100)}, ${p2(d.getHours())}:${p2(d.getMinutes())}` : '';
+          const days = s.expires_at ? Math.ceil((s.expires_at * 1000 - Date.now()) / 86400000) : null;
+          me.title = [(prefix ? prefix + ': ' : '') + ds,
+            s.turns != null ? t('sessionsFull', { n: s.turns }) : '',
+            days == null ? '' : days > 0 ? t('sessionsFullDel', { n: days }) : t('sessionsFullDelToday')]
+            .filter(Boolean).join(' - ');
+        }
         b.append(ti, me);
+        // Trefferstellen im Gespräch (nur bei Titel-/ID-Treffern steht der Treffer schon in der Zeile)
+        (Array.isArray(s.matches) ? s.matches : []).filter(x => x && x.where !== 'title' && x.snippet).slice(0, 2).forEach(x => {
+          const sn = document.createElement('span');
+          sn.className = 'cv-sess-snippet';
+          const lab = (t('sessionsWhere') || {})[x.where];
+          if (lab) { const l = document.createElement('b'); l.textContent = lab + ': '; sn.appendChild(l); }
+          markText(sn, String(x.snippet).slice(0, 300), words);
+          b.appendChild(sn);
+        });
         b.addEventListener('click', () => loadSession(s.id));
         const del = document.createElement('button');
         del.type = 'button';
@@ -2048,6 +2107,7 @@
         const res = await fetch(API + 'chat/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
         if (!res.ok) { appendMessage(messagesEl, 'error', t('sessionDeleteFailed', { status: res.status })); return; }
         sessionList = sessionList.filter(x => x.id !== id);
+        if (sessionHits) sessionHits = sessionHits.filter(x => x.id !== id);
         renderSessions();
         sync();   // war es die aktuelle Session, löst der Dienst den Ordner (Verlauf bleibt)
       } catch (_) {
@@ -2067,6 +2127,7 @@
     }
     byId('cv-chat-sessions-menu').addEventListener('click', async () => {
       sessionQuery = '';
+      sessionSearchReset();
       try {
         const res = await fetch(API + 'chat/sessions', { cache: 'no-store' });
         if (!res.ok) { sessionList = []; renderSessions(); appendMessage(messagesEl, 'error', t('sessionsFailed', { status: res.status })); return; }

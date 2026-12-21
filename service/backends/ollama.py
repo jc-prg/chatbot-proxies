@@ -356,7 +356,11 @@ def clean_location(raw) -> Optional[dict]:
 
 
 async def sessions_call(client_factory, url: str, method: str, session_id: Optional[str] = None,
-                        body: Optional[dict] = None) -> dict:
-    """Session-Archiv des MCP-Schlüssels über den Proxy: GET /sessions, PATCH|DELETE /sessions/<id>."""
+                        body: Optional[dict] = None, query: Optional[str] = None) -> dict:
+    """Session-Archiv des MCP-Schlüssels über den Proxy: GET /sessions[?q=], PATCH|DELETE /sessions/<id>.
+    `query` = Volltextsuche (Titel, Id, Prompts / Antworten); Treffer tragen `matches: [{where, turn, snippet}]`."""
     path = "/sessions" + (f"/{session_id}" if session_id else "")
-    return await _call(client_factory, url, method, path, 20, **({"json": body} if body is not None else {}))
+    kw: dict = {"json": body} if body is not None else {}
+    if query:
+        kw["params"] = {"q": query}
+    return await _call(client_factory, url, method, path, 30 if query else 20, **kw)

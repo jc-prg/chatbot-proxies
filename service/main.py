@@ -1847,19 +1847,21 @@ class SessionPatch(BaseModel):
     title: Optional[str] = None
 
 
-async def _sessions(method: str, session_id: Optional[str] = None, body: Optional[dict] = None):
+async def _sessions(method: str, session_id: Optional[str] = None, body: Optional[dict] = None,
+                    query: Optional[str] = None):
     try:
-        return await ollama_backend.sessions_call(_ollama_client, _ollama_url(), method, session_id, body)
+        return await ollama_backend.sessions_call(_ollama_client, _ollama_url(), method, session_id, body, query)
     except ollama_backend.OllamaError as e:
         raise HTTPException(status_code=404 if e.status == 404 else 502, detail=_ollama_error_text(e, 20))
 
 
 @app.get("/api/chat/sessions")
-async def list_sessions(x_api_key: Optional[str] = Header(default=None)):
-    """Session-Ordner des Ollama-Schlüssels (Archiv für die Einstellungsseite); `current` = Ordner des Gesprächs."""
+async def list_sessions(q: str = "", x_api_key: Optional[str] = Header(default=None)):
+    """Session-Ordner des Ollama-Schlüssels (Archiv für die Einstellungsseite); `current` = Ordner des Gesprächs.
+    `?q=` durchsucht Titel und Gespräche (Suche im MCP-Server), Treffer mit `matches` (Snippets)."""
     _check_auth(x_api_key)
     _sessions_ready()
-    data = await _sessions("GET")
+    data = await _sessions("GET", query=" ".join(q.split())[:200] or None)
     return {**(data if isinstance(data, dict) else {"sessions": data}),
             "current": (chat_state["ollama_session"] or {}).get("id")}
 

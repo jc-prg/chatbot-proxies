@@ -918,8 +918,11 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 .cv-sess-del { flex-shrink: 0; width: 32px; border: none; background: none; color: inherit; opacity: .55; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .cv-sess-del:hover, .cv-sess-del:focus-visible { opacity: 1; color: #c0392b; }
 .cv-sess-del svg { width: 15px; height: 15px; }
-.cv-sess-title { font-size: calc(13px * var(--cv-chat-fs, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cv-sess-meta { font-size: calc(11px * var(--cv-chat-fs, 1)); opacity: .65; }
+.cv-sess-title { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: calc(13px * var(--cv-chat-fs, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-sess-meta { font-size: calc(10px * var(--cv-chat-fs, 1)); opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-sess-snippet { display: block; font-size: calc(11px * var(--cv-chat-fs, 1)); opacity: .8; margin-top: 2px; overflow-wrap: anywhere; }
+.cv-sess-snippet b { font-weight: 600; }
+.cv-sess-snippet mark { background: rgba(250, 204, 21, .45); color: inherit; border-radius: 2px; padding: 0 1px; }
 
 /* Bestätigung im Panel (liegt über dem Chat, auch im Vollbild) */
 .cv-confirm-overlay { position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }

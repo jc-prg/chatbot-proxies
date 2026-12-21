@@ -384,12 +384,14 @@ def test_sessions_api(svc, monkeypatch):
     calls = []
 
     def handler(r):
-        calls.append((r.method, r.url.path, r.content))
+        calls.append((r.method, r.url.path, r.content, r.url.query.decode()))
         return httpx.Response(200, json={"sessions": [{"id": sid}]} if r.method == "GET" else {"ok": True})
     mock(svc, monkeypatch, handler)
     svc.chat_state["ollama_session"] = {"id": sid}
     c = TestClient(svc.app)
     assert c.get("/api/chat/sessions").json()["current"] == sid
+    assert c.get("/api/chat/sessions", params={"q": "  Wetter  heute "}).status_code == 200
+    assert calls[-1][3] == "q=Wetter%20heute"
     assert c.patch(f"/api/chat/sessions/{sid}", json={"ttl_days": 14}).status_code == 200
     assert json.loads(calls[-1][2]) == {"ttl_days": 14}
     assert c.patch("/api/chat/sessions/not-an-id", json={"ttl_days": 1}).status_code == 400
