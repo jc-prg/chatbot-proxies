@@ -203,8 +203,8 @@ body.cv-chat-left #cv-chat-resize-handle::after {
 .cv-chat-hactions > .cv-mi:hover, .cv-chat-hactions > .cv-mi:focus-visible { background: var(--chat-assistant-bg); color: var(--chat-primary); outline: none; }
 .cv-chat-hactions > .cv-mi svg { width: 16px; height: 16px; flex-shrink: 0; }
 .cv-chat-hactions > .cv-mi::after { content: attr(title); }
-/* Version after the label, gray (order: behind icon + label; the negative margin cancels most of the flex gap) */
-.cv-chat-hactions > .cv-mi[data-ver]::before { content: '(' attr(data-ver) ')'; order: 1; margin-left: -6px; color: var(--chat-muted, #888); opacity: 0.8; font-size: 12px; }
+/* Version after the label, gray (order: behind icon + label, nudged down 1px so its baseline meets the label's; the negative margin cancels most of the flex gap) */
+.cv-chat-hactions > .cv-mi[data-ver]::before { content: '(' attr(data-ver) ')'; order: 1; margin-left: -6px; color: var(--chat-muted, #888); opacity: 0.8; font-size: 10px; position: relative; top: 1px; }
 .cv-chat-hactions > .cv-mi[hidden], .cv-chat-hactions > [hidden] { display: none; }
 .cv-chat-hactions > .cv-mi.active { color: var(--chat-primary); }
 .cv-mi-sep { width: 100%; height: 0; margin: 4px 0; border: none; border-top: 1px solid var(--chat-border); }
