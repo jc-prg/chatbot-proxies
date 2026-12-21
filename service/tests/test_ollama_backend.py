@@ -62,8 +62,24 @@ def test_loggable_hides_keys(svc):
     assert "secret" not in shown and "location" not in shown and "mcp_key" not in shown
 
 
+def claude_diag(svc, monkeypatch, ok):
+    async def fake(proxy, fresh=False):
+        return {"ok": ok, "message": "" if ok else "Claude-Proxy nicht erreichbar.", "hint": "", "checks": []}
+    monkeypatch.setattr(svc, "_diagnose_claude", fake)
+    svc._claude_diag.update(t=0.0, res=None)
+
+
+def test_models_claude_down_only_ollama(svc, monkeypatch):
+    mock(svc, monkeypatch, lambda r: httpx.Response(200, json=MODELS))
+    claude_diag(svc, monkeypatch, False)
+    d = TestClient(svc.app).get("/api/chat/models").json()
+    assert [m["id"] for m in d["models"]] == ["ollama:qwen:35b"]
+    assert d["claude_error"] and d["ollama_error"] is None
+
+
 def test_models_filters_tools_and_choose(svc, monkeypatch):
     mock(svc, monkeypatch, lambda r: httpx.Response(200, json=MODELS))
+    claude_diag(svc, monkeypatch, True)
     c = TestClient(svc.app)
     ids = [m["id"] for m in c.get("/api/chat/models").json()["models"]]
     assert ids == ["opus", "sonnet", "ollama:qwen:35b"]

@@ -35,10 +35,10 @@
       modelActive: '<b>{label}</b> ist aktiv – empfohlenes Modell für diesen Schritt.',
       modelRecommend: '<b>Modellwechsel empfohlen:</b> Für diesen Schritt {label} verwenden.',
       modelSwitchBtn: 'Zu {label} wechseln', tipTime: 'Zeit', tipTokens: 'Tokens',
-      thinking: 'Claude denkt…', thinkingOllama: 'Ollama denkt…', slow: 'Das dauert länger als üblich…', cancel: 'Abbrechen',
+      thinking: 'Claude denkt…', thinkingOllama: 'Ollama denkt…', slow: 'Das dauert länger als üblich…', cancel: 'Abbrechen', ok: 'OK',
       infoNew: '(neu)', usageHead: 'Tokenverbrauch der Session ({calls} Nachrichten, {api} Modell-Durchläufe):',
       usageIn: 'Input neu:      ', usageCw: 'Cache schreiben: ', usageCr: 'Cache lesen:    ', usageOut: 'Output:         ',
-      usageTotal: 'Gesamt:         ', usageCost: 'Kosten (Listenpreis)', usageNone: 'Tokenverbrauch: noch keine Antwort in dieser Session',
+      usageTotal: 'Gesamt:         ', usageCost: 'Kosten (Listenpreis)', usageNone: 'Tokenverbrauch: noch keine Antwort in dieser Session', ctxHead: 'Kontext, der mit der nächsten Nachricht gesendet wird:', ctxNone: '(keiner)', ctxArea: 'Ansicht: ', ctxBoard: 'Board: ', ctxRecord: 'Datensatz: ', ctxTabs: 'Reiter: ', ctxNote: 'Notiz: ', ctxUrl: 'URL: ',
       offlineDefault: 'Der Chat-Bot ist aktuell nicht erreichbar.', offlineHead: 'Chat-Bot nicht erreichbar: ',
       details: 'Details: {path}', settingsPath: 'Einstellungen › Chat-Bot',
       containerDown: 'Der Chatbot-Dienst (Container) läuft nicht.',
@@ -55,7 +55,7 @@
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
       retry: 'Erneut', proceed: 'Fortsetzen', proceedPrompt: 'Bitte fahre fort.',
-      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama: {error}',
+      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama nicht verfügbar: {error}', modelClaudeError: 'Claude nicht verfügbar: {error}',
       backendSwitchConfirm: 'Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch. Fortfahren?',
       sessionEnded: ' · Session beendet', sessionEndedMsg: 'Session beendet — nächste Nachricht startet ein neues Gespräch.',
       sessionClosing: 'Session wird in {t} geschlossen',
@@ -77,10 +77,10 @@
       modelActive: '<b>{label}</b> is active – the recommended model for this step.',
       modelRecommend: '<b>Model change recommended:</b> use {label} for this step.',
       modelSwitchBtn: 'Switch to {label}', tipTime: 'Time', tipTokens: 'Tokens',
-      thinking: 'Claude is thinking…', thinkingOllama: 'Ollama is thinking…', slow: 'This is taking longer than usual…', cancel: 'Cancel',
+      thinking: 'Claude is thinking…', thinkingOllama: 'Ollama is thinking…', slow: 'This is taking longer than usual…', cancel: 'Cancel', ok: 'OK',
       infoNew: '(new)', usageHead: 'Token usage of this session ({calls} messages, {api} model turns):',
       usageIn: 'Input new:   ', usageCw: 'Cache write: ', usageCr: 'Cache read:  ', usageOut: 'Output:      ',
-      usageTotal: 'Total:       ', usageCost: 'Cost (list price)', usageNone: 'Token usage: no answer in this session yet',
+      usageTotal: 'Total:       ', usageCost: 'Cost (list price)', usageNone: 'Token usage: no answer in this session yet', ctxHead: 'Context sent with the next message:', ctxNone: '(none)', ctxArea: 'View: ', ctxBoard: 'Board: ', ctxRecord: 'Record: ', ctxTabs: 'Tabs: ', ctxNote: 'Note: ', ctxUrl: 'URL: ',
       offlineDefault: 'The chat bot is not reachable right now.', offlineHead: 'Chat bot not reachable: ',
       details: 'Details: {path}', settingsPath: 'Settings › Chat bot',
       containerDown: 'The chat bot service (container) is not running.',
@@ -97,7 +97,7 @@
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
       retry: 'Retry', proceed: 'Continue', proceedPrompt: 'Please continue.',
-      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama: {error}',
+      modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama unavailable: {error}', modelClaudeError: 'Claude unavailable: {error}',
       backendSwitchConfirm: 'Switching between Claude and Ollama starts a new conversation. Continue?',
       sessionEnded: ' · session ended', sessionEndedMsg: 'Session ended — the next message starts a new conversation.',
       sessionClosing: 'Session closes in {t}',
@@ -1042,6 +1042,21 @@
       } else {
         lines.push('', t('usageNone'));
       }
+      // The view context that goes with the next message (the service turns it into the [View: …] line)
+      try {
+        const c = currentViewContext();
+        const flat = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+        const ctxl = [];
+        if (c && typeof c === 'object') {
+          if (c.area || c.view) ctxl.push(t('ctxArea') + flat(c.area || c.view) + (c.area && c.view ? ' (' + flat(c.view) + ')' : ''));
+          if (c.board) ctxl.push(t('ctxBoard') + flat(c.board));
+          if (c.record && c.record.id) ctxl.push(t('ctxRecord') + [c.record.type, c.record.id, c.record.title && '„' + flat(c.record.title) + '“'].filter(Boolean).map(flat).join(' '));
+          if (Array.isArray(c.tabs) && c.tabs.length) ctxl.push(t('ctxTabs') + c.tabs.slice(0, 3).map(flat).join(' › '));
+          if (c.note) ctxl.push(t('ctxNote') + flat(c.note).slice(0, 200));
+          if (c.url) ctxl.push(t('ctxUrl') + flat(c.url));
+        }
+        lines.push('', t('ctxHead'), ...(ctxl.length ? ctxl.map(l => '  ' + l) : ['  ' + t('ctxNone')]));
+      } catch (_) { /* no context available */ }
       infoLines = lines.join('\n');
       infoText.textContent = infoLines;
           }
@@ -1190,12 +1205,13 @@
           if (!data) return;
           modelList = data.ollama ? data.models : null;
           modelOllamaError = data.ollama_error || '';
+          modelClaudeError = data.claude_error || '';
           if (data.current) { currentModel = data.current; refreshModelLabel(); }
           updateModelHints();
         })
         .catch(() => {});
     }
-    let modelOllamaError = '';
+    let modelOllamaError = '', modelClaudeError = '';
     let thinkOn = true;
     let thinkOk = true;
     let prefsRestored = false;
@@ -1239,12 +1255,19 @@
 
     function toggleModelMenu() {
       if (panel.querySelector('#cv-chat-model-menu')) { closeModelMenu(); return; }
+      loadModels().then(() => {   // refresh availability (service caches ≤ 30 s); redraw if the menu is still wanted
+        if (panel.querySelector('#cv-chat-model-menu')) { closeModelMenu(); buildModelMenu(); }
+      });
+      buildModelMenu();
+    }
+    function buildModelMenu() {
       const menu = document.createElement('div');
       menu.id = 'cv-chat-model-menu';
       menu.setAttribute('role', 'listbox');
       const add = (backend, title) => {
         const items = modelList.filter(m => m.backend === backend);
-        if (!items.length && !(backend === 'ollama' && modelOllamaError)) return;
+        const err = backend === 'ollama' ? modelOllamaError : modelClaudeError;
+        if (!items.length && !err) return;
         const h = document.createElement('div');
         h.className = 'cv-model-group';
         h.textContent = title;
@@ -1259,10 +1282,10 @@
           b.addEventListener('click', ev => { ev.stopPropagation(); closeModelMenu(); chooseModel(m.id); });
           menu.appendChild(b);
         });
-        if (backend === 'ollama' && modelOllamaError) {
+        if (err) {
           const er = document.createElement('div');
           er.className = 'cv-model-error';
-          er.textContent = t('modelOllamaError', { error: modelOllamaError });
+          er.textContent = t(backend === 'ollama' ? 'modelOllamaError' : 'modelClaudeError', { error: err });
           menu.appendChild(er);
         }
       };
@@ -1321,8 +1344,7 @@
     async function chooseModel(id) {
       if (id === currentModel) return;
       if (backendOf(id) !== backendOf(currentModel) && history.length) {
-        const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
-        if (!await ask(t('backendSwitchConfirm'))) return;
+                if (!await askConfirm(t('backendSwitchConfirm'))) return;
         try {
           const res = await fetch(API + 'chat/reset', { method: 'POST' });
           if (res.ok) applyState(await res.json(), true);
@@ -1733,9 +1755,11 @@
       const icons = !panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact');
       if (icons === placedMode) return;
       placedMode = icons;
+      // (cv-icons keeps its meaning: floating window with the full icon set)
       const sep = panel.querySelector('.cv-mi-sep');
       const order = ['cv-chat-clear', 'cv-chat-info', 'cv-chat-info-text', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-hside', 'cv-chat-export', 'cv-chat-sessions-menu', 'cv-chat-log-menu'];
-      const inIcons = new Set(icons ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export'] : []);
+      // font size + dock / detach are always header icons; New / export only in the floating window
+      const inIcons = new Set(icons ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export'] : ['cv-chat-fs', 'cv-chat-dock']);
       order.forEach(id => (inIcons.has(id) ? hIcons : hMenu).insertBefore(byId(id), inIcons.has(id) ? null : sep));
       panel.classList.toggle('cv-icons', icons);
     }
@@ -1746,12 +1770,13 @@
     const burgerBtn = panel.querySelector('#cv-chat-burger');
     function setBurger(open) {
       panel.classList.toggle('cv-burger-open', open);
+      if (open) updateInfoTitle();   // the context shown there follows the app's current view
       burgerBtn.setAttribute('aria-expanded', String(open));
     }
     burgerBtn.addEventListener('click', e => { e.stopPropagation(); setBurger(!panel.classList.contains('cv-burger-open')); });
     // an action closes the menu (the info entry only shows its text); a tap elsewhere as well
     panel.querySelector('.cv-chat-hactions').addEventListener('click', e => {
-      if (e.target.closest('#cv-chat-info')) { infoText.hidden = !infoText.hidden; return; }   // only shows its text
+      if (e.target.closest('#cv-chat-info')) { updateInfoTitle(); infoText.hidden = !infoText.hidden; return; }   // only shows its text
       if (e.target.closest('button, a')) setBurger(false);
     });
     // Chatbot settings: link of the host (settingsUrl, string or function), else the app's start page
@@ -1920,8 +1945,17 @@
         no.focus();
       });
     }
+    // Docked (column) or compact (full screen / phone): dialog inside the panel, over the chat itself.
+    // Otherwise (floating overlay): the host's dialog in the middle of the window.
+    function askConfirm(msg, okLabel) {
+      if (panel.classList.contains('cv-docked') || panel.classList.contains('cv-compact')) {
+        return panelConfirm(msg, okLabel || t('ok'), t('cancel'));
+      }
+      const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
+      return ask(msg);
+    }
     async function deleteSession(id, title) {
-      if (!await panelConfirm(t('sessionDeleteConfirm', { title }), t('sessionDeleteOk'), t('cancel'))) return;
+      if (!await askConfirm(t('sessionDeleteConfirm', { title }), t('sessionDeleteOk'))) return;
       try {
         const res = await fetch(API + 'chat/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
         if (!res.ok) { appendMessage(messagesEl, 'error', t('sessionDeleteFailed', { status: res.status })); return; }
@@ -2008,7 +2042,7 @@
       }
       renderChat();
       exportBtn.hidden = !history.length;
-      byId('cv-chat-sessions-menu').hidden = !(d.features && d.features.backend === 'ollama');
+      byId('cv-chat-sessions-menu').hidden = !(d.features && (d.features.ollama || d.features.backend === 'ollama'));
       updateInfoTitle();
       refreshBusy();
       tickTimeout();
@@ -2162,8 +2196,7 @@
     // ESC → laufende Anfrage abbrechen (mit Bestätigung)
     async function askCancel() {
       if (!panel.classList.contains('open') || !pending) return;
-      const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
-      if (!await ask(t('confirmCancel'))) return;
+            if (!await askConfirm(t('confirmCancel'))) return;
       cancelRequest();
     }
     document.addEventListener('keydown', e => { if (e.key === 'Escape') askCancel(); });

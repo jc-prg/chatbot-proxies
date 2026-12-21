@@ -1259,13 +1259,24 @@ async def set_think(req: ThinkRequest):
     return {"think": think_enabled}
 
 
+_claude_diag: dict = {"t": 0.0, "res": None}   # letzte Claude-Diagnose für /api/chat/models
+
+
 @app.get("/api/chat/models")
 async def get_models(fresh: bool = False):
     """Alle wählbaren Modelle: Claude immer, Ollama nur wenn aktiv und erreichbar (sonst `ollama_error`)."""
     await _ensure_model()
-    models = [{"id": m, "backend": "claude", "label": m, "tools": True, "vision": True} for m in sorted(ALLOWED_MODELS)] \
-        if config.get("claude_enabled", True) else []
-    out = {"current": active_model, "models": models, "ollama": _ollama_active(), "ollama_error": None}
+    out = {"current": active_model, "models": [], "ollama": _ollama_active(), "ollama_error": None, "claude_error": None}
+    claude_on = config.get("claude_enabled", True)
+    if claude_on and _ollama_active():   # nur dann ist ein Ausfall von Claude kein Totalausfall
+        now = time.time()
+        if fresh or not _claude_diag["res"] or now - _claude_diag["t"] > 30:
+            _claude_diag.update(t=now, res=await _diagnose_claude(config["proxy"], fresh))
+        if _claude_diag["res"]["ok"] is False:
+            out["claude_error"] = _claude_diag["res"].get("message") or _t("proxy_unreachable")
+    models = out["models"]
+    if claude_on and not out["claude_error"]:
+        models.extend({"id": m, "backend": "claude", "label": m, "tools": True, "vision": True} for m in sorted(ALLOWED_MODELS))
     if _ollama_active():
         try:
             for m in await _ollama_models(fresh):
@@ -1512,8 +1523,20 @@ async def _diagnose(proxy: str, fresh: bool = False, ollama_url: Optional[str] =
     if url is None:
         return result
     extra = await _check_ollama(url, fresh)
-    result["checks"].extend(extra)
     bad = next((c for c in extra if c["ok"] is False), None)
+    both = ollama_url is None and not proxy_test and config.get("claude_enabled", True)
+    if both:   # beide Backends aktiv: fällt nur eines aus, bleibt der Chat benutzbar (der Ausfall wird als Hinweis gemeldet)
+        claude_ok = result["ok"]
+        ollama_ok = bad is None
+        result["backends"] = {"claude": claude_ok, "ollama": ollama_ok}
+        if claude_ok != ollama_ok:
+            result["degraded"] = {"backend": "claude" if not claude_ok else "ollama",
+                                  "message": result.get("message") if not claude_ok else _t("ollama_failed"),
+                                  "hint": result.get("hint", "") if not claude_ok else bad.get("hint", "")}
+            result.update(ok=True, message="", hint="")
+            result["checks"].extend(extra)
+            return result
+    result["checks"].extend(extra)
     if bad and result["ok"]:
         result.update(ok=False, message=_t("ollama_failed"), hint=bad.get("hint", ""))
     return result
