@@ -24,6 +24,7 @@ LEGACY = {".doc": "Word 97-2003 (.doc)", ".ppt": "PowerPoint 97-2003 (.ppt)", ".
 MAX_DOCUMENT_BYTES = 50_000_000  # largest document file that is opened
 MAX_UNPACKED = 300_000_000     # sum of the uncompressed sizes of a zip based document (zip bomb guard)
 MAX_XML = 100_000_000          # largest XML part read
+_CID = re.compile(r"\(cid:\d+\)")   # pdfminer's marker for glyphs without a Unicode mapping
 MAX_REPEAT = 256               # cap for repeated spreadsheet columns / rows
 
 
@@ -51,23 +52,36 @@ def _heading(level: int, text: str) -> str:
 # ---------------------------------------------------------------------------- PDF
 
 def _pdf(path: Path) -> Iterator[str]:
-    from pypdf import PdfReader
-    reader = PdfReader(str(path))
-    if reader.is_encrypted:
+    from io import StringIO
+
+    from pdfminer.layout import LAParams
+    from pdfminer.pdfdocument import PDFDocument, PDFPasswordIncorrect, PDFTextExtractionNotAllowed
+    from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.pdfparser import PDFParser
+    from pdfminer.converter import TextConverter
+
+    with open(path, "rb") as f:
         try:
-            ok = reader.decrypt("")
-        except Exception:  # noqa: BLE001
-            ok = 0
-        if not ok:
+            doc = PDFDocument(PDFParser(f))
+        except PDFPasswordIncorrect:
             raise ToolError("the PDF is password protected")
-    for i, page in enumerate(reader.pages, 1):
+        rsrc = PDFResourceManager()
         try:
-            text = (page.extract_text() or "").strip()
-        except Exception:  # noqa: BLE001
-            text = ""
-            yield f"## Page {i}\n\n_(text of this page could not be extracted)_"
-            continue
-        yield f"## Page {i}\n\n{text}" if text else f"## Page {i}\n\n_(no text on this page)_"
+            for i, page in enumerate(PDFPage.create_pages(doc), 1):
+                out = StringIO()
+                dev = TextConverter(rsrc, out, laparams=LAParams())
+                try:
+                    PDFPageInterpreter(rsrc, dev).process_page(page)
+                    text = _CID.sub("\ufffd", out.getvalue()).strip()
+                except Exception:  # noqa: BLE001
+                    yield f"## Page {i}\n\n_(text of this page could not be extracted)_"
+                    continue
+                finally:
+                    dev.close()
+                yield f"## Page {i}\n\n{text}" if text else f"## Page {i}\n\n_(no text on this page)_"
+        except PDFTextExtractionNotAllowed:
+            raise ToolError("the PDF does not allow text extraction")
 
 
 # ---------------------------------------------------------------------------- zip based documents
@@ -346,6 +360,8 @@ def read_document(kc: KeyContext, res: Resolver, path: str, offset: int = 0, max
            "truncated": truncated}
     if truncated:
         out["next_offset"] = offset + len(window)
+    if "\ufffd" in window:
+        out["note"] = "some characters could not be decoded and are shown as \ufffd (broken font mapping in the file)"
     if not text.strip():
         out["note"] = "no text found; the document may consist of scanned images"
     out["markdown"] = window

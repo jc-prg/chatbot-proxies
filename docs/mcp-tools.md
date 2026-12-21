@@ -27,7 +27,7 @@ reports "not found").
 ### `read_document`
 
 Converts office documents to Markdown so a model can read them (`server/app/tools_docs.py`). Only structure that
-helps reading is kept: PDF → `## Page N` sections (text layer only, no OCR: scanned PDFs return a `note`);
+helps reading is kept: PDF (pdfminer.six) → `## Page N` sections (text layer only, no OCR: scanned PDFs return a `note`; glyphs the file does not map to Unicode, e.g. some ligatures, appear as `�` with a `note`);
 Word/ODT → headings, paragraphs, lists, tables; PowerPoint/ODP → `## Slide N: title`, body text, tables, speaker
 notes as `>` quotes; ODS → one pipe table per sheet (empty cells/rows dropped). Images, layout and inline
 formatting are omitted. Legacy `.doc`/`.ppt`/`.xls`/`.rtf` and `.xlsx` are refused with a hint. Encrypted PDFs
