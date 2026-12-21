@@ -2,6 +2,15 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.6 — 2026-12-21
+
+- Ollama power switch (webhooks): when Ollama is off, the chat error offers a “Switch on” button and the model menu “Start Ollama”; the switch is never turned on automatically
+- Heartbeats keep the host on while an Ollama model is in use (also sent immediately with each message); with an Ollama model the header shows the keepalive countdown next to the model name
+- The “New” icon is also in the header when the chat is docked
+- After starting Ollama, the open model menu replaces the “unavailable” message with the models
+- Kanban prompt: `{{available_tools}}` lists only the tools the access key really allows (mail, calendar included)
+- Burger menu shows the chat bot version in gray after the settings entry; session list shows a loading animation
+
 ## v0.2.5 — 2026-12-21
 
 - “Load earlier session”: the search field now also searches the conversations (questions, answers, errors) via the MCP server; hits show highlighted snippets
