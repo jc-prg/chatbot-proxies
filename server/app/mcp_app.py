@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import sessions, tools_exec, tools_fs, tools_skills, tools_web, upstream
+from . import __version__, sessions, tools_exec, tools_fs, tools_skills, tools_web, upstream
 from .catalog import BY_NAME
 from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
@@ -121,7 +121,7 @@ class McpService:
     def __init__(self, settings: Settings, db: Database):
         self.settings = settings
         self.db = db
-        self.server: Server = Server("mcp-workspace", instructions=SERVER_INSTRUCTIONS)
+        self.server: Server = Server("mcp-workspace", version=__version__, instructions=SERVER_INSTRUCTIONS)
         self.server.list_tools()(self._list_tools)
         self.server.call_tool(validate_input=False)(self._call_tool)
         self.manager = StreamableHTTPSessionManager(app=self.server, json_response=True, stateless=True)

@@ -5,6 +5,7 @@ import json
 
 from starlette.testclient import TestClient
 
+from app import __version__
 from app.jsonfix import extract_json, format_answer
 from app.main import build_app, build_system_prompt, current_date, split_unfinished
 from app.ollama import ProxyError
@@ -436,7 +437,7 @@ def test_busy(cfg, ollama):
 def test_models_and_health(client):
     data = client.get("/models", headers=H).json()
     assert data["models"][0]["id"] == "m1" and data["models"][0]["tools"] is True
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "version": __version__}
     h = client.get("/health", headers=H).json()
     assert h["mcp_key_configured"] is True
     assert h["timeout_range"] == [30, 900] and 30 <= h["default_timeout"] <= 900

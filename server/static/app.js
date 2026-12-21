@@ -84,17 +84,18 @@ async function loadKeys() {
   const body = $("keys-body");
   body.replaceChildren();
   if (!state.keys.length) {
-    body.append(el("tr", {}, el("td", { colspan: 9, class: "muted" }, "No keys yet. Create one with “New key”.")));
+    body.append(el("tr", {}, el("td", { colspan: 6, class: "muted" }, "No keys yet. Create one with “New key”.")));
   }
   for (const k of state.keys) {
     const expired = k.expires_at && k.expires_at * 1000 < Date.now();
     const status = !k.enabled ? el("span", { class: "badge off" }, "disabled")
       : expired ? el("span", { class: "badge off" }, "expired") : el("span", { class: "badge ok" }, "active");
     body.append(el("tr", {},
-      el("td", {}, el("strong", {}, k.name), k.description ? el("div", { class: "muted small" }, k.description) : null),
-      el("td", {}, el("code", {}, k.prefix + "…")),
-      el("td", {}, k.rights.mode === "read_write" ? "read & write" : "read-only"),
-      el("td", {}, k.rights.subdir ? el("code", {}, k.rights.subdir) : el("span", { class: "muted" }, "(all)"),
+      el("td", { class: "name" }, el("strong", {}, k.name), " ", el("code", { class: "muted small" }, k.prefix + "…"),
+        k.description ? el("div", { class: "muted small" }, k.description) : null),
+      el("td", {}, el("div", {}, k.rights.mode === "read_write" ? "read & write" : "read-only"),
+        el("div", { class: "small" }, el("span", { class: "muted" }, "Subdir: "),
+          k.rights.subdir ? el("code", {}, k.rights.subdir) : el("span", { class: "muted" }, "(all)")),
         fileModesNote(k.rights.file_modes, k.rights.session_ttl_days)),
       el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`,
         k.rights.skills ? el("div", { class: "muted small" },
@@ -106,10 +107,10 @@ async function loadKeys() {
         k.rights.run_code ? el("div", { class: "muted small" }, "+ code" + [
           k.rights.run_workspace ? "live workspace" : "", k.rights.run_local_network ? "local network" : "",
           k.rights.run_internet ? "internet" : ""].filter(Boolean).map((g) => " · " + g).join("")) : null),
-      el("td", {}, status, k.expires_at ? el("div", { class: "muted small" }, "until " + fmtTime(k.expires_at)) : null),
-      el("td", {}, fmtTime(k.last_used_at)),
-      el("td", {}, `${k.calls_24h} / `, el("span", { class: k.failures_24h ? "error" : "" }, k.failures_24h)),
-      el("td", {},
+      el("td", {}, status, k.expires_at ? el("div", { class: "muted small" }, "until " + fmtTime(k.expires_at)) : null,
+        el("div", { class: "muted small" }, k.last_used_at ? "used " + fmtTime(k.last_used_at) : "never used")),
+      el("td", { class: "num" }, `${k.calls_24h} / `, el("span", { class: k.failures_24h ? "error" : "" }, k.failures_24h)),
+      el("td", { class: "actions" },
         el("button", { onclick: () => openEditor(k) }, "Edit"), " ",
         el("button", { onclick: () => showLogsFor(k.id) }, "Logs"), " ",
         el("button", { onclick: () => toggleKey(k) }, k.enabled ? "Disable" : "Enable"), " ",
@@ -1152,12 +1153,12 @@ async function loadOverview() {
   const imgOk = img && !imgOff ? img.ok && img.model_installed : null;
 
   $("ov-tiles").replaceChildren(
-    tile("MCP server", true, `${m.keys_active} of ${m.keys} keys active`,
+    tile("MCP server", true, `v${m.version} · ${m.keys_active} of ${m.keys} keys active`,
       `${m.calls_24h} calls / ${m.failures_24h} failed in 24 h`),
     tile("Code runner", r.configured ? r.ok : null, !r.configured ? "not configured" : r.ok ? "running" : "not reachable",
       r.ok ? `${r.running} runs active · network ${r.network ? "on" : "off"}` : r.message),
     tile("Proxy", p.configured ? p.ok : null, !p.configured ? "not configured" : p.ok ? (p.proxy.busy ? "busy" : "idle") : "not reachable",
-      p.ok ? `default model ${p.proxy.default_model}` : p.message || p.url),
+      p.ok ? `${p.proxy.version ? "v" + p.proxy.version + " · " : ""}default model ${p.proxy.default_model}` : p.message || p.url),
     tile("Ollama (chat)", chat ? chat.ok && chat.default_model_installed : null,
       chat ? (chat.ok ? `Ollama ${chat.version}` : "not reachable") : "unknown",
       chat ? (chat.ok ? `${chat.models.length} models · ${chat.models.filter((x) => x.loaded).length} loaded`
@@ -1229,7 +1230,10 @@ function navigate(view, prepare) {
   if (view === "servers") { $("server-test").hidden = true; loadServers(); }
 }
 document.querySelectorAll("#nav .tab[data-view]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.view)));
-document.querySelector("h1").addEventListener("click", () => navigate("overview"));
+const title = document.querySelector("h1");
+title.setAttribute("role", "link"); title.tabIndex = 0; title.title = "Overview";
+title.addEventListener("click", () => navigate("overview"));
+title.addEventListener("keydown", (e) => { if (e.key === "Enter") navigate("overview"); });
 
 // burger menu: opens below the button; closed by a choice, Esc or a click elsewhere
 function closeMenu() {

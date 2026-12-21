@@ -30,7 +30,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import files, sessions, test_session
+from . import __version__, files, sessions, test_session
 from .config import TIMEOUT_LIMIT, Config
 from .jsonfix import extract_json, format_answer
 from .mcp_bridge import McpBridge, McpTools, parse_arguments
@@ -1058,7 +1058,7 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     async def health(request: Request) -> Response:
-        data: dict = {"status": "ok"}
+        data: dict = {"status": "ok", "version": __version__}
         if authorized(request):
             data.update(model=cfg.default_model, allowed_models=cfg.allowed_models or None, ollama_url=cfg.ollama_url,
                         max_concurrent=cfg.max_concurrent, guard_prompt=cfg.guard_prompt_file.is_file(),
@@ -1092,7 +1092,7 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
             image.update(model=cfg.image_model,
                          model_installed=any(m["name"] == want for m in image.get("models") or []))
         return JSONResponse({
-            "proxy": {"default_model": cfg.default_model, "allowed_models": cfg.allowed_models or None,
+            "proxy": {"version": __version__, "default_model": cfg.default_model, "allowed_models": cfg.allowed_models or None,
                       "max_concurrent": cfg.max_concurrent, "busy": ollama.slots.locked(), "mcp_url": cfg.mcp_url,
                       "mcp_key_configured": bool(cfg.mcp_access_key), "tools_default": cfg.tools_default},
             "ollama": chat,

@@ -23,3 +23,11 @@ the tool loop, round cap, JSON mode with tools, key override, busy (429).
    path with `resolver.resolve()`; raise `paths.ToolError` subclasses for expected failures.
 3. Register it in `IMPLEMENTATIONS` in `mcp_app.py` (and in `NEEDS_RESOLVER` unless it touches no files).
 4. Add tests and update [mcp-tools.md](mcp-tools.md). The admin frontend picks it up from `/api/config`.
+
+## Versioning
+
+[Semantic versioning](https://semver.org/); the current version is in `/VERSION` (start: `0.1.0`). The server and
+proxy images are built from their own subfolders, so `scripts/set-version.sh [X.Y.Z]` copies it to
+`server/app/VERSION` and `proxy/app/VERSION` (read by `app.__version__`). Release: run the script with the new
+version, commit, `git tag vX.Y.Z`, rebuild. The version is reported by `GET /health` of the MCP server, admin
+frontend and proxy (`version`) and as `serverInfo.version` of the MCP server.

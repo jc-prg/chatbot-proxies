@@ -23,7 +23,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import sessions, skills, test_sessions, upstream
+from . import __version__, sessions, skills, test_sessions, upstream
 from .catalog import TOOLS
 from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
@@ -130,7 +130,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
     # ------------------------------------------------------------------ handlers
 
     async def health(request: Request) -> Response:
-        return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "ok", "version": __version__})
 
     async def runner_status() -> dict:
         if not settings.runner_enabled:
@@ -188,7 +188,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                 "sessions": {**db.session_stats(now), "ttl_days": settings.session_ttl_days},
                 "logs": {**db.log_stats(now - 86400), "retention_days": settings.log_retention_days},
             },
-            "mcp": {"workspace": str(settings.workspace), "server_mode": settings.server_mode,
+            "mcp": {"version": __version__, "workspace": str(settings.workspace), "server_mode": settings.server_mode,
                     "keys": len(keys), "keys_active": sum(1 for k in keys if k["enabled"]
                                                           and not (k.get("expires_at") and k["expires_at"] < now)),
                     "calls_24h": sum(k.get("calls_24h") or 0 for k in keys),

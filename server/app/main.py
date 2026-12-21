@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from . import sessions
+from . import __version__, sessions
 from .admin_api import build_admin_app
 from .config import Settings
 from .db import Database
@@ -36,7 +36,7 @@ class AsgiEndpoint:
 
 def build_mcp_app(service: McpService) -> Starlette:
     async def health(request: Request):
-        return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "ok", "version": __version__})
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
