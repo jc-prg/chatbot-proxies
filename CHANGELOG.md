@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.4 — 2026-12-21
+
+- The chat checks every 30 s whether the Claude and Ollama proxies are reachable; models of an unreachable backend are greyed out in the model menu
+- If the active model's backend is down, a bar above the chat names the problem and offers a button to switch to the other backend's default model
+- Model menu: 👁 (can view images) and 🖼 (can generate images, when the image generation of the Ollama proxy runs) right-aligned with their own tooltips; the model name's tooltip shows the full name; divider before the Ollama group; sans-serif font; “Thinking mode” and “Share location” tinted
+- “Load earlier session”: search field above the list; loaded sessions keep their view context and the chat log
+
 ## v0.2.3 — 2026-12-21
 
 - Confirmation dialogs (switch Claude/Ollama, cancel request, delete session) appear over the chat itself with a dark blur when the chat is docked or full screen; in the floating window the host app's dialog stays in the middle of the window
