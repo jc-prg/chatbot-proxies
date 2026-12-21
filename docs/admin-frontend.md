@@ -59,12 +59,14 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   or a checkbox per installed model – the list comes from the proxy's Ollama – plus a field for names that are not
   installed; the proxy enforces them when a request runs with the key, see [proxy.md](proxy.md#model-rights)), extra
   excludes, URL allow/deny lists, per-key byte
-  limits.
+  limits. The tools are shown grouped by category (files, web, …), one column per group.
   On creation and on *Rotate key* the secret is shown **once** with a copy button.
 - **MCP servers**: other MCP servers whose tools are passed on to keys: name, URL, header names (values are never
   shown again; "from environment" for `${VAR}` values), status, its tools and the keys that use it. *Tools* lists the
   names of the server's tools (from the cached tool list, loaded after the table; the description on mouseover; red:
-  name too long, not offered; "not reachable" with the error on mouseover). *Test* connects and lists the tools with
+  name too long, not offered; "not reachable" with the error on mouseover). Each server is a card (name, status, *Test*/*Edit*, URL, headers, keys, tools); the ▸ before its name
+  expands all its tools with their descriptions. In the key editor, every server checkbox has a “details ↗” link that
+  opens this view with that server expanded. *Test* connects and lists the tools with
   the names the keys see (`<server>__<tool>`) or shows the error (unreachable, credentials rejected), and refreshes
   the *Tools* column.
   *New / Edit*: name (fixed after creation), URL, description, timeout, enabled, headers (an empty value keeps the

@@ -43,6 +43,9 @@ function show(view) {
   document.body.classList.toggle("editing", view === "edit");   // fixed editor frame, see style.css
   $("view-title").textContent = VIEW_TITLES[view] || "";
   closeMenu();
+  // remembered for a page reload; editors and detail views fall back to their list
+  const parent = { edit: "keys", "server-edit": "servers", session: "sessions" }[view] || view;
+  if (view !== "login") sessionStorage.setItem("adminView", parent);
   for (const v of ["login", "overview", "keys", "edit", "servers", "server-edit", "sessions", "session", "logs", "config"]) $("view-" + v).hidden = v !== view;
   document.querySelectorAll("#nav .tab").forEach((b) =>
     b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")
@@ -69,8 +72,8 @@ async function start() {
     ...state.config.tools.map((t) => el("option", { value: t.name }, t.name)));
   renderConfig();
   await loadServers();
-  show("overview");
-  loadOverview();
+  const saved = sessionStorage.getItem("adminView");
+  navigate(saved && $("view-" + saved) && saved !== "login" ? saved : "overview");
   loadKeys();
 }
 
@@ -181,12 +184,13 @@ function renderToolChecks(selected) {
   const cats = {};
   for (const t of state.config.tools) (cats[t.category] ||= []).push(t);
   for (const [cat, tools] of Object.entries(cats)) {
-    box.append(el("h4", {}, cat));
+    const group = el("div", { class: "tool-group" }, el("h4", {}, cat));
     for (const t of tools) {
-      box.append(el("label", { title: t.description },
+      group.append(el("label", { title: t.description },
         el("input", { type: "checkbox", value: t.name, checked: selected === null || selected.includes(t.name) }),
         t.name, t.writes ? el("span", { class: "w" }, "write") : null));
     }
+    box.append(group);
   }
   $("f-alltools").checked = selected === null;
   syncAllTools();
@@ -776,39 +780,63 @@ async function loadServers() {
   const body = $("servers-body");
   body.replaceChildren();
   if (!state.servers.length) {
-    body.append(el("tr", {}, el("td", { colspan: 7, class: "muted" }, "No MCP servers yet. Add one with “New MCP server”.")));
+    body.append(el("div", { class: "card muted" }, "No MCP servers yet. Add one with “New MCP server”."));
   }
-  for (const s of state.servers) {
-    body.append(el("tr", {},
-      el("td", {}, el("strong", {}, s.name), s.description ? el("div", { class: "muted small" }, s.description) : null),
-      el("td", {}, el("code", {}, s.url)),
-      el("td", {}, s.headers.length ? s.headers.map((h) => el("div", {}, el("code", {}, h.name),
-        el("span", { class: "muted small" }, h.env ? " (from environment)" : " (stored)"))) : el("span", { class: "muted" }, "–")),
-      el("td", {}, s.enabled ? el("span", { class: "badge ok" }, "enabled") : el("span", { class: "badge off" }, "disabled")),
-      serverToolsCell(s),
-      el("td", {}, s.keys.length ? s.keys.map((k) => k.name).join(", ") : el("span", { class: "muted" }, "none")),
-      el("td", {},
-        el("button", { onclick: () => testServer(s) }, "Test"), " ",
-        el("button", { onclick: () => openServerEditor(s) }, "Edit"))));
+  for (const s of state.servers) body.append(serverCard(s));
+  const focus = state.focusServer;   // set by the link in the key editor
+  state.focusServer = null;
+  if (focus) {
+    const card = body.querySelector(`[data-server="${CSS.escape(focus)}"]`);
+    if (card) { card.querySelector("button.expand").click(); card.scrollIntoView({ block: "start" }); }
   }
 }
 
-// tool names of a server (description on mouseover), filled in once the cached tool list has arrived
-function serverToolsCell(s) {
-  const cell = el("td", { class: "server-tools" }, el("span", { class: "muted small" }, "loading…"));
+function serverCard(s) {
+  const chips = el("div", { class: "server-tools" }, el("span", { class: "muted small" }, "loading…"));
+  const detail = el("div", { class: "server-detail" });
+  detail.hidden = true;
+  const toggle = el("button", { type: "button", class: "link expand", title: "Show the tools with their descriptions",
+    onclick: () => { detail.hidden = !detail.hidden; toggle.textContent = detail.hidden ? "▸" : "▾"; } }, "▸");
+  const row = (label, ...content) => [el("div", { class: "label" }, label), el("div", {}, ...content)];
+  const headers = s.headers.length ? s.headers.map((h) => el("div", {}, el("code", {}, h.name),
+    el("span", { class: "muted small" }, h.env ? " (from environment)" : " (stored)"))) : [el("span", { class: "muted" }, "–")];
+  fillServerTools(s, chips, detail);
+  return el("div", { class: "card server-card" + (s.enabled ? "" : " disabled"), "data-server": s.name },
+    el("div", { class: "server-head" }, toggle,
+      el("strong", {}, s.name),
+      s.enabled ? el("span", { class: "badge ok" }, "enabled") : el("span", { class: "badge off" }, "disabled"),
+      el("span", { class: "spacer" }),
+      el("button", { onclick: () => testServer(s) }, "Test"),
+      el("button", { onclick: () => openServerEditor(s) }, "Edit")),
+    s.description ? el("div", { class: "muted small" }, s.description) : null,
+    el("div", { class: "server-kv" },
+      ...row("URL", el("code", {}, s.url)),
+      ...row("Headers", ...headers),
+      ...row("Keys", s.keys.length ? s.keys.map((k) => k.name).join(", ") : el("span", { class: "muted" }, "none")),
+      ...row("Tools", chips)),
+    detail);
+}
+
+// tool chips (description on mouseover) and the detailed list, filled in once the cached tool list has arrived
+function fillServerTools(s, chips, detail) {
   api("GET", `/api/mcp-servers/${encodeURIComponent(s.name)}/tools`).then((res) => {
     if (!res.ok) {
-      cell.replaceChildren(el("span", { class: "error small", title: res.error }, "not reachable"));
+      chips.replaceChildren(el("span", { class: "error small", title: res.error }, "not reachable"));
+      detail.replaceChildren(el("span", { class: "error small" }, "Not reachable: " + res.error));
     } else if (!res.tools.length) {
-      cell.replaceChildren(el("span", { class: "muted" }, "none"));
+      chips.replaceChildren(el("span", { class: "muted" }, "none"));
+      detail.replaceChildren(el("span", { class: "muted" }, "This server offers no tools."));
     } else {
-      cell.replaceChildren(...res.tools.map((t) => el("code", {
+      chips.replaceChildren(...res.tools.map((t) => el("code", {
         class: t.exposed_as ? "tool-name" : "tool-name error",
         title: (t.description || "(no description)") + (t.exposed_as ? "" : "\n\nName too long – not offered"),
       }, t.name)));
+      detail.replaceChildren(el("dl", { class: "server-tool-list" }, ...res.tools.flatMap((t) => [
+        el("dt", {}, el("code", { class: t.exposed_as ? "" : "error" }, t.name),
+          t.exposed_as ? null : el("span", { class: "muted small" }, " name too long – not offered")),
+        el("dd", {}, t.description || el("span", { class: "muted" }, "(no description)"))])));
     }
-  }).catch((e) => cell.replaceChildren(el("span", { class: "error small", title: e.message }, "error")));
-  return cell;
+  }).catch((e) => { chips.replaceChildren(el("span", { class: "error small", title: e.message }, "error")); });
 }
 
 function renderServerChecks(selected) {
@@ -816,7 +844,9 @@ function renderServerChecks(selected) {
   const servers = state.servers || [];
   box.replaceChildren(...(servers.length ? servers.map((s) => el("label", { title: s.description || s.url },
     el("input", { type: "checkbox", value: s.name, checked: selected.includes(s.name) }),
-    s.name, s.enabled ? null : el("span", { class: "w" }, "disabled")))
+    s.name, s.enabled ? null : el("span", { class: "w" }, "disabled"),
+    el("a", { href: "#", class: "small", title: "Show this server and its tools", onclick: (ev) => {
+      ev.preventDefault(); ev.stopPropagation(); state.focusServer = s.name; navigate("servers"); } }, "details ↗")))
     : [el("span", { class: "muted small" }, "No MCP servers defined (tab “MCP servers”).")]));
   // granted servers that no longer exist are dropped on save
 }
