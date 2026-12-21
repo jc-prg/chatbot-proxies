@@ -2,6 +2,14 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.3 — 2026-12-21
+
+- Confirmation dialogs (switch Claude/Ollama, cancel request, delete session) appear over the chat itself with a dark blur when the chat is docked or full screen; in the floating window the host app's dialog stays in the middle of the window
+- “Load earlier session” is shown whenever Ollama is enabled, not only while an Ollama model is active
+- Font size and dock / detach icons stay in the header in the docked column and on phones too
+- If only one backend (Claude or Ollama) is reachable, the chat still opens: the model menu offers only the available models and shows a hint for the unavailable one
+- Session infos show the view context that is sent with the next message
+
 ## v0.2.2 — 2026-12-20
 
 - Burger menu “Load earlier session” (Ollama): list of earlier sessions in the chat area (one-line title, app prefix in the second line, full title on hover); a click continues that session
