@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.3 — 2026-12-23
+
+- Settings › Claude proxy / Ollama proxy: an „(i)“ behind „MCP-Server“ explains where the MCP server and key are set up
+  (the app's `.env` names from the profile's new `mcp.env`, sent as `mcp_env` / `mcp_key_env` in `GET /api/chat/config` —
+  names only, never values); missing Ollama keys show below the key name
+- The help box is easier to read: more padding, sans-serif, bullets at the paragraph edge with indented text
+
 ## v0.3.2 — 2026-12-22
 
 - Settings › Claude proxy and › Ollama proxy: each group shows the MCP servers its model gets (with tool count) and the
