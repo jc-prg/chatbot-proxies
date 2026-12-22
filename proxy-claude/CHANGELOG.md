@@ -1,8 +1,8 @@
 # Changelog – proxy-claude
 
-## v0.1.0 — 2026-12-22
+## v0.1.1 — 2026-12-22
 
-First version in the combined repo: the chatbot's socket proxy (formerly `proxy/` of the chatbot repo) and the n8n
+First tagged version (0.1.0 was never tagged) in the combined repo: the chatbot's socket proxy (formerly `proxy/` of the chatbot repo) and the n8n
 Claude proxy (formerly `../claude-proxy`, no history) in one folder.
 
 - Shared core `claude_cli.py`: configuration, reduced environment, CLI result parsing, cached health check.
