@@ -37,7 +37,9 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   server is handed to Claude), `tools` (replaces `--tools` of the proxy; `""` = no built-in tools), `isolated`
   (proxy runs Claude in an empty dir instead of `CLAUDE_SOCKET_WORKDIR`: no CLAUDE.md / project settings), `record_labels`,
   `compose_dir` / `settings_path` (hint texts), `context_hash_routes` (`(#/view)` in the context line), `mcp.key_info`
-  (path relative to `CHATBOT_MCP_URL_INTERNAL` that names the access key — Kanban `auth/key-info` → `label`).
+  (path relative to `CHATBOT_MCP_URL_INTERNAL` that names the access key — Kanban `auth/key-info` → `label`), `mcp.env`
+  (`{url, url_internal, key}`: the names in the app's `.env` that its compose file maps to `CHATBOT_MCP_URL` /
+  `_INTERNAL` / the key — `null` = fixed in compose / no variable; only for the settings' (i) help, `cfg.mcp_env`).
   New app = new profile folder + its system prompt; unknown profile names stop the service at start.
 - **MCP profiles** (Kanban): the app sends its own access key in the internal header `X-Chat-Mcp-Key` with every
   request (Kanban: `internalKey()`, memory only). The service keeps the latest one in memory (`mcp_state`, never
@@ -117,9 +119,12 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
 - **Settings form** `chat-settings.js` (served as `/api/chat/settings.js`, public like the widget):
   `window.cvChatSettings.mount(container, opts)` → `{load()}` builds the whole form of the service config (enable,
   group Claude proxy: `claude_enabled`, proxy, timeout, MCP URL (only with `cfg.mcp`), Test; group Ollama (only with
-  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, thinking mode, live view, key status, Test;
+  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, thinking mode, live view, Test;
   in both groups the MCP servers + key name (`#<prefix>ClaudeMcp` / `OllamaMcp`, test ids `…-claude-mcp-servers` / `-key`,
-  `…-ollama-mcp-…`, from `GET /api/chat/mcp-info` after load and save); Save, export
+  `…-ollama-mcp-…`, from `GET /api/chat/mcp-info` after load and save) with an „(i)“ behind „MCP-Server“
+  (`.chatbot-mcp-i`, `…-mcp-info`) that opens where it is set up (`claudeMcpHelp` — lines from `cfg.mcp_env`: `claudeUrlEnv`,
+  `claudeInternalSame` / `Env` / `Fixed`, `claudeKeyEnv` / `claudeKeyApp` —, `ollamaMcpHelp`; missing Ollama keys (`#<prefix>OllamaKeys`, hidden) show below the key
+  name, nothing when all are set); the form injects zero-specificity `:where()` rules for it (`#chatbot-settings-css`; only the help box `.chatbot-mcp-help` and its items use plain selectors so host CSS can't drop the padding / indent); Save, export
   link, read-only system prompt). `opts`: `apiBase`, `lang` + `strings`, `idPrefix` / `testIdPrefix` (Kanban
   `chatbot` → ids `chatbotProxy` …, test ids `chatbot-proxy` …), `classes` (the host's form classes;
   `chatbot-group*` / `chatbot-check*` / `chatbot-prompt` are fixed), `appUrl()`, `composeDir`, `unavailableText()`,

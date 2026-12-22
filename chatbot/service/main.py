@@ -1562,6 +1562,9 @@ def _config_out() -> dict:
            "switch_configured": ollama_switch.configured()}
     if MCP_PROFILE:
         out["default_mcp_url"] = MCP_URL_DEFAULT
+        out["mcp_key_env"] = MCP_KEY_ENV   # name of the env var only (help text in the settings), never the key
+        # the app's .env names (compose maps them to CHATBOT_MCP_URL …), for the settings' (i) help; names only
+        out["mcp_env"] = {k: (MCP_PROFILE.get("env") or {}).get(k) for k in ("url", "url_internal", "key")}
     return out
 
 

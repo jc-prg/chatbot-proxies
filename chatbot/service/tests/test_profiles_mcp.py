@@ -39,9 +39,9 @@ def test_unknown_profile_refused(tmp_path):
 
 
 def test_profile_settings(kanban, cvapp):
-    assert kanban.LANG == "en" and not kanban.PROVISION_ENABLED and kanban.MCP_PROFILE == {"name": "kanban", "key_info": "auth/key-info"}
+    assert kanban.LANG == "en" and not kanban.PROVISION_ENABLED and kanban.MCP_PROFILE["key_info"] == "auth/key-info" and "key_env" not in kanban.MCP_PROFILE
     assert cvapp.LANG == "de" and cvapp.PROVISION_ENABLED
-    assert cvapp.MCP_PROFILE == {"name": "kanban", "key_env": "KANBAN_MCP_KEY", "key_info": "auth/key-info"} and cvapp.mcp_state["key"] is None
+    assert cvapp.MCP_PROFILE["key_env"] == "KANBAN_MCP_KEY" and cvapp.mcp_state["key"] is None
     assert "mcp__kanban" in kanban.SYSTEM_PROMPT_TEMPLATE or "kanban" in kanban.SYSTEM_PROMPT_TEMPLATE
     assert "CV-App" in cvapp.SYSTEM_PROMPT_TEMPLATE
 
@@ -399,3 +399,21 @@ def test_mcp_info_claude_server_and_key_name(kanban, monkeypatch):
 def test_mcp_info_claude_static_key_missing(cvapp):
     info = asyncio.run(cvapp._claude_mcp_info())
     assert info["servers"] == [] and info["key_name"] is None and "KANBAN_MCP_KEY" in info["note"]
+
+
+def test_config_names_key_env_only(kanban, cvapp_mcp):
+    """Settings help text: the name of the key's env var, never its value."""
+    from fastapi.testclient import TestClient
+    assert TestClient(kanban.app).get("/api/chat/config").json()["mcp_key_env"] == ""
+    out = TestClient(cvapp_mcp.app).get("/api/chat/config").json()
+    assert out["mcp_key_env"] == "KANBAN_MCP_KEY" and KEY not in json.dumps(out)
+    assert out["mcp_env"] == {"url": "KANBAN_MCP_URL", "url_internal": "KANBAN_MCP_URL", "key": "KANBAN_MCP_KEY"}
+    assert TestClient(kanban.app).get("/api/chat/config").json()["mcp_env"] == {
+        "url": "CHATBOT_MCP_URL", "url_internal": None, "key": None}
+
+
+def test_settings_form_has_mcp_help(kanban):
+    js = (Path(kanban.__file__).parent.parent / "widget" / "chat-settings.js").read_text()
+    for k in ("claudeMcpHelp", "ollamaMcpHelp", "claudeKeyEnv", "claudeKeyApp", "claudeUrlEnv",
+              "claudeInternalSame", "claudeInternalFixed", "chatbot-mcp-i"):
+        assert js.count(k) >= 2, k   # both languages / markup + handler
