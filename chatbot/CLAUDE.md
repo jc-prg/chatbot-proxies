@@ -2,27 +2,28 @@
 
 Shared chat bot for several apps (CV-App, Kanban). One codebase, **one container per app** (same image, other
 `CHATBOT_PROFILE`), each app embeds the same widget. Moved out of the CV-App on 2026-12-18 (`modules/chatbot`,
-`modules/claude-proxy`, `frontend/src/js/chat-widget.js`, `backend/tests/test_chatbot_proxy.py`).
+`modules/claude-proxy`, `frontend/src/js/chat-widget.js`, `backend/tests/test_chatbot_proxy.py`); since 2026-12-22
+the part `chatbot/` of the combined repo (root `CLAUDE.md`), next to its backends `proxy-claude/` and `proxy-ollama/`.
 
 ```
-service/   FastAPI service (main.py), Dockerfile (build context = repo root), profiles/<app>/{profile.json, system_prompt.md}, tests/
+service/   FastAPI service (main.py), Dockerfile (build context = chatbot/), profiles/<app>/{profile.json, system_prompt.md}, tests/
 widget/    chat-widget.js + chat-widget.css — served by the service as /api/chat/widget.js / widget.css
-proxy/     Claude proxy on the host (systemd --user), install.sh, env.example
-docs/      concept.md (architecture, history)
+docs/      concept.md (architecture, history), ollama-concept.md, ollama-setup.md
+../proxy-claude/socket_proxy.py   the Claude proxy on the host (systemd --user, install.sh, settings in the repo's .env)
 ```
 
 ## Commands
 
 ```bash
-# tests (service + proxy), no local Python packages needed:
+# in the repo root – tests (service + Claude proxies), no local Python packages needed:
 docker run --rm -v "$PWD":/repo -w /repo python:3.12-slim sh -c \
-  "pip install -q -r service/requirements.txt -r service/requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
-# proxy after a change in proxy/proxy.py:
-proxy/install.sh            # or: cp proxy/proxy.py ~/.config/claude-proxy/ && systemctl --user restart claude-proxy
+  "pip install -q -r chatbot/service/requirements.txt -r chatbot/service/requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
+# socket proxy after a change in proxy-claude/:
+proxy-claude/install.sh     # copies socket_proxy.py + claude_cli.py to ~/.config/claude-proxy/, restarts the service
 ```
-The apps build the image from this repo (`CHATBOT_SRC` in their `.env`, default `../chatbot`): after a change here
-rebuild the app's `chatbot` service (`docker compose build chatbot && docker compose up -d chatbot`, Kanban:
-`docker compose up -d --build chatbot`).
+The apps build the image from this folder (`CHATBOT_SRC=<repo>/chatbot` in their `.env`, dockerfile
+`service/Dockerfile`): after a change here rebuild the app's `chatbot` service (`docker compose build chatbot &&
+docker compose up -d chatbot`, Kanban: `docker compose up -d --build chatbot`).
 
 ## Architecture
 
@@ -34,7 +35,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
 - **Profiles** (`service/profiles/<name>/profile.json`): `lang` (de/en — service messages and the context line),
   `provision` (push KI-Skills + `api_client.py` to the proxy's workdir — cvapp only), `mcp` (`{name}`: the app's MCP
   server is handed to Claude), `tools` (replaces `--tools` of the proxy; `""` = no built-in tools), `isolated`
-  (proxy runs Claude in an empty dir instead of `CLAUDE_WORKDIR`: no CLAUDE.md / project settings), `record_labels`,
+  (proxy runs Claude in an empty dir instead of `CLAUDE_SOCKET_WORKDIR`: no CLAUDE.md / project settings), `record_labels`,
   `compose_dir` / `settings_path` (hint texts), `context_hash_routes` (`(#/view)` in the context line).
   New app = new profile folder + its system prompt; unknown profile names stop the service at start.
 - **MCP profiles** (Kanban): the app sends its own access key in the internal header `X-Chat-Mcp-Key` with every
@@ -53,7 +54,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   optional fields it behaves as before (CV-App). Options end with `--` before the prompt (variadic `--tools` /
   `--mcp-config` would swallow it). `cli_command` in the answer is masked (`<prompt N chars>`,
   `<system_prompt N chars>`, `<mcp_config kanban>`).
-- Socket mode `CLAUDE_PROXY_SOCKET_MODE` (default `600`: owner + root = the rootful Docker container). `GET
+- Socket mode `CLAUDE_SOCKET_MODE` (default `600`: owner + root = the rootful Docker container). `GET
   /health?deep=1` runs `check_claude()` (version, `claude auth status`, 60 s cache).
 - **Ollama backend** (second backend, `service/backends/ollama.py`, concept `docs/ollama-concept.md`, phase 1 done):
   model ids `sonnet` / `opus` = Claude, `ollama:<id>` = Ollama proxy (`POST /run`, stateless: `history` +
@@ -123,19 +124,10 @@ panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()
 
 ## Version / Release
 
-`VERSION` (repo root, SemVer `X.Y.Z`, copied into the image) is the only source: the service reads it
+`chatbot/VERSION` (SemVer `X.Y.Z`, copied into the image) is the only source: the service reads it
 (`_read_version()`) and reports it in `/health`, `/api/chat/config`, `/api/chat/status` (+ container stage
-`läuft (vX.Y.Z)`); the widget shows it as tooltip of the header title. History in `CHANGELOG.md`, tags `vX.Y.Z`.
-
-When the user says **„release“**:
-1. Working tree must be clean (else ask whether to commit first). Look at the commits since the last tag
-   (`git log $(git describe --tags --abbrev=0)..HEAD`); none → no release.
-2. Bump: any `feat` → minor (`0.1.0` → `0.2.0`), otherwise patch (`0.1.0` → `0.1.1`); major only when the user
-   asks for it („release major“; also „release minor/patch“ overrides).
-3. Write the new number to `VERSION`, add a `## vX.Y.Z — <date>` section on top of `CHANGELOG.md` (user-facing
-   summary of those commits), run the tests.
-4. Commit `release: vX.Y.Z`, annotated tag `git tag -a vX.Y.Z -m "vX.Y.Z"`. Push only when asked.
-5. Remind: rebuild the apps' `chatbot` container; after a `proxy/` change also `proxy/install.sh`.
+`läuft (vX.Y.Z)`); the widget shows it as tooltip of the header title. History in `chatbot/CHANGELOG.md`, tags
+`chatbot-vX.Y.Z` (up to v0.2.7: `vX.Y.Z`). Release steps: root `CLAUDE.md` › Release („release chatbot“).
 
 ## Rules
 

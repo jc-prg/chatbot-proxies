@@ -169,7 +169,7 @@ TEXTS = {
         "proxy_down": "Der Claude-Proxy ist nicht erreichbar.",
         "reachable": "erreichbar ({target})",
         "claude_unverifiable": "nicht prüfbar: Proxy-Version ohne Claude-Prüfung",
-        "claude_update_proxy": "Proxy aktualisieren: `proxy/install.sh` im Chatbot-Repo\nDanach: {restart}",
+        "claude_update_proxy": "Proxy aktualisieren: `proxy-claude/install.sh` im Chatbot-Repo\nDanach: {restart}",
         "logged_in": "angemeldet ({method})",
         "claude_not_logged_in": "Claude ist nicht angemeldet.",
         "claude_not_runnable": "Claude lässt sich nicht ausführen.",
@@ -191,23 +191,23 @@ TEXTS = {
             "weil Docker es nach einem Neustart angelegt hat:",
             "- `sudo chown $USER: /tmp/claude-sockets`, danach {restart}",
             "- dauerhaft: `echo \"d /tmp/claude-sockets 0755 $USER $USER -\" | sudo tee /etc/tmpfiles.d/claude-proxy.conf` "
-            "(macht auch proxy/install.sh im Chatbot-Repo)",
-            "- Host-Verzeichnis = CLAUDE_PROXY_SOCKET_DIR in {compose_dir}/.env, muss zu CLAUDE_PROXY_SOCKET in "
-            "~/.config/claude-proxy/env passen",
+            "(macht auch proxy-claude/install.sh im Chatbot-Repo)",
+            "- Host-Verzeichnis = CLAUDE_PROXY_SOCKET_DIR in {compose_dir}/.env, muss zu CLAUDE_SOCKET_PATH in "
+            "der .env des Chatbot-Repos passen",
         ],
         "dead_socket": "Der Socket existiert, aber niemand antwortet: Der Proxy ist abgestürzt oder gestoppt.\n"
                        "Auf dem Host neu starten: {restart}",
-        "h_bin_not_found": "CLAUDE_BIN in ~/.config/claude-proxy/env prüfen, richtiger Pfad auf dem Host: `which claude`\nDanach: {restart}",
+        "h_bin_not_found": "CLAUDE_BIN in der .env des Chatbot-Repos prüfen, richtiger Pfad auf dem Host: `which claude`\nDanach: {restart}",
         "h_bin_error": "Auf dem Host die Fehlermeldung prüfen: `claude --version`\nClaude Code aktualisieren oder neu installieren\nDanach: {restart}",
-        "h_workdir_missing": "CLAUDE_WORKDIR in ~/.config/claude-proxy/env prüfen (Ordner vorhanden, Laufwerk eingehängt?)\nDanach: {restart}",
+        "h_workdir_missing": "CLAUDE_SOCKET_WORKDIR in der .env des Chatbot-Repos prüfen (Ordner vorhanden, Laufwerk eingehängt?)\nDanach: {restart}",
         "h_not_logged_in": "Auf dem Host als Proxy-Benutzer anmelden: `claude auth login`\n- oder `claude` starten und /login ausführen\nEin Neustart des Proxys ist nicht nötig.",
         "h_timeout": "Claude reagiert nicht. Auf dem Host testen: `claude auth status`\nHängt es: Claude Code aktualisieren, dann {restart}",
         "h_default": "Auf dem Host prüfen: `claude --version` und `claude auth status`",
-        "prov_no_endpoint": "Proxy-Version ohne /provision (install.sh ausführen)",
+        "prov_no_endpoint": "Proxy-Version ohne /provision (proxy-claude/install.sh ausführen)",
         "prov_src_missing": "Quelle fehlt im Chatbot-Container: {path}",
         "prov_not_placed": "API-Client nicht abgelegt",
         "proxy_outdated": "Der Claude-Proxy ist zu alt für diesen Chatbot (fehlt: {missing}). Auf dem Host aktualisieren: "
-                          "`proxy/install.sh` im Chatbot-Repo, danach {restart}",
+                          "`proxy-claude/install.sh` im Chatbot-Repo, danach {restart}",
     },
     "en": {
         "disabled": "The chat bot is switched off in the settings.",
@@ -268,7 +268,7 @@ TEXTS = {
         "proxy_down": "The Claude proxy is not reachable.",
         "reachable": "reachable ({target})",
         "claude_unverifiable": "cannot be checked: proxy version without Claude check",
-        "claude_update_proxy": "Update the proxy: `proxy/install.sh` in the chatbot repo\nThen: {restart}",
+        "claude_update_proxy": "Update the proxy: `proxy-claude/install.sh` in the chatbot repo\nThen: {restart}",
         "logged_in": "logged in ({method})",
         "claude_not_logged_in": "Claude is not logged in.",
         "claude_not_runnable": "Claude cannot be run.",
@@ -290,23 +290,23 @@ TEXTS = {
             "because Docker created it after a reboot:",
             "- `sudo chown $USER: /tmp/claude-sockets`, then {restart}",
             "- permanently: `echo \"d /tmp/claude-sockets 0755 $USER $USER -\" | sudo tee /etc/tmpfiles.d/claude-proxy.conf` "
-            "(proxy/install.sh in the chatbot repo does this too)",
-            "- host directory = CLAUDE_PROXY_SOCKET_DIR in {compose_dir}/.env, must match CLAUDE_PROXY_SOCKET in "
-            "~/.config/claude-proxy/env",
+            "(proxy-claude/install.sh in the chatbot repo does this too)",
+            "- host directory = CLAUDE_PROXY_SOCKET_DIR in {compose_dir}/.env, must match CLAUDE_SOCKET_PATH in "
+            "the chatbot repo's .env",
         ],
         "dead_socket": "The socket exists but nobody answers: the proxy crashed or was stopped.\n"
                        "Restart it on the host: {restart}",
-        "h_bin_not_found": "Check CLAUDE_BIN in ~/.config/claude-proxy/env, correct path on the host: `which claude`\nThen: {restart}",
+        "h_bin_not_found": "Check CLAUDE_BIN in the chatbot repo's .env, correct path on the host: `which claude`\nThen: {restart}",
         "h_bin_error": "Check the error on the host: `claude --version`\nUpdate or reinstall Claude Code\nThen: {restart}",
-        "h_workdir_missing": "Check CLAUDE_WORKDIR in ~/.config/claude-proxy/env (folder present, drive mounted?)\nThen: {restart}",
+        "h_workdir_missing": "Check CLAUDE_SOCKET_WORKDIR in the chatbot repo's .env (folder present, drive mounted?)\nThen: {restart}",
         "h_not_logged_in": "Log in on the host as the proxy user: `claude auth login`\n- or start `claude` and run /login\nNo proxy restart needed.",
         "h_timeout": "Claude does not respond. Test on the host: `claude auth status`\nIf it hangs: update Claude Code, then {restart}",
         "h_default": "Check on the host: `claude --version` and `claude auth status`",
-        "prov_no_endpoint": "Proxy version without /provision (run install.sh)",
+        "prov_no_endpoint": "Proxy version without /provision (run proxy-claude/install.sh)",
         "prov_src_missing": "Source missing in the chat bot container: {path}",
         "prov_not_placed": "API client not placed",
         "proxy_outdated": "The Claude proxy is too old for this chat bot (missing: {missing}). Update it on the host: "
-                          "`proxy/install.sh` in the chatbot repo, then {restart}",
+                          "`proxy-claude/install.sh` in the chatbot repo, then {restart}",
     },
 }
 
