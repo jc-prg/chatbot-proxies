@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.2.9 — 2026-12-22
+
+- Settings form of the service config in the chatbot: `widget/chat-settings.js` (`/api/chat/settings.js`, `window.cvChatSettings.mount`) with the Claude and Ollama groups, test per group, system prompt; the host app only passes its classes and texts (Kanban uses it)
+- Widget: page state of the host as options `hideWhenVisible`, `modalSelector` / `modalExclude`, `overlapWhenVisible`, `onLinkHash` (body classes `cv-chat-host-*`); the hide rules (login, phones with an open modal, print) are in the widget CSS
+
 ## v0.2.8 — 2026-12-22
 
 - The chatbot is now the part `chatbot/` of a combined repo with its backends (`proxy-claude/`, `proxy-ollama/`): the apps build it with `CHATBOT_SRC=<repo>/chatbot` (dockerfile `service/Dockerfile` as before)
