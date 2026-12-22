@@ -20,6 +20,12 @@
  *   settingsUrl    URL (or function) of the chatbot settings page, target of the burger menu entry (default: appUrl())
  *   openSettings   function: opens the settings in place instead of navigating to settingsUrl (return false = not handled)
  *   settingsPath, composeDir  texts in the diagnosis
+ *   hideWhenVisible [selectors]   while one is shown (inline display not none): body.cv-chat-host-hidden, no chat
+ *   modalSelector, modalExclude   while a matching element (or an open <dialog>) is shown: body.cv-chat-host-modal,
+ *                                 no chat on phones
+ *   overlapWhenVisible [selectors] while one is shown: body.cv-chat-host-overlap (the host's theme may lower the chat)
+ *   onLinkHash     {pattern, handler(hash)}  hashchange to a matching hash (chat link into the open page)
+ * Settings form for the service config: chat-settings.js (/api/chat/settings.js, window.cvChatSettings).
  */
 (function () {
   const HOST = window.ChatbotHost || {};
@@ -1044,8 +1050,50 @@
     return div;
   }
 
+  /**
+   * Page state of the host app → classes on <body> (rules in chat-widget.css, app rules in its own theme):
+   *   cv-chat-host-hidden   one of HOST.hideWhenVisible is shown (e.g. login dialog) — no chat at all
+   *   cv-chat-host-modal    a HOST.modalSelector element (except HOST.modalExclude) or an open <dialog> is shown
+   *                         — no chat on phones (compact query) meanwhile
+   *   cv-chat-host-overlap  one of HOST.overlapWhenVisible is shown (e.g. a settings dialog that may cover the chat)
+   * HOST.onLinkHash {pattern, handler}: a hashchange to a matching hash (chat link into the open page) runs handler.
+   */
+  function hostSync() {
+    const sel = v => (Array.isArray(v) ? v : v ? [v] : []).join(', ');
+    const hideSel = sel(HOST.hideWhenVisible), overlapSel = sel(HOST.overlapWhenVisible), modalSel = sel(HOST.modalSelector);
+    // Visible: not display:none and laid out (getClientRects — offsetParent is null for fixed backdrops)
+    const shown = el => !!el && el.style.display !== 'none' && el.getClientRects().length > 0;
+    const anyShown = s => !!s && [...document.querySelectorAll(s)].some(shown);
+    const excluded = el => !!HOST.modalExclude && el.matches(HOST.modalExclude);
+    function sync() {
+      const b = document.body;
+      // hidden: inline style + computed display, not layout — the backdrops may not be laid out yet while the page starts
+      b.classList.toggle('cv-chat-host-hidden', !!hideSel && [...document.querySelectorAll(hideSel)].some(el => el.style.display !== 'none' && getComputedStyle(el).display !== 'none'));
+      b.classList.toggle('cv-chat-host-overlap', anyShown(overlapSel));
+      b.classList.toggle('cv-chat-host-modal', (!!modalSel && [...document.querySelectorAll(modalSel)].some(el => !excluded(el) && shown(el)))
+        || !!document.querySelector('dialog[open]'));
+    }
+    // Whole body: modals / dialogs added later and visibility changes of ancestors count too; one sync per frame
+    let queued = false;
+    const schedule = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; sync(); });
+    };
+    new MutationObserver(schedule).observe(document.body,
+      { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'open', 'hidden'] });
+    sync();
+    const lh = HOST.onLinkHash;
+    if (lh && typeof lh.handler === 'function') {
+      window.addEventListener('hashchange', () => {
+        if (!lh.pattern || lh.pattern.test(location.hash)) { try { lh.handler(location.hash); } catch (_) { /* host hook */ } }
+      });
+    }
+  }
+
   function init() {
     injectStyles();
+    hostSync();
     const { bubble, panel, sideBtn } = buildHTML();
     const messagesEl = panel.querySelector('#cv-chat-messages');
     trackFollow(messagesEl);

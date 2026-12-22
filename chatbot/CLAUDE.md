@@ -7,7 +7,7 @@ the part `chatbot/` of the combined repo (root `CLAUDE.md`), next to its backend
 
 ```
 service/   FastAPI service (main.py), Dockerfile (build context = chatbot/), profiles/<app>/{profile.json, system_prompt.md}, tests/
-widget/    chat-widget.js + chat-widget.css — served by the service as /api/chat/widget.js / widget.css
+widget/    chat-widget.js + chat-widget.css + chat-settings.js — served by the service as /api/chat/widget.js / widget.css / settings.js
 docs/      concept.md (architecture, history), ollama-concept.md, ollama-setup.md
 ../proxy-claude/socket_proxy.py   the Claude proxy on the host (systemd --user, install.sh, settings in the repo's .env)
 ```
@@ -101,8 +101,21 @@ Classic script, no build. The host app sets `window.ChatbotHost` **before** load
 `chat-widget.js`): `apiBase`, `storagePrefix`, `lang` + `strings`, `brandHtml`, `bubbleSvg`, `classes` (the app's own
 panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()`, `viewContext()`, `idPattern` +
 `lookupIds()` + `idTypeLabels` (record ids in answers become links), `onAiActivity()`, `confirm()`, `dock`
-(`minViewport`, `reserve`, `extraReserve()`, `changeEvent`, `maxFraction` — share of the window width), `settingsPath`, `composeDir`. Hosts: CV-App
+(`minViewport`, `reserve`, `extraReserve()`, `changeEvent`, `maxFraction` — share of the window width), `settingsPath`, `composeDir`,
+page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVisible` (`hostSync()` watches the whole
+`<body>`, so later added modals count too, and sets `body.cv-chat-host-hidden` / `-modal` / `-overlap`; hide rules for hidden, phones + modal and print in
+`chat-widget.css`) and `onLinkHash {pattern, handler}` (hashchange of a chat link into the page). Hosts: CV-App
 `frontend/src/js/chatbot-host.js`, Kanban `app/frontend/chatbot-host.js`.
+
+- **Settings form** `chat-settings.js` (served as `/api/chat/settings.js`, public like the widget):
+  `window.cvChatSettings.mount(container, opts)` → `{load()}` builds the whole form of the service config (enable,
+  group Claude proxy: `claude_enabled`, proxy, timeout, MCP URL (only with `cfg.mcp`), Test; group Ollama (only with
+  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, key status, Test; Save, export
+  link, read-only system prompt). `opts`: `apiBase`, `lang` + `strings`, `idPrefix` / `testIdPrefix` (Kanban
+  `chatbot` → ids `chatbotProxy` …, test ids `chatbot-proxy` …), `classes` (the host's form classes;
+  `chatbot-group*` / `chatbot-check*` / `chatbot-prompt` are fixed), `appUrl()`, `exportHref`, `composeDir`, `unavailableText()`,
+  `onSaved()`. Save only after a successful load. Used by Kanban; the CV-App still has its own form
+  (`views/assets.js`).
 
 - **Look**: every colour / radius / font is a `--chat-*` token; defaults (CV-App look) on `:where(:root)` (zero
   specificity — any app `:root` rule wins). Panel box and header background are `:where(#cv-chat-…)` rules so app

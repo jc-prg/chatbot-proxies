@@ -80,6 +80,15 @@ body.cv-chat-disabled #cv-chat-panel { display: none !important; }
 .cvh-copy.copied { opacity: 1; color: #2E9E54; }
 .cvh-copy.failed { opacity: 1; color: #D9534F; }
 body.cv-chat-disabled #cv-chat-offline-tip { display: none !important; }
+/* Host page state (ChatbotHost.hideWhenVisible / modalSelector, chat-widget.js hostSync): no chat over a login
+   dialog; on phones (same query as the compact mode) none while a modal of the app is open; never in print */
+body.cv-chat-host-hidden :is(#cv-chat-bubble, #cv-chat-panel, #cv-chat-side, #cv-chat-offline-tip) { display: none !important; }
+@media (max-width: 600px), (pointer: coarse) and (max-height: 640px) {
+  body.cv-chat-host-modal :is(#cv-chat-bubble, #cv-chat-panel, #cv-chat-side, #cv-chat-offline-tip) { display: none !important; }
+}
+@media print {
+  #cv-chat-bubble, #cv-chat-panel, #cv-chat-side, #cv-chat-offline-tip { display: none !important; }
+}
 #cv-chat-bubble svg { width: 22px; height: 22px; fill: var(--chat-on-primary); }
 #cv-chat-bubble.pending {
   animation: cv-bubble-ping 1.5s ease-out infinite;

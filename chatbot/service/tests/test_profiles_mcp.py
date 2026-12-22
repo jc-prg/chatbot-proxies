@@ -174,6 +174,17 @@ def test_widget_served_with_etag(kanban):
     assert css.status_code == 200 and "text/css" in css.headers["content-type"] and "--chat-primary" in css.text
 
 
+def test_settings_form_served_with_etag(kanban):
+    """chat-settings.js (window.cvChatSettings): the settings form of the service config, public like the widget."""
+    from fastapi.testclient import TestClient
+    client = TestClient(kanban.app)
+    r = client.get("/api/chat/settings.js")
+    assert r.status_code == 200 and "javascript" in r.headers["content-type"]
+    assert "cvChatSettings" in r.text
+    etag = r.headers["etag"]
+    assert client.get("/api/chat/settings.js", headers={"If-None-Match": etag}).status_code == 304
+
+
 def test_widget_route_has_no_other_files(kanban):
     from fastapi.testclient import TestClient
     client = TestClient(kanban.app)

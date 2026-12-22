@@ -12,7 +12,8 @@ Profil `profiles/<CHATBOT_PROFILE>/` (profile.json + system_prompt.md):
 
 Async Job Queue: POST /message gibt sofort eine job_id zurück — Claude läuft als asyncio.Task im
 Hintergrund. Widgets synchronisieren den gemeinsamen Verlauf per GET /history?rev=N.
-Das Widget selbst (widget/chat-widget.js + .css) liefert dieser Dienst unter /api/chat/widget.* aus.
+Das Widget selbst (widget/chat-widget.js + .css) liefert dieser Dienst unter /api/chat/widget.* aus,
+das Einstellungsformular (widget/chat-settings.js) unter /api/chat/settings.js.
 """
 
 import asyncio
@@ -1307,7 +1308,8 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
 
 _widget_cache: dict = {}   # name -> (mtime, size, body, etag)
 WIDGET_FILES = {"widget.js": ("chat-widget.js", "text/javascript; charset=utf-8"),
-                "widget.css": ("chat-widget.css", "text/css; charset=utf-8")}
+                "widget.css": ("chat-widget.css", "text/css; charset=utf-8"),
+                "settings.js": ("chat-settings.js", "text/javascript; charset=utf-8")}
 
 
 def _widget_file(name: str):
@@ -1324,6 +1326,7 @@ def _widget_file(name: str):
 
 @app.get("/api/chat/widget.js")
 @app.get("/api/chat/widget.css")
+@app.get("/api/chat/settings.js")
 async def get_widget(request: Request, if_none_match: Optional[str] = Header(default=None)):
     name = request.url.path.rsplit("/", 1)[-1]
     try:

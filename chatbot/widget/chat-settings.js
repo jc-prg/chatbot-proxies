@@ -1,0 +1,320 @@
+/**
+ * Settings form of the chatbot service (chatbot repo, widget/; served by the service as /api/chat/settings.js).
+ * The config lives in the service: GET / PUT /api/chat/config, diagnosis POST /api/chat/config/test,
+ * system prompt GET /api/chat/system-prompt. The host app only gives it a container and its own classes:
+ *
+ *   const form = window.cvChatSettings.mount(container, opts);   // builds the markup once
+ *   form.load();                                                 // (re)loads the config from the service
+ *
+ * opts (all optional):
+ *   apiBase       base of the chat API, default ChatbotHost.apiBase or 'api/'
+ *   lang          'de' | 'en' (texts below), strings: overrides of single texts (app-specific descriptions)
+ *   idPrefix      element ids, default 'chatbot' → chatbotEnabled, chatbotProxy, chatbotSaveBtn …
+ *   testIdPrefix  data-testid prefix, default 'chatbot' → chatbot-enabled, chatbot-proxy, chatbot-save …
+ *   classes       the host's classes for the form parts (keys of DEFAULT_CLASSES); the structure classes
+ *                 chatbot-group*, chatbot-check*, chatbot-prompt, chatbot-save-row, chatbot-export are fixed
+ *   appUrl()      base URL of the app ({{app_url}} of the system prompt), default ChatbotHost.appUrl or the page
+ *   exportHref    link of "Export conversation", default apiBase + 'chat/export'
+ *   composeDir    folder name in the "service does not answer" hint, default ChatbotHost.composeDir
+ *   unavailableText(status, detail)  own text when GET config fails (falsy = the default text)
+ *   onSaved(cfg)  after a successful save (e.g. the app's "saved" toast)
+ * Needs chat-widget.js for the diagnosis hints (window.cvChatHintHtml) and cvChatSetEnabled / cvChatCheckReachable;
+ * works without it (plain hint text).
+ */
+(function () {
+  const HOST = window.ChatbotHost || {};
+  const STRINGS = {
+    de: {
+      enable: 'Chat-Bot aktivieren', enableDesc: 'Assistent unten rechts.',
+      claudeGroup: 'Claude-Proxy', configured: 'Eingerichtet und aktiv',
+      useClaude: 'Claude verwenden', useClaudeDesc: 'Claude (sonnet / opus) über den Claude-Proxy auf dem Host. Nur abschaltbar, solange Ollama aktiv ist.',
+      proxy: 'Claude-Proxy', timeout: 'Timeout (s)', mcpUrl: 'MCP-URL (Host)',
+      defaultsHint: 'Leere Felder nutzen die Vorgaben aus der <code>.env</code> (grau angezeigt). Die MCP-URL ist die Adresse, unter der Claude auf dem Host die App erreicht.',
+      test: 'Verbindung testen', checking: 'Prüfe …',
+      ollamaGroup: 'Ollama-Proxy', useOllama: 'Ollama verwenden',
+      useOllamaDesc: 'Zweites Modell-Backend: der Ollama-Proxy im LAN (Web, Code-Sandbox, Skills, Bilder, Dateien). Modelle im Modellmenü des Widgets wählen; ein Backendwechsel beginnt ein neues Gespräch.',
+      ollamaUrl: 'Ollama-Proxy-URL', defaultModel: 'Standardmodell', proxyDefault: 'Proxy-Vorgabe', fileMode: 'Dateimodus',
+      fileSession: 'Session-Ordner je Gespräch', fileDirectory: 'Festes Verzeichnis',
+      tools: 'Tools', toolsDesc: 'Ollama darf die Tools des MCP-Servers aufrufen (inkl. dieser App).',
+      skills: 'Skills', skillsDesc: 'Die auf dem MCP-Host abgelegten Skills anbieten.',
+      keysMissing: 'Nicht in der .env gesetzt: {keys} (danach den chatbot-Container neu bauen).', keysSet: 'Schlüssel in der .env gesetzt.',
+      keysHint: 'Die Schlüssel <code>OLLAMA_PROXY_KEY</code> / <code>OLLAMA_MCP_KEY</code> stehen nur in der <code>.env</code>.',
+      save: 'Speichern', export: 'Gespräch exportieren (Markdown)',
+      prompt: 'System-Prompt', promptInfo: '({n} Zeichen, mit der ersten Nachricht einer Session gesendet)',
+      promptHint: 'Vorlage <code>service/profiles/{profile}/system_prompt.md</code> im chatbot-Repo – eine Änderung braucht einen Neubau des <code>chatbot</code>-Containers.',
+      noAnswer: 'Der Chatbot-Dienst antwortet nicht (HTTP {status}). Starten (im Ordner {dir}): docker compose up -d chatbot',
+      unreachable: 'Der Chatbot-Dienst ist nicht erreichbar.', notReachable: 'Nicht erreichbar.',
+      connError: 'Verbindungsfehler',
+    },
+    en: {
+      enable: 'Enable chat bot', enableDesc: 'Assistant at the bottom right.',
+      claudeGroup: 'Claude proxy', configured: 'Configured and enabled',
+      useClaude: 'Use Claude', useClaudeDesc: 'Claude (sonnet / opus) via the Claude proxy on the host. Can only be switched off while Ollama is enabled.',
+      proxy: 'Claude proxy', timeout: 'Timeout (s)', mcpUrl: 'MCP URL (host)',
+      defaultsHint: 'Empty fields use the defaults from <code>.env</code> (shown greyed). The MCP URL is where Claude, running on the host, reaches this app.',
+      test: 'Test connection', checking: 'Checking …',
+      ollamaGroup: 'Ollama proxy', useOllama: 'Use Ollama',
+      useOllamaDesc: 'Second model backend: the Ollama proxy in the LAN (web, code sandbox, skills, images, files). Pick its models in the widget\'s model menu; switching backend starts a new conversation.',
+      ollamaUrl: 'Ollama proxy URL', defaultModel: 'Default model', proxyDefault: 'proxy default', fileMode: 'File mode',
+      fileSession: 'Session folder per conversation', fileDirectory: 'Fixed directory',
+      tools: 'Tools', toolsDesc: 'Let Ollama call the MCP server\'s tools (incl. this app).',
+      skills: 'Skills', skillsDesc: 'Offer the skills stored on the MCP host.',
+      keysMissing: 'Not set in .env: {keys} (then rebuild the chatbot container).', keysSet: 'Keys set in .env.',
+      keysHint: 'The keys <code>OLLAMA_PROXY_KEY</code> / <code>OLLAMA_MCP_KEY</code> only live in <code>.env</code>.',
+      save: 'Save', export: 'Export conversation (Markdown)',
+      prompt: 'System prompt', promptInfo: '({n} characters, sent with the first message of a session)',
+      promptHint: 'Template <code>service/profiles/{profile}/system_prompt.md</code> in the chatbot repo — a change needs a rebuild of the <code>chatbot</code> container.',
+      noAnswer: 'The chatbot service does not answer (HTTP {status}). Start it (in the folder {dir}): docker compose up -d chatbot',
+      unreachable: 'The chatbot service is not reachable.', notReachable: 'Not reachable.',
+      connError: 'Connection error',
+    },
+  };
+  const DEFAULT_CLASSES = {
+    item: 'cvs-item', itemInfo: 'cvs-item-info', itemLabel: 'cvs-item-label', itemDesc: 'cvs-item-desc',
+    toggle: 'cvs-toggle', toggleTrack: 'cvs-toggle-track', fieldRow: 'cvs-row', fieldLabel: 'cvs-label',
+    input: 'cvs-input', btn: 'cvs-btn', btnPrimary: 'cvs-btn cvs-btn-primary', hint: 'cvs-hint',
+    actions: 'cvs-actions', result: 'cvs-result', resultOk: 'cvs-result--ok', resultErr: 'cvs-result--err',
+    fold: 'cvs-fold', foldSummary: 'cvs-item-label', unavailable: 'cvs-item-desc',
+  };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function mount(container, opts = {}) {
+    const API = opts.apiBase || HOST.apiBase || 'api/';
+    const TXT = { ...STRINGS[opts.lang === 'de' ? 'de' : 'en'], ...(opts.strings || {}) };
+    const t = (k, vars) => { const s = TXT[k] ?? k; return vars ? s.replace(/\{(\w+)\}/g, (m, n) => (n in vars ? vars[n] : m)) : s; };
+    const C = { ...DEFAULT_CLASSES, ...(opts.classes || {}) };
+    const P = opts.idPrefix || 'chatbot', T = opts.testIdPrefix || 'chatbot';
+    const appUrl = () => {
+      try { return (opts.appUrl || HOST.appUrl)?.() || new URL('./', location.href.split('#')[0]).href; }
+      catch (_) { return location.origin + '/'; }
+    };
+    // id + data-testid of one element: a('Proxy', 'proxy') → id="chatbotProxy" data-testid="chatbot-proxy"
+    const a = (id, tid) => `id="${P}${id}"${tid ? ` data-testid="${T}-${tid}"` : ''}`;
+    const $ = id => container.querySelector('#' + P + id);
+
+    const toggleItem = (id, tid, label, desc) => `
+      <label class="${C.item}">
+        <div class="${C.itemInfo}"><div class="${C.itemLabel}">${label}</div>${desc ? `<div class="${C.itemDesc}">${desc}</div>` : ''}</div>
+        <div class="${C.toggle}"><input type="checkbox" ${a(id, tid)}><span class="${C.toggleTrack}"></span></div>
+      </label>`;
+    const field = (id, label, input, rowId) => `
+      <div class="${C.fieldRow}"${rowId ? ' ' + a(rowId) : ''}><label class="${C.fieldLabel}" for="${P}${id}">${label}</label>${input}</div>`;
+    const text = (id, tid, type = 'text', extra = '') =>
+      `<input ${a(id, tid)} class="${C.input}" type="${type}" autocomplete="off" spellcheck="false"${extra}>`;
+    const resultBox = (id, tid) => `<div ${a(id, tid)} class="${C.result} chatbot-checks" style="display:none"></div>`;
+    const group = (id, tid, title, body, hidden) => `
+      <details class="chatbot-group" ${a(id, tid)}${hidden ? ' style="display:none"' : ''}>
+        <summary><span class="chatbot-group-title">${title}</span><span class="chatbot-group-ok" ${a(id + 'Ok', tid + '-ok')} title="${esc(t('configured'))}" hidden>✓</span></summary>
+        <div class="chatbot-group-body">${body}</div>
+      </details>`;
+
+    container.innerHTML = `
+      <p class="${C.unavailable}" ${a('Unavailable', 'unavailable')} style="display:none"></p>
+      <div ${a('Fields', 'fields')}>
+        ${toggleItem('Enabled', 'enabled', t('enable'), t('enableDesc'))}
+        ${group('Claude', 'claude', t('claudeGroup'), `
+          ${toggleItem('ClaudeEnabled', 'claude-enabled', t('useClaude'), t('useClaudeDesc'))}
+          ${field('Proxy', t('proxy'), text('Proxy', 'proxy'))}
+          ${field('Timeout', t('timeout'), `<input ${a('Timeout', 'timeout')} class="${C.input}" type="number" step="10">`)}
+          ${field('McpUrl', t('mcpUrl'), text('McpUrl', 'mcp-url', 'url'), 'McpRow')}
+          <p class="${C.hint}">${t('defaultsHint')}</p>
+          <div class="${C.actions}"><button class="${C.btn}" ${a('TestBtn', 'test')}>${t('test')}</button></div>
+          ${resultBox('Result', 'result')}`)}
+        ${group('Ollama', 'ollama', t('ollamaGroup'), `
+          ${toggleItem('OllamaEnabled', 'ollama-enabled', t('useOllama'), t('useOllamaDesc'))}
+          ${field('OllamaUrl', t('ollamaUrl'), text('OllamaUrl', 'ollama-url'))}
+          ${field('OllamaModel', t('defaultModel'), text('OllamaModel', 'ollama-model', 'text', ` placeholder="${esc(t('proxyDefault'))}"`))}
+          ${field('OllamaTimeout', t('timeout'), `<input ${a('OllamaTimeout', 'ollama-timeout')} class="${C.input}" type="number" step="10">`)}
+          ${field('OllamaFileMode', t('fileMode'), `<select ${a('OllamaFileMode', 'ollama-filemode')} class="${C.input}">
+              <option value="session">${t('fileSession')}</option><option value="directory">${t('fileDirectory')}</option></select>`)}
+          ${toggleItem('OllamaTools', 'ollama-tools', t('tools'), t('toolsDesc'))}
+          ${toggleItem('OllamaSkills', 'ollama-skills', t('skills'), t('skillsDesc'))}
+          <p class="${C.hint}" ${a('OllamaKeys', 'ollama-keys')}></p>
+          <p class="${C.hint}">${t('keysHint')}</p>
+          <div class="${C.actions}"><button class="${C.btn}" ${a('OllamaTestBtn', 'ollama-test')}>${t('test')}</button></div>
+          ${resultBox('OllamaResult', 'ollama-result')}`, true)}
+        <div class="${C.actions} chatbot-save-row">
+          <button class="${C.btnPrimary}" ${a('SaveBtn', 'save')}>${t('save')}</button>
+          <a ${a('ExportLink', 'export')} class="chatbot-export" href="${esc(opts.exportHref || API + 'chat/export')}">${t('export')}</a>
+        </div>
+        <details class="${C.fold}" ${a('PromptFold')}>
+          <summary class="${C.foldSummary}">${t('prompt')} <span ${a('PromptInfo')} class="${C.hint}"></span></summary>
+          <textarea ${a('Prompt', 'prompt')} class="${C.input} chatbot-prompt" rows="12" readonly></textarea>
+          <p class="${C.hint}" ${a('PromptHint')}></p>
+        </details>
+      </div>`;
+
+    let loaded = false;
+
+    function showResult(html, ok, id = 'Result') {
+      const el = $(id);
+      el.innerHTML = html;
+      el.className = `${C.result} chatbot-checks` + (ok === false ? ' ' + C.resultErr : ok ? ' ' + C.resultOk : '');
+      el.style.display = html ? '' : 'none';
+    }
+
+    /** Diagnosis stages (container / proxy / Claude / MCP / Ollama) with the service's hints. */
+    function renderChecks(d, keep) {
+      const icon = ok => (ok === true ? '✓' : ok === false ? '✗' : '–');
+      const rows = (d.checks || []).filter(c => !keep || keep(c.key)).map(c => `
+        <div class="chatbot-check chatbot-check--${c.ok === true ? 'ok' : c.ok === false ? 'err' : 'na'}" data-testid="${T}-check-${esc(c.key)}">
+          <span class="chatbot-check-icon">${icon(c.ok)}</span>
+          <span class="chatbot-check-label">${esc(c.label)}</span>
+          <span class="chatbot-check-detail">${esc(c.detail || '')}</span>
+          ${c.ok === false && c.hint ? `<div class="chatbot-check-hint">${window.cvChatHintHtml ? window.cvChatHintHtml(c.hint) : esc(c.hint)}</div>` : ''}
+        </div>`).join('');
+      return (d.ok || keep ? '' : `<div class="chatbot-check-msg">${esc(d.message || t('notReachable'))}</div>`) + rows;
+    }
+
+    async function loadPrompt() {
+      try {
+        const r = await fetch(API + 'chat/system-prompt?app_url=' + encodeURIComponent(appUrl()));
+        if (!r.ok) return;
+        const d = await r.json();
+        let txt = d.template || '';
+        for (const [k, v] of Object.entries(d.values || {})) txt = txt.split('{{' + k + '}}').join(v);
+        $('Prompt').value = txt;
+        $('PromptInfo').textContent = t('promptInfo', { n: (d.chars || txt.length).toLocaleString(opts.lang === 'de' ? 'de-DE' : 'en-GB') });
+      } catch (_) { /* service down: the fold stays empty */ }
+    }
+
+    /** Green check right of a group heading: configured and enabled. */
+    function updateBadges() {
+      $('ClaudeOk').hidden = !$('ClaudeEnabled').checked;
+      if ($('Ollama').style.display === 'none') return;
+      const url = $('OllamaUrl');
+      const configured = !!(url.value.trim() || url.placeholder.startsWith('http')) && !$('OllamaKeys').dataset.missing;
+      $('OllamaOk').hidden = !($('OllamaEnabled').checked && configured);
+    }
+    ['ClaudeEnabled', 'OllamaEnabled', 'OllamaUrl'].forEach(id => {
+      $(id).addEventListener('input', updateBadges);
+      $(id).addEventListener('change', updateBadges);
+    });
+
+    /** Ollama group (second backend): filled from cfg.ollama; the keys themselves never reach the browser. */
+    function loadOllama(cfg) {
+      $('Ollama').style.display = cfg.ollama_available ? '' : 'none';
+      if (!cfg.ollama_available) return;
+      const o = cfg.ollama || {};
+      $('OllamaEnabled').checked = !!o.enabled;
+      $('OllamaUrl').value = o.url || '';
+      $('OllamaUrl').placeholder = cfg.ollama_default_url || 'http://host:8098';
+      $('OllamaModel').value = o.model || '';
+      $('OllamaTimeout').value = o.timeout || '';
+      $('OllamaTimeout').min = cfg.ollama_timeout_min || 30;
+      $('OllamaTimeout').max = cfg.ollama_timeout_max || 900;
+      $('OllamaFileMode').value = o.file_mode === 'directory' ? 'directory' : 'session';
+      $('OllamaTools').checked = o.tools !== false;
+      $('OllamaSkills').checked = o.skills !== false;
+      const missing = [];
+      if (!cfg.ollama_key_set) missing.push('OLLAMA_PROXY_KEY');
+      if (!cfg.ollama_mcp_key_set) missing.push('OLLAMA_MCP_KEY');
+      $('OllamaKeys').textContent = missing.length ? t('keysMissing', { keys: missing.join(', ') }) : t('keysSet');
+      $('OllamaKeys').dataset.missing = missing.join(',');
+    }
+
+    function ollamaBody() {
+      if ($('Ollama').style.display === 'none') return null;
+      const timeout = $('OllamaTimeout').value.trim();
+      return {
+        enabled: $('OllamaEnabled').checked,
+        url: $('OllamaUrl').value.trim(),
+        model: $('OllamaModel').value.trim(),
+        tools: $('OllamaTools').checked,
+        skills: $('OllamaSkills').checked,
+        file_mode: $('OllamaFileMode').value,
+        ...(timeout ? { timeout: Number(timeout) } : {}),
+      };
+    }
+
+    function unavailable(msg) {
+      $('Unavailable').textContent = msg;
+      $('Unavailable').style.display = '';
+      $('Fields').style.display = 'none';
+      loaded = false;
+    }
+
+    async function load() {
+      showResult('');
+      try {
+        const r = await fetch(API + 'chat/config');
+        if (!r.ok) {
+          const detail = (await r.json().catch(() => ({}))).detail || '';
+          return unavailable(typeof opts.unavailableText === 'function' && opts.unavailableText(r.status, detail)
+            || t('noAnswer', { status: r.status, dir: opts.composeDir || HOST.composeDir || 'CV-App' }));
+        }
+        const cfg = await r.json();
+        $('Unavailable').style.display = 'none';
+        $('Fields').style.display = '';
+        $('Enabled').checked = cfg.enabled !== false;
+        $('ClaudeEnabled').checked = cfg.claude_enabled !== false;
+        $('Proxy').value = cfg.proxy || '';
+        $('Proxy').placeholder = cfg.default_proxy || '';
+        $('Timeout').value = cfg.timeout || '';
+        $('Timeout').min = cfg.timeout_min || 90;
+        $('Timeout').max = cfg.timeout_max || 600;
+        $('Timeout').placeholder = cfg.timeout_default || 180;
+        $('McpRow').style.display = cfg.mcp === false ? 'none' : '';
+        $('McpUrl').value = cfg.mcp_url || '';
+        $('McpUrl').placeholder = cfg.default_mcp_url || 'http://127.0.0.1:<port>/api/mcp';
+        $('PromptHint').innerHTML = t('promptHint', { profile: esc(cfg.profile || '<profile>') });
+        loadOllama(cfg);
+        updateBadges();
+        loaded = true;
+        loadPrompt();
+      } catch (_) {
+        unavailable(t('unreachable'));
+      }
+    }
+
+    $('SaveBtn').addEventListener('click', async () => {
+      if (!loaded) return;   // never overwrite the service's config with unknown form values
+      const timeout = $('Timeout').value.trim();
+      const body = {
+        enabled: $('Enabled').checked,
+        claude_enabled: $('ClaudeEnabled').checked,
+        proxy: $('Proxy').value.trim(),
+        ...($('McpRow').style.display === 'none' ? {} : { mcp_url: $('McpUrl').value.trim() }),
+        ...(timeout ? { timeout: Number(timeout) } : {}),
+      };
+      const ollama = ollamaBody();
+      if (ollama) body.ollama = ollama;
+      try {
+        const r = await fetch(API + 'chat/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { showResult(`✗ ${esc(d.detail || d.error || 'HTTP ' + r.status)}`, false); return; }
+        showResult('');
+        showResult('', null, 'OllamaResult');
+        window.cvChatSetEnabled?.(d.enabled !== false);
+        try { opts.onSaved?.(d); } catch (_) { /* host hook */ }
+        loadPrompt();
+      } catch (_) { showResult(`✗ ${esc(t('connError'))}`, false); }
+    });
+
+    /** Test connection of one group: shows only that group's diagnosis stages. */
+    function bindTest(btnId, resultId, build, keep) {
+      $(btnId).addEventListener('click', async () => {
+        const btn = $(btnId);
+        btn.disabled = true;
+        showResult(esc(t('checking')), null, resultId);
+        try {
+          const r = await fetch(API + 'chat/config/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(build()) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) showResult(`✗ ${esc(d.detail || d.error || 'HTTP ' + r.status)}`, false, resultId);
+          else {
+            const ok = (d.checks || []).filter(c => keep(c.key)).every(c => c.ok !== false);
+            showResult(renderChecks(d, keep), ok, resultId);
+            window.cvChatCheckReachable?.(true);
+          }
+        } catch (_) { showResult(`✗ ${esc(t('connError'))}`, false, resultId); }
+        btn.disabled = false;
+      });
+    }
+    bindTest('TestBtn', 'Result', () => ({ proxy: $('Proxy').value.trim(), claude_test: true }), k => !k.startsWith('ollama_'));
+    bindTest('OllamaTestBtn', 'OllamaResult', () => ({ proxy: $('Proxy').value.trim(), ollama_url: $('OllamaUrl').value.trim() }), k => k.startsWith('ollama_'));
+
+    return { load };
+  }
+
+  window.cvChatSettings = { mount };
+})();
