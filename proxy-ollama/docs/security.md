@@ -47,6 +47,10 @@
   the excludes. Skill text is still instructions for the model: whoever can write skill folders on the host
   controls part of the prompt. Keys with a `subdir` also see the skills at the workspace root – use a skill list
   if that is not wanted. Skill scripts run only in the `code-runner` sandbox and need `run_code` as well.
+  `create_skill` (own right `create_skills`, off by default, needs `read_write`) deliberately lets a model write
+  skills – i.e. instructions later runs follow – but only into `<key root>/.claude/skills/`, only for names its
+  `skills` right covers, never at the workspace root of a `subdir` key (a key copy may shadow a workspace skill
+  for that key only), and never overwriting without `overwrite`. Grant it only where the model's input is trusted.
 - **Proxy file endpoints** (`/mcp/tools`, `/file`, `/upload`, used by the test client): they need the proxy key and
   reach the workspace only through the MCP tools `read_file` / `write_file` with the MCP key of the request (or
   `MCP_ACCESS_KEY`), so the key's rights, excludes and access log apply as for the model. Uploads go only to new

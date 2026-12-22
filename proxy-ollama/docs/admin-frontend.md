@@ -57,7 +57,7 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   local network, internet; only active when running code is allowed), skills (off / all / selected: the
   skills found for the saved key's subdir and the workspace root are listed with checkboxes, names of skills that do
   not exist yet can be typed; a yellow box warns about skill names that exist more than once and about invalid
-  skills), other MCP servers (one checkbox per defined server), models for the proxy (“All models (incl. new ones)”
+  skills; “Allow creating skills” sets `create_skills`), other MCP servers (one checkbox per defined server), models for the proxy (“All models (incl. new ones)”
   or a checkbox per installed model – the list comes from the proxy's Ollama – plus a field for names that are not
   installed; the proxy enforces them when a request runs with the key, see [proxy.md](proxy.md#model-rights)), extra
   excludes, URL allow/deny lists, per-key byte

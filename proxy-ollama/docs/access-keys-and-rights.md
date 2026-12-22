@@ -33,13 +33,14 @@ docker compose exec mcp-server python -m app.cli list-keys
 | `run_local_network` | `false` | Scripts may reach private addresses (LAN, Docker host) – never the MCP stack itself |
 | `run_internet` | `false` | Scripts may reach public addresses |
 | `skills` | `false` | Skills (see [mcp-tools.md](mcp-tools.md#skills)): `false` = off, `true` = all skills found for the key (also future ones), or a list of skill names. Never implied by `tools: null` |
+| `create_skills` | `false` | Allows `create_skill`: the model may write skills into `<key root>/.claude/skills/` (only names the `skills` right covers; needs `skills` and mode `read_write`). Never implied by `tools: null` |
 | `file_modes` | `["directory"]` | Where the file tools work: `directory` (the key root) and/or `session` (an own folder per session, chosen per request with the header `X-MCP-Session`; see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)). At least one |
 | `session_ttl_days` | `null` | Lifetime of the key's new sessions in days (1–30); `null` = `MCP_SESSION_TTL_DAYS` of the server. A request may still choose its own (`session_ttl_days` of `/run`, `ttl_days` of `POST /sessions`), and the expiry of a single session can be changed later |
 | `mcp_servers` | `[]` | Names of other MCP servers (see [mcp-tools.md](mcp-tools.md#other-mcp-servers)) whose tools the key may use. Never implied by `tools: null`; `mode`, `tools`, `subdir` and the limits do **not** apply to them – the server's stored credentials decide what is allowed |
 | `models` | `null` | Ollama models the key may use **via the proxy** (n8n, test client): `null` = all models, or a list of model names (an empty list = none). The proxy enforces it before a model call – the MCP server itself never calls a model – and asks the MCP server with the key on every `/run`, so changes take effect right away; a run is refused when the MCP server cannot be reached. Test sessions inherit the right |
 
 Allowed tools = in `tools` (or all) AND (not a write tool OR effective mode is `read_write`) AND (not a code tool
-OR (`run_code` AND the runner is configured)) AND (not a skill tool OR `skills` is not `false`).
+OR (`run_code` AND the runner is configured)) AND (not a skill tool OR `skills` is not `false`) AND (not `create_skill` OR `create_skills`).
 Plus the tools of every enabled server in `mcp_servers`. Rights changes take effect with the next request.
 
 ## Admin API

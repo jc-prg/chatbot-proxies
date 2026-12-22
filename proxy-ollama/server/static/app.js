@@ -103,7 +103,8 @@ async function loadKeys() {
         fileModesNote(k.rights.file_modes, k.rights.session_ttl_days)),
       el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`,
         k.rights.skills ? el("div", { class: "muted small" },
-          k.rights.skills === true ? "+ all skills" : `+ ${k.rights.skills.length} skill(s)`) : null,
+          (k.rights.skills === true ? "+ all skills" : `+ ${k.rights.skills.length} skill(s)`)
+          + (k.rights.create_skills ? " · may create" : "")) : null,
         (k.rights.mcp_servers || []).length ? el("div", { class: "muted small" },
           "+ MCP: " + k.rights.mcp_servers.join(", ")) : null,
         Array.isArray(k.rights.models) ? el("div", { class: "muted small" },
@@ -250,7 +251,8 @@ function sectionSummaries() {
     code: [!$("f-runcode").checked ? "off" : !cfg.config.runner_enabled ? "on – runner not configured"
       : "on" + (grants.length ? " · " + grants.join(" · ") : " · sandbox copy, no network"),
       $("f-runcode").checked && grants.length > 0],
-    skills: [skillsMode === "off" ? "off" : skillsMode === "all" ? "all skills" : `${skillCount} selected`, false],
+    skills: [(skillsMode === "off" ? "off" : skillsMode === "all" ? "all skills" : `${skillCount} selected`)
+      + (skillsMode !== "off" && $("f-createskills").checked ? " · may create" : ""), false],
     servers: [servers.length ? servers.join(", ") : (state.servers || []).length ? "none" : "none defined", false],
     models: [allModels ? "all models" : `${modelNames.length}${state.ollamaModels?.length ? ` of ${state.ollamaModels.length}` : ""} selected`, false],
     restrictions: [ex || allow || deny ? [ex ? `${ex} excluded` : "", allow ? `allow ${allow} host(s)` : "",
@@ -445,6 +447,7 @@ function openEditor(k) {
   $("f-runcode-off").hidden = !!state.config.config.runner_enabled;
   const sk = r.skills;
   $("f-skills-mode").value = sk === true ? "all" : Array.isArray(sk) && sk.length ? "list" : "off";
+  $("f-createskills").checked = !!r.create_skills;
   state.skillNames = Array.isArray(sk) ? sk : [];
   state.skillsFound = [];
   state.skillWarnings = [];
@@ -493,6 +496,7 @@ function collectForm() {
       run_local_network: $("f-runlocal").checked,
       run_internet: $("f-runinet").checked,
       skills: collectSkills(),
+      create_skills: $("f-createskills").checked,
       mcp_servers: [...$("f-servers").querySelectorAll("input:checked")].map((i) => i.value),
       file_modes: collectFileModes(),
       session_ttl_days: $("f-session-ttl").value ? Number($("f-session-ttl").value) : null,

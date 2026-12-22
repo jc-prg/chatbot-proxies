@@ -170,7 +170,7 @@ Example: [`examples/skills/csv-insights`](../examples/skills/csv-insights/SKILL.
 over 256 KB are skipped (warning). At most 200 skills. `allowed-tools` is applied by the proxy (see
 [proxy.md](proxy.md)); other MCP clients get it in `list_skills`/`load_skill`.
 
-Skills are **read-only**: `.claude` and `.skills` are always hidden from the file tools (whatever `MCP_EXCLUDE_NAMES`
+Skills are **read-only** for the file tools: `.claude` and `.skills` are always hidden from them (whatever `MCP_EXCLUDE_NAMES`
 says), so a model cannot read them with `read_file` or change them with `write_file`. Only the skill tools read
 them, through `Resolver.for_skills` (excludes such as `.env`/`.git` and the symlink rules still apply inside skill
 folders; symlinked containers and skill folders are ignored). The tools need the key right `skills`
@@ -182,12 +182,24 @@ folders; symlinked containers and skill folders are ignored). The tools need the
 | `load_skill` | `name` | metadata `{name, description, origin, allowed_tools?, files, truncated?}` + SKILL.md body (without frontmatter; cut at `MCP_MAX_READ_BYTES`) |
 | `read_skill_file` | `name`, `path` (relative to the skill folder), `encoding`, `offset`, `max_bytes` | like `read_file`, plus `skill` |
 | `run_skill_script` | `name`, `path` (.js/.cjs/.mjs or .py in the skill), `args`, `workspace_root`, `timeout` | like `run_js`, plus `skill`, `workspace_root?` / `workspace?` |
+| `create_skill` | `name`, `description`, `instructions` (SKILL.md body), `allowed_tools?`, `files?` (`[{path, content, encoding?}]`, max. 50), `overwrite` | `{skill, created, files, size, note, shadows?}` |
 
 `run_skill_script` additionally needs `run_code` and the runner. The run directory contains the skill folder as
 `skill/` and, with `workspace_root`, that directory of the key as `workspace/` (copied like `run_js` does); the script
 runs as `skill/<path>` with cwd = its directory. The key's grants apply (with `run_workspace` the key root is at
 `/workspace` instead of the `workspace/` copy). A key restricted to a skill list cannot see or load other skills
 ("unknown skill").
+
+`create_skill` needs the key right `create_skills` (plus `skills` and mode `read_write`) and writes
+`<key root>/.claude/skills/<name>/` – always the key root, also in session mode, so the skill is found by later
+requests (highest precedence). The server writes `SKILL.md` itself (frontmatter `name`, `description`,
+`allowed-tools` from the arguments, then `instructions`), the supporting files first and `SKILL.md` last. Rules: the
+name must be covered by the key's `skills` right; a skill of that name (anywhere in the key's roots) or an existing
+folder is refused unless `overwrite` – then `SKILL.md` and the given files are replaced and other files of the folder
+stay; a skill of the same name at the workspace root is never changed but shadowed for this key (`shadows`). File
+paths are checked like other skill paths (no `..`, excludes such as `.env`, no symlinks; `SKILL.md` itself only via
+`instructions`); each file is limited by `MCP_MAX_WRITE_BYTES`, `SKILL.md` also by 256 KB. The access log keeps the
+name, description and file paths, never `instructions` or file contents.
 
 Tools with long text (`read_file`, `read_document`, `load_skill`, `read_skill_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
 (with `"content_follows"`), then the unescaped text – easier for LLMs to read.

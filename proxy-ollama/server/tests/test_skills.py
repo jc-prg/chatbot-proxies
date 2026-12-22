@@ -7,7 +7,7 @@ import pytest
 
 from app import skills, tools_fs, tools_skills
 from app.keys import RightsError, normalize_rights
-from app.paths import Denied, NotFound, Resolver
+from app.paths import Denied, Invalid, NotFound, Resolver
 from conftest import make_kc, make_resolver
 from test_http import admin, create_key, run, servers  # noqa: F401 - fixture
 from test_tools_exec import FakeRunner, runner  # noqa: F401 - fixture
@@ -216,3 +216,87 @@ def test_skills_over_mcp_and_admin(servers, skilled):  # noqa: F811
     assert data["conflicts"][0]["name"] == "pdf" and data["warnings"]
     _, logs = admin(admin_url, "GET", f"/api/logs?key_id={key_id}&tool=load_skill")
     assert all("Key pdf" not in json.dumps(l) for l in logs["logs"])
+
+
+# ---------------------------------------------------------------- create_skill
+
+def test_create_skill_needs_its_own_right(settings):
+    assert "create_skill" not in make_kc(settings, mode="read_write", skills=True).allowed_tools()
+    assert "create_skill" not in make_kc(settings, skills=True, create_skills=True).allowed_tools()   # read-only
+    assert "create_skill" not in make_kc(settings, mode="read_write", create_skills=True).allowed_tools()
+    assert "create_skill" in make_kc(settings, mode="read_write", skills=True, create_skills=True).allowed_tools()
+    with pytest.raises(RightsError):
+        normalize_rights({"create_skills": "yes"})
+
+
+def test_create_skill_writes_a_loadable_skill(settings, workspace):
+    kc = make_kc(settings, mode="read_write", subdir="sub", skills=True, create_skills=True)
+    out = tools_skills.create_skill(kc, None, "csv-sum", "Sum up\n a CSV file.", "\n# Steps\n1. Read it.\n",
+                                    allowed_tools=["read_file", "run_python"],
+                                    files=[{"path": "scripts/sum.py", "content": "print(1)\n"},
+                                           {"path": "data.bin", "content": "AAE=", "encoding": "base64"}]).data
+    assert out["created"] and out["files"] == ["scripts/sum.py", "data.bin", "SKILL.md"]
+    folder = workspace / "sub" / ".claude" / "skills" / "csv-sum"
+    assert (folder / "data.bin").read_bytes() == b"\x00\x01"
+    loaded = tools_skills.load_skill(kc, None, "csv-sum").data
+    assert loaded["description"] == "Sum up a CSV file." and loaded["content"] == "# Steps\n1. Read it.\n"
+    assert loaded["allowed_tools"] == ["read_file", "run_python"] and loaded["origin"] == "key"
+    assert loaded["files"] == ["data.bin", "scripts/sum.py"]
+    # exists: refused without overwrite; with it SKILL.md and the given files change, others stay
+    with pytest.raises(Invalid, match="already exists"):
+        tools_skills.create_skill(kc, None, "csv-sum", "x", "y")
+    out = tools_skills.create_skill(kc, None, "csv-sum", "New.", "New steps.", overwrite=True).data
+    assert not out["created"] and (folder / "data.bin").exists()
+    assert tools_skills.load_skill(kc, None, "csv-sum").data["content"] == "New steps.\n"
+
+
+def test_create_skill_checks(settings, skilled):
+    kc = make_kc(settings, mode="read_write", subdir="sub", skills=["mine", "shared"], create_skills=True)
+    with pytest.raises(Denied, match="not permitted"):
+        tools_skills.create_skill(kc, None, "other", "d", "i")
+    for files, msg in (([{"path": ".env", "content": "x"}], "excluded"),
+                       ([{"path": "SKILL.md", "content": "x"}], "SKILL.md"),
+                       ([{"path": "../x", "content": "x"}], "'..'"),
+                       ([{"path": "a", "content": "x"}, {"path": "./a", "content": "y"}], "twice"),
+                       ([{"path": "big", "content": "x" * 1001}], "write limit")):
+        with pytest.raises((Invalid, Denied), match=msg):
+            tools_skills.create_skill(kc, None, "mine", "d", "i", files=files)
+    with pytest.raises(Invalid):
+        tools_skills.create_skill(kc, None, "mine", "   ", "i")
+    assert not (skilled / "sub" / ".claude" / "skills" / "mine").exists()     # nothing written on errors
+    # a workspace skill of the same name is not changed; with overwrite the key's own copy shadows it
+    with pytest.raises(Invalid, match=r"\.skills/shared"):
+        tools_skills.create_skill(kc, None, "shared", "d", "i")
+    out = tools_skills.create_skill(kc, None, "shared", "Mine.", "i", overwrite=True).data
+    assert out["shadows"] == ".skills/shared"
+    assert (skilled / ".skills" / "shared" / "SKILL.md").read_text().count("Shared skill.") == 1
+    assert skills.get(kc, "shared").origin == "key"
+
+
+def test_create_skill_refuses_symlinked_container(settings, workspace, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (workspace / ".claude").mkdir()
+    os.symlink(tmp_path / "elsewhere", workspace / ".claude" / "skills")
+    kc = make_kc(settings, mode="read_write", skills=True, create_skills=True)
+    with pytest.raises(Denied):
+        tools_skills.create_skill(kc, None, "x", "d", "i")
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_create_skill_over_mcp_logs_no_content(servers, workspace):  # noqa: F811
+    mcp_url, admin_url = servers
+    key_id, secret = create_key(admin_url, mode="read_write", skills=True, create_skills=True)
+
+    async def body(s):
+        names = [t.name for t in (await s.list_tools()).tools]
+        made = await s.call_tool("create_skill", {"name": "notes", "description": "Take notes.",
+                                                  "instructions": "TOPSECRET steps",
+                                                  "files": [{"path": "t.md", "content": "TOPSECRET file"}]})
+        loaded = await s.call_tool("load_skill", {"name": "notes"})
+        return names, made, loaded
+
+    names, made, loaded = run(mcp_url, secret, body)
+    assert "create_skill" in names and not made.isError
+    assert loaded.content[1].text == "TOPSECRET steps\n"
+    _, logs = admin(admin_url, "GET", f"/api/logs?key_id={key_id}&tool=create_skill")
+    assert logs["logs"] and all("TOPSECRET" not in json.dumps(l) for l in logs["logs"])

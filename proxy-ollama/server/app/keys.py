@@ -53,6 +53,7 @@ def default_rights() -> dict:
         "max_download_bytes": None,
         "run_code": False,          # code tools (run_js) – never included by "all tools"
         "skills": False,            # False | True (all skills) | [skill names] – never included by "all tools"
+        "create_skills": False,     # create_skill (needs skills and read_write) – never included by "all tools"
         # grants for scripts of the code tools (only with run_code)
         "run_workspace": False,     # key root mounted live at /workspace (read-write only in read_write mode)
         "run_local_network": False, # private address ranges (LAN, Docker host) – never the MCP stack itself
@@ -122,7 +123,7 @@ def normalize_rights(raw: Any) -> dict:
         r[f] = _str_list(r[f], f)
     for f in ("max_read_bytes", "max_write_bytes", "max_download_bytes"):
         r[f] = _limit(r[f], f)
-    for f in ("run_code", "run_workspace", "run_local_network", "run_internet"):
+    for f in ("run_code", "run_workspace", "run_local_network", "run_internet", "create_skills"):
         if not isinstance(r[f], bool):
             raise RightsError(f"'{f}' must be true or false")
     r["skills"] = _skills_right(r["skills"])
@@ -218,6 +219,8 @@ class KeyContext:
             if BY_NAME[name].category == "code" and not (self.rights.get("run_code") and self.settings.runner_enabled):
                 continue
             if BY_NAME[name].skill and not self.skills_enabled:
+                continue
+            if BY_NAME[name].right and not self.rights.get(BY_NAME[name].right):
                 continue
             out.append(name)
         return out

@@ -1,6 +1,6 @@
 """Catalog of all MCP tools: name, category, whether it writes, description and JSON input schema.
 
-The implementations live in tools_fs.py / tools_web.py / tools_exec.py; mcp_app.py maps names to functions.
+The implementations live in tools_fs.py / tools_web.py / tools_docs.py / tools_exec.py / tools_skills.py; mcp_app.py maps names to functions.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ class ToolSpec:
     description: str
     schema: dict
     skill: bool = False    # needs the key right skills
+    right: str = ""        # an additional boolean key right the tool needs (e.g. "create_skills")
 
 
 def _obj(props: dict, required: list[str]) -> dict:
@@ -173,6 +174,35 @@ TOOLS += [
                    "timeout": {"type": "integer", "minimum": 1, "maximum": 600,
                                "description": "Seconds before the script is stopped (capped by the server)."}},
                   ["name", "path"]), skill=True),
+    ToolSpec("create_skill", "skills", True,
+             "Create a new skill (or update one created before with overwrite=true) so it can be loaded with "
+             "load_skill in later conversations: a name, a description that says when to use it, Markdown "
+             "instructions, and optional supporting files (reference texts, templates, .py/.js scripts). Write "
+             "the instructions for a future model that knows nothing about this conversation: goal, steps, "
+             "inputs and expected output. The skill is stored in your key's own skill folder; you cannot read or "
+             "change it with the regular file tools.",
+             _obj({"name": {**_SKILL, "description": "Skill name: 1-64 lowercase letters, digits, '-' or '_', "
+                                                       "e.g. 'pdf-report'."},
+                   "description": {"type": "string", "minLength": 1, "maxLength": 1024,
+                                   "description": "When to use the skill and what it does (one or two "
+                                                  "sentences; shown in the skill list)."},
+                   "instructions": {"type": "string", "minLength": 1,
+                                    "description": "The SKILL.md body in Markdown (without frontmatter)."},
+                   "allowed_tools": {"type": "array", "items": {"type": "string", "maxLength": 100},
+                                     "maxItems": 50,
+                                     "description": "Optional: the only tools to use while following the skill."},
+                   "files": {"type": "array", "maxItems": 50,
+                             "description": "Optional supporting files, written next to SKILL.md.",
+                             "items": _obj({"path": {"type": "string",
+                                                     "description": "Path relative to the skill folder, e.g. "
+                                                                    "'scripts/convert.py'."},
+                                            "content": {"type": "string"},
+                                            "encoding": {"type": "string", "enum": ["utf-8", "base64"],
+                                                         "default": "utf-8"}}, ["path", "content"])},
+                   "overwrite": {"type": "boolean", "default": False,
+                                 "description": "Replace SKILL.md and the given files of an existing skill of "
+                                                "your key; other files of it are kept."}},
+                  ["name", "description", "instructions"]), skill=True, right="create_skills"),
 ]
 
 BY_NAME: dict[str, ToolSpec] = {t.name: t for t in TOOLS}

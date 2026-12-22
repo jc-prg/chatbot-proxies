@@ -52,12 +52,13 @@ IMPLEMENTATIONS = {
     "load_skill": tools_skills.load_skill,
     "read_skill_file": tools_skills.read_skill_file,
     "run_skill_script": tools_skills.run_skill_script,
+    "create_skill": tools_skills.create_skill,
 }
 NEEDS_RESOLVER = {name for name in IMPLEMENTATIONS if name not in ("fetch_url", "fetch_url_markdown")}
 # long text fields that are returned as a separate, unescaped text block (easier for LLMs to read)
 TEXT_FIELDS = ("content", "markdown")
 # argument values that are never written to the log
-SECRET_ARGS = ("content",)
+SECRET_ARGS = ("content", "instructions")
 
 SERVER_INSTRUCTIONS = (
     "File and web access to one workspace directory. All paths are relative to the workspace root. "
@@ -100,6 +101,8 @@ def sanitize_args(args: dict) -> dict:
     for k, v in (args or {}).items():
         if k in SECRET_ARGS and isinstance(v, str):
             out[k] = f"<{len(v)} chars>"
+        elif k == "files" and isinstance(v, list):      # create_skill: paths and sizes only
+            out[k] = [sanitize_args(f) if isinstance(f, dict) else "<?>" for f in v[:50]]
         elif isinstance(v, str) and len(v) > 500:
             out[k] = v[:500] + "…"
         else:

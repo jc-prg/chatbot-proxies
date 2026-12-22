@@ -97,11 +97,12 @@ class Resolver:
 
     @classmethod
     def for_skills(cls, workspace: Path, base_subdir: str, container: str, excludes: list[str],
-                   follow_symlinks: bool = False, skill_dir: str = "") -> "Resolver":
+                   follow_symlinks: bool = False, skill_dir: str = "", create: bool = False) -> "Resolver":
         """Resolver whose root is a skill container (<base>/.claude/skills or <base>/.skills) or, with
         skill_dir, one skill folder in it. Only the container components are exempt from the exclude check;
         the base, the skill folder and everything below it are checked as usual. Raises Denied if the root
-        does not exist or is not a plain directory."""
+        does not exist or is not a plain directory. With create, missing container and skill folder
+        components are created first (the base must exist; no component may be a symlink)."""
         if container not in SKILL_CONTAINERS:
             raise Invalid(f"not a skill container: {container}")
         base = split_rel(base_subdir or "")
@@ -109,6 +110,16 @@ class Resolver:
         extra = split_rel(skill_dir or "")
         if len(extra) > 1:
             raise Invalid("a skill folder is a single directory name")
+        if create:
+            cur = cls(workspace, "/".join(base), excludes, follow_symlinks).root   # checks the base
+            if any(is_excluded(p, excludes) for p in extra):
+                raise Denied("the skill folder name is excluded")
+            for p in cont + extra:
+                cur = cur / p
+                if os.path.islink(cur):
+                    raise Denied("the skill folder or its container is a symbolic link")
+                if not os.path.lexists(cur):
+                    cur.mkdir()
         subdir = "/".join(base + cont + extra)
         return cls(workspace, subdir, excludes, follow_symlinks, _exempt=(len(base), len(base) + len(cont)))
 

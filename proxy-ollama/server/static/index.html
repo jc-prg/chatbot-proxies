@@ -195,10 +195,15 @@
               </div>
               <div id="f-skills-found" class="tools"></div>
               <div id="f-skills-warn" class="card notice small" hidden></div>
+              <label class="check flat"><input type="checkbox" id="f-createskills"> Allow creating skills
+                (<code>create_skill</code>)</label>
+              <p class="hint">The model may write new skills into <code>.claude/skills/</code> of the key's subdirectory and update them
+                (only names the key may use; needs mode “read &amp; write”). Later runs follow these instructions – grant it only to trusted use.</p>
               <details class="help"><summary>About skills</summary>
                 <p>Skills are folders with a <code>SKILL.md</code> in <code>.claude/skills/</code> or <code>.skills/</code> of the key's
-                  subdirectory and of the workspace root (the most specific one wins). They are read-only and only reachable through the
-                  skill tools; running their scripts also needs “Allow running code”. Never included in “all tools”.</p></details>
+                  subdirectory and of the workspace root (the most specific one wins). They are read-only for the file tools and only reachable
+                  through the skill tools; running their scripts also needs “Allow running code”, creating them “Allow creating skills”.
+                  Never included in “all tools”.</p></details>
             </div>
           </section>
 
