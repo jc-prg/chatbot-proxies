@@ -6,6 +6,8 @@ an admin frontend and access logs – plus an Ollama proxy for n8n that lets loc
 Part of the combined repo (see the [root README](../README.md)): `.env` and the compose files are in the repo root,
 run the commands there.
 
+> Tested on a Mac mini only.
+
 ```bash
 proxy-ollama/scripts/init-env.sh            # creates .env with generated secrets, proxy-ollama/data/ and workspace/
                                             # (--from <old .env> takes over an mcp.sicher .env)

@@ -6,7 +6,7 @@ stays in each proxy.
 
 | | `socket_proxy.py` — `claude-proxy.service` | `http_proxy.py` — `n8n-claude-proxy.service` |
 |---|---|---|
-| For | the chatbot containers (CV-App, Kanban) | n8n workflows (and the test client) |
+| For | the chatbot containers (CV-App, jc://flow/) | n8n workflows (and the test client) |
 | Reached via | Unix socket (`CLAUDE_SOCKET_PATH`, mode 600), no auth | HTTP `CLAUDE_N8N_HOST:CLAUDE_N8N_PORT`, `X-API-Key` |
 | Claude runs with | `--dangerously-skip-permissions`, tools from `CLAUDE_SOCKET_EXTRA_ARGS` / the request, `--resume`, MCP config of the app | **no tools** (`--tools ""` + `--disallowedTools`), guard prompt, empty workdir, no session |
 | Settings | `.env` section A (`CLAUDE_SOCKET_*`) | `.env` section B (`CLAUDE_N8N_*`) |

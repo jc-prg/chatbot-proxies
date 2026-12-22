@@ -2,9 +2,9 @@
 
 | Part | What | Runs as | Docs |
 |---|---|---|---|
-| [chatbot/](chatbot/) | Shared chat assistant (service + widget) for the CV-App and the Kanban app | a container per app, built by the app | [chatbot/README.md](chatbot/README.md) |
+| [chatbot/](chatbot/) | Shared chat assistant (service + widget) for the CV-App and [jc://flow/](https://github.com/jc-prg/kanban) | a container per app, built by the app | [chatbot/README.md](chatbot/README.md) |
 | [proxy-claude/](proxy-claude/) | `claude` CLI on the host: socket proxy for the chatbot, HTTP proxy for n8n | systemd `--user` services | [proxy-claude/README.md](proxy-claude/README.md) |
-| [proxy-ollama/](proxy-ollama/) | MCP workspace server, admin frontend, code runner and an Ollama proxy that lets local models use its tools | docker compose (`docker-compose-proxy-ollama*.yml`) | [proxy-ollama/README.md](proxy-ollama/README.md) |
+| [proxy-ollama/](proxy-ollama/) | MCP workspace server, admin frontend, code runner and an Ollama proxy that lets local models use its tools (tested on a Mac mini only) | docker compose (`docker-compose-proxy-ollama*.yml`) | [proxy-ollama/README.md](proxy-ollama/README.md) |
 
 The parts can run on different hosts. On each host: clone this repo, copy `.env.example` to `.env` (or let
 `proxy-claude/install.sh` / `proxy-ollama/scripts/init-env.sh` do it) and fill in the sections of the parts that run
