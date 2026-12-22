@@ -2,7 +2,7 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
-## Unreleased
+## v0.1.2 — 2026-12-22
 
 - Part of the combined repo (formerly mcp.sicher): compose files `docker-compose-proxy-ollama*.yml` and `.env` in the
   repo root, `COMPOSE_FILE` in `.env` chooses the stack of a host.
