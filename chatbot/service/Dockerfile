@@ -1,4 +1,4 @@
-# Build context: root of the chatbot repo (docker-compose: context ${CHATBOT_SRC:-../chatbot}, dockerfile service/Dockerfile)
+# Build context: chatbot/ of the repo (the apps' docker-compose: context ${CHATBOT_SRC}, dockerfile service/Dockerfile)
 FROM python:3.12-slim
 
 WORKDIR /app
