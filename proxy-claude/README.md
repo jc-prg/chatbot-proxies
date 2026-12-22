@@ -1,12 +1,12 @@
 # proxy-claude
 
 Two host-side proxies for the `claude` CLI (subscription login on the host, so no Docker), each a systemd `--user`
-service. Both forked from the CV-App's Claude proxy (2026-12-02) and share `claude_cli.py`; what Claude may do
+service. Both forked from an earlier Claude proxy (2026-12-02) and share `claude_cli.py`; what Claude may do
 stays in each proxy.
 
 | | `socket_proxy.py` — `claude-proxy.service` | `http_proxy.py` — `n8n-claude-proxy.service` |
 |---|---|---|
-| For | the chatbot containers (CV-App, jc://flow/) | n8n workflows (and the test client) |
+| For | the chatbot containers (jc://flow/ and other apps) | n8n workflows (and the test client) |
 | Reached via | Unix socket (`CLAUDE_SOCKET_PATH`, mode 600), no auth | HTTP `CLAUDE_N8N_HOST:CLAUDE_N8N_PORT`, `X-API-Key` |
 | Claude runs with | `--dangerously-skip-permissions`, tools from `CLAUDE_SOCKET_EXTRA_ARGS` / the request, `--resume`, MCP config of the app | **no tools** (`--tools ""` + `--disallowedTools`), guard prompt, empty workdir, no session |
 | Settings | `.env` section A (`CLAUDE_SOCKET_*`) | `.env` section B (`CLAUDE_N8N_*`) |
@@ -38,7 +38,7 @@ so Docker does not create it as root after a reboot). Check:
 
 `POST /run` `{prompt, claude_session_id?, system_prompt?, model?, timeout?, mcp_config?, tools?, isolated?}` →
 `{response, claude_session_id, raw, cli_command}` (masked command line); `POST /provision` (skills + `api_client.py`
-into the workdir, CV-App profile); `GET /health[?deep=1]` (`features`: optional `/run` fields this version knows).
+into the workdir, for profiles with `provision`); `GET /health[?deep=1]` (`features`: optional `/run` fields this version knows).
 Details: `chatbot/CLAUDE.md` › Architecture.
 
 ## n8n proxy API
