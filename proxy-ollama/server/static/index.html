@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Workspace – Admin</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>MCP Workspace <span class="muted">Admin</span><span id="view-title" class="view-title"></span></h1>
+  <div id="menu-wrap" class="menu-wrap" hidden>
+    <button type="button" id="menu-btn" class="burger" aria-haspopup="true" aria-expanded="false" aria-controls="nav"
+      title="Menu" aria-label="Menu"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <nav id="nav" class="menu" hidden>
+      <button type="button" data-view="overview" class="tab active">Overview</button>
+      <button type="button" data-view="keys" class="tab">Access keys</button>
+      <button type="button" data-view="servers" class="tab">MCP servers</button>
+      <button type="button" data-view="sessions" class="tab">Sessions</button>
+      <button type="button" data-view="logs" class="tab">Logs</button>
+      <button type="button" data-view="config" class="tab">Server config</button>
+      <hr>
+      <button type="button" id="logout" class="tab">Log out</button>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- login -->
+  <section id="view-login" class="card narrow">
+    <h2>Sign in</h2>
+    <form id="login-form">
+      <label>Admin token <input type="password" id="login-token" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Sign in</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <!-- overview: this server, code runner, proxy and its Ollama servers -->
+  <section id="view-overview" hidden>
+    <div class="toolbar">
+      <h2>Overview</h2>
+      <span><span id="ov-time" class="muted small"></span> <button id="ov-refresh">Refresh</button></span>
+    </div>
+    <h3 class="ov-group">Areas</h3>
+    <div id="ov-areas" class="ov-tiles"></div>
+    <h3 class="ov-group">Services</h3>
+    <div id="ov-tiles" class="ov-tiles"></div>
+    <div id="ov-chat" class="card"></div>
+    <div id="ov-image" class="card"></div>
+    <div id="ov-mcp" class="card"></div>
+  </section>
+
+  <!-- keys -->
+  <section id="view-keys" hidden>
+    <div class="toolbar">
+      <h2>Access keys</h2>
+      <button id="new-key" class="primary">New key</button>
+    </div>
+    <div id="secret-box" class="card notice" hidden>
+      <strong>Copy this key now – it will not be shown again.</strong>
+      <div class="secret-row"><code id="secret-value"></code><button id="secret-copy">Copy</button>
+        <button id="secret-close" class="link">Done</button></div>
+    </div>
+    <p id="keys-error" class="error"></p>
+    <table class="grid keys">
+      <thead><tr><th>Name</th><th>Access</th><th>Tools</th><th>Status</th>
+        <th class="num">24h calls / failed</th><th></th></tr></thead>
+      <tbody id="keys-body"></tbody>
+    </table>
+  </section>
+
+  <!-- key editor: overview/navigation on the left, collapsible sections on the right, sticky action bar -->
+  <section id="view-edit" hidden>
+    <form id="edit-form" class="editor" novalidate>
+      <div class="toolbar">
+        <h2 id="edit-title">New key</h2>
+        <span class="segmented" role="group" aria-label="Sections">
+          <button type="button" id="edit-one" title="Open only the selected section, close the others">Show one</button>
+          <button type="button" id="edit-expand" title="Open all sections">Expand all</button>
+          <button type="button" id="edit-collapse" title="Close all sections">Collapse all</button>
+        </span>
+      </div>
+      <div class="editor-grid">
+        <aside class="editor-side">
+          <nav id="edit-nav" class="card editor-nav" aria-label="Sections and effective rights"></nav>
+          <div class="card editor-actions">
+            <div class="actions-row">
+              <button type="submit" class="primary">Save</button>
+              <button type="button" id="edit-cancel">Cancel</button>
+            </div>
+            <span id="edit-dirty" class="muted small" hidden>● unsaved changes</span>
+            <p id="edit-error" class="error"></p>
+            <div id="edit-danger" class="actions-row" hidden>
+              <button type="button" id="edit-rotate">Rotate key</button>
+              <button type="button" id="edit-delete" class="danger">Delete key</button>
+            </div>
+          </div>
+        </aside>
+        <div class="editor-main" id="edit-main">
+
+          <section class="card esec" data-sec="general">
+            <header class="esec-head"><h3>General</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label class="span-2">Name <input id="f-name" required maxlength="100"></label>
+                <label>Expires <span class="muted small">(empty = never)</span><input id="f-expires" type="datetime-local"></label>
+              </div>
+              <div class="cols cols-3">
+                <label class="span-2">Description <input id="f-description" maxlength="500" placeholder="What the key is used for"></label>
+                <label class="check"><input type="checkbox" id="f-enabled" checked> Enabled</label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="access">
+            <header class="esec-head"><h3>Workspace access</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label>Mode
+                  <select id="f-mode"><option value="read_only">read-only</option><option value="read_write">read &amp; write</option></select>
+                </label>
+                <label class="span-2">Subdirectory <span class="muted small">(key root; empty = whole workspace)</span>
+                  <div class="picker"><input id="f-subdir" placeholder="e.g. projects/alpha"><button type="button" id="pick-subdir">Browse…</button></div>
+                </label>
+              </div>
+              <p id="f-subdir-hint" class="hint warn-text" hidden></p>
+              <div class="file-modes">
+                <span>File mode</span>
+                <label class="check flat"><input type="checkbox" id="f-fm-directory"> Directory <span class="muted small">(the key root above)</span></label>
+                <label class="check flat"><input type="checkbox" id="f-fm-session"> Session <span class="muted small">(an own, empty directory per conversation, kept for 1–30 days; see tab “Sessions”)</span></label>
+              </div>
+              <p id="f-fm-hint" class="hint warn-text" hidden>Choose at least one file mode.</p>
+              <label id="f-ttl-wrap" class="session-ttl">Sessions are deleted after
+                <select id="f-session-ttl"></select>
+                <span class="muted small">for new sessions of this key; a request or the test client may choose its own, and an admin can change it per session (tab “Sessions”)</span>
+              </label>
+              <div id="dir-picker" class="card inset" hidden>
+                <div class="toolbar"><code id="dir-current">/</code>
+                  <span><button type="button" id="dir-up">Up</button> <button type="button" id="dir-choose" class="primary">Use this directory</button></span></div>
+                <ul id="dir-list" class="dirs"></ul>
+                <div id="dir-new" class="picker dir-new">
+                  <input id="dir-new-name" placeholder="New folder in this directory" maxlength="100">
+                  <button type="button" id="dir-create">Create folder</button>
+                </div>
+                <p id="dir-new-off" class="hint" hidden>New folders can only be created on the first level of the workspace and one level below.</p>
+                <p id="dir-error" class="error"></p>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="tools">
+            <header class="esec-head"><h3>Tools</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="row-between">
+                <label class="check flat"><input type="checkbox" id="f-alltools"> All tools (incl. future ones)</label>
+                <span class="muted small" id="f-tools-quick">Select: <button type="button" class="link" data-pick="all">all</button> ·
+                  <button type="button" class="link" data-pick="read">read-only tools</button> ·
+                  <button type="button" class="link" data-pick="none">none</button></span>
+              </div>
+              <p id="f-tools-rowarn" class="hint warn-text" hidden>Write tools are selected, but the key is read-only: they stay inactive.</p>
+              <div id="f-tools" class="tools"></div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="code">
+            <header class="esec-head"><h3>Running code</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <label class="check flat"><input type="checkbox" id="f-runcode"> Allow running code
+                (<code>run_js</code>, <code>run_python</code>, skill scripts)</label>
+              <p class="hint">Each run gets an isolated sandbox – by default on a copy of the files and without network. Never included in “all tools”.</p>
+              <p id="f-runcode-off" class="hint warn-text" hidden>The code runner is not configured on this server (RUNNER_URL / RUNNER_TOKEN).</p>
+              <div id="f-grants" class="grants">
+                <label class="grant"><input type="checkbox" id="f-runws"><span><strong>Live workspace</strong>
+                  <span class="hint">Key root mounted at <code>/workspace</code>; read-write only in mode “read &amp; write”; excluded names stay hidden; writes are not in the access log</span></span></label>
+                <label class="grant"><input type="checkbox" id="f-runlocal"><span><strong>Local network</strong>
+                  <span class="hint">Private addresses (LAN, the Docker host) – never the MCP stack itself</span></span></label>
+                <label class="grant"><input type="checkbox" id="f-runinet"><span><strong>Internet</strong>
+                  <span class="hint">Public addresses</span></span></label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="skills">
+            <header class="esec-head"><h3>Skills</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols">
+                <label>Skills for this key
+                  <select id="f-skills-mode">
+                    <option value="off">off</option>
+                    <option value="all">all skills (incl. future ones)</option>
+                    <option value="list">only selected skills</option>
+                  </select></label>
+                <label id="f-skills-names-wrap">Other skill names <span class="muted small">(not found yet; comma or one per line)</span><textarea id="f-skills-names" rows="2" placeholder="pdf-report"></textarea></label>
+              </div>
+              <div id="f-skills-found" class="tools"></div>
+              <div id="f-skills-warn" class="card notice small" hidden></div>
+              <details class="help"><summary>About skills</summary>
+                <p>Skills are folders with a <code>SKILL.md</code> in <code>.claude/skills/</code> or <code>.skills/</code> of the key's
+                  subdirectory and of the workspace root (the most specific one wins). They are read-only and only reachable through the
+                  skill tools; running their scripts also needs “Allow running code”. Never included in “all tools”.</p></details>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="servers">
+            <header class="esec-head"><h3>Other MCP servers</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div id="f-servers" class="tools"></div>
+              <details class="help"><summary>About other MCP servers</summary>
+                <p>Tools of the selected servers are offered as <code>&lt;server&gt;__&lt;tool&gt;</code>. What is allowed there is decided by
+                  the credentials stored for the server (tab “MCP servers”) – the mode, tool list and subdirectory of this key do not apply.
+                  Never included in “all tools”.</p></details>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="models">
+            <header class="esec-head"><h3>Models</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <label class="check flat"><input type="checkbox" id="f-allmodels"> All models (incl. new ones)</label>
+              <p id="f-models-nonearn" class="hint warn-text" hidden>No model selected – requests with this key will be refused (model_not_allowed) until you select one or enable “All models”.</p>
+              <div id="f-models" class="tools"></div>
+              <label id="f-modelnames-wrap">Other model names <span class="muted small">(not installed; comma or one per line)</span><textarea id="f-modelnames" rows="2" placeholder="qwen4:35b-a3b"></textarea></label>
+              <p class="hint">The proxy (n8n and test client) enforces this when a request runs with this key: only these Ollama models are available, the default model too when a request does not name one. The MCP server itself never calls a model.</p>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="restrictions">
+            <header class="esec-head"><h3>Restrictions</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label>Extra excluded names <span class="muted small">(one per line, wildcards)</span><textarea id="f-excludes" rows="3" placeholder="*.key&#10;secrets"></textarea></label>
+                <label>URL host allow list <span class="muted small">(empty = all public hosts)</span><textarea id="f-urlallow" rows="3" placeholder="example.com&#10;*.wikipedia.org"></textarea></label>
+                <label>URL host deny list<textarea id="f-urldeny" rows="3"></textarea></label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card esec" data-sec="limits">
+            <header class="esec-head"><h3>Limits</h3><span class="esec-sum"></span></header>
+            <div class="esec-body">
+              <div class="cols cols-3">
+                <label>Max read bytes <input id="f-maxread" type="number" min="1" placeholder="server limit"></label>
+                <label>Max write bytes <input id="f-maxwrite" type="number" min="1" placeholder="server limit"></label>
+                <label>Max download bytes <input id="f-maxdownload" type="number" min="1" placeholder="server limit"></label>
+              </div>
+              <p class="hint" id="f-limits-server"></p>
+            </div>
+          </section>
+        </div>
+      </div>
+
+    </form>
+  </section>
+
+  <!-- upstream MCP servers -->
+  <section id="view-servers" hidden>
+    <div class="toolbar">
+      <h2>Other MCP servers</h2>
+      <button id="new-server" class="primary">New MCP server</button>
+    </div>
+    <p class="muted small">MCP servers (Streamable HTTP) whose tools this server passes on, as <code>&lt;server&gt;__&lt;tool&gt;</code>, to the
+      access keys you enable for them. The server and the credentials stored here decide what is allowed.</p>
+    <div id="servers-body" class="server-cards"></div>
+    <div id="server-test" class="card" hidden></div>
+  </section>
+
+  <!-- upstream server editor -->
+  <section id="view-server-edit" class="card" hidden>
+    <h2 id="s-title">New MCP server</h2>
+    <form id="server-form">
+      <div class="cols">
+        <label>Name (lowercase letters, digits, “-”; prefix of the tool names) <input id="s-name" required maxlength="30" pattern="[a-z][a-z0-9-]*" placeholder="kanban"></label>
+        <label>Timeout (s) <input id="s-timeout" type="number" min="1" max="600" value="60"></label>
+        <label class="check"><input type="checkbox" id="s-enabled" checked> Enabled</label>
+      </div>
+      <label>URL (Streamable HTTP endpoint) <input id="s-url" required placeholder="http://192.168.1.26:3000/api/mcp"></label>
+      <label>Description <input id="s-description" maxlength="500"></label>
+      <fieldset>
+        <legend>Headers <span class="muted small">for an access key: name <code>Authorization</code>, value <code>Bearer &lt;access key&gt;</code>; values are stored in the
+          database and never shown again – write <code>${VARIABLE}</code> to read the value from the server's environment instead</span></legend>
+        <div id="s-headers"></div>
+        <button type="button" id="s-add-header">Add header</button>
+      </fieldset>
+      <p id="s-error" class="error"></p>
+      <div class="toolbar">
+        <span><button type="submit" class="primary">Save</button> <button type="button" id="s-cancel">Cancel</button></span>
+        <span id="s-danger" hidden><button type="button" id="s-delete" class="danger">Delete MCP server</button></span>
+      </div>
+    </form>
+  </section>
+
+  <!-- sessions -->
+  <section id="view-sessions" hidden>
+    <div class="toolbar">
+      <h2>Sessions</h2>
+      <form id="sess-filter" class="filters">
+        <select id="sess-key"><option value="">All keys</option></select>
+        <input id="sess-q" placeholder="Title or id" maxlength="100">
+        <button type="submit">Apply</button>
+        <button type="button" id="sess-refresh">Refresh</button>
+      </form>
+    </div>
+    <p class="muted small">Every session has its own directory in the workspace (<code>sessions/&lt;id&gt;</code>, hidden from all keys in directory mode). Expired sessions are deleted automatically with their files and conversation.</p>
+    <p id="sess-error" class="error"></p>
+    <table class="grid">
+      <thead><tr><th>Title</th><th>Key</th><th>Created</th><th>Last used</th><th>Expires</th><th>Turns</th><th>Size</th><th></th></tr></thead>
+      <tbody id="sess-body"></tbody>
+    </table>
+  </section>
+
+  <section id="view-session" hidden>
+    <div class="toolbar">
+      <h2 id="sd-title">Session</h2>
+      <button type="button" id="sd-back">‹ All sessions</button>
+    </div>
+    <div class="card">
+      <table class="kv" id="sd-meta"></table>
+      <div class="actions-row">
+        <label>Expires in <select id="sd-ttl"></select></label>
+        <button type="button" id="sd-ttl-save">Set expiry</button>
+        <button type="button" id="sd-logs">Logs of this session</button>
+        <button type="button" id="sd-delete" class="danger">Delete session</button>
+      </div>
+      <p id="sd-error" class="error"></p>
+    </div>
+    <div class="card"><h3>Files</h3><ul id="sd-files" class="sd-files"></ul></div>
+    <div class="card"><h3>Conversation</h3><div id="sd-turns"></div></div>
+  </section>
+
+  <!-- logs -->
+  <section id="view-logs" hidden>
+    <div class="toolbar">
+      <h2>Logs</h2>
+      <form id="log-filter" class="filters">
+        <select id="l-key"><option value="">All keys</option><option value="none">Unauthenticated</option></select>
+        <select id="l-status"><option value="">Any status</option><option value="ok">ok</option>
+          <option value="failed">failed (denied + error)</option><option value="denied">denied</option><option value="error">error</option></select>
+        <select id="l-tool"><option value="">Any tool</option></select>
+        <span id="l-session" class="chip" hidden></span>
+        <button type="submit">Apply</button>
+        <button type="button" id="l-refresh">Refresh</button>
+      </form>
+    </div>
+    <table class="grid logs">
+      <thead><tr><th>Time</th><th>Key</th><th>Session</th><th>Event</th><th>Tool</th><th>Arguments</th><th>Status</th><th>Error</th><th>ms</th><th>Bytes</th><th>IP</th></tr></thead>
+      <tbody id="logs-body"></tbody>
+    </table>
+    <div class="pager"><button id="l-prev">‹ Newer</button><span id="l-info"></span><button id="l-next">Older ›</button></div>
+  </section>
+
+  <!-- config -->
+  <section id="view-config" class="card" hidden>
+    <h2>Server configuration</h2>
+    <p class="muted">Set via environment variables (.env); restart the container to change.</p>
+    <table class="kv" id="config-body"></table>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

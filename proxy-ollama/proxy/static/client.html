@@ -1,0 +1,2048 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama MCP Proxy – Test client</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e3e6eb; --accent:#2f5bd3; --err:#c0392b; --ok:#1e8e3e;
+    --section:#eef1f6; --warn-bg:#fff6d6; --warn-line:#e6b800; --warn-text:#6b5000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#15181e; --card:#1e2229; --text:#e6e8ec; --muted:#9aa1ad; --line:#2f343d; --accent:#7c9cf5;
+    --section:#272c35; --warn-bg:#3b3212; --warn-line:#b8930a; --warn-text:#f4d77a; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 1800px; margin: 0 auto; padding: 20px; display: grid; gap: 16px;
+    grid-template-columns: minmax(320px, 0.9fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 1300px) { main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } #rawCard { grid-column: 1 / -1; } }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  h1 { font-size: 18px; margin: 20px auto 0; max-width: 1800px; padding: 0 20px; }
+  /* column headers look like the form's section headers */
+  h2.col { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 10px; border-radius: 6px;
+    background: var(--section); font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .04em; }
+  .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  label { display: block; color: var(--muted); margin-bottom: 10px; }
+  input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+  input:not([type=checkbox]), select, button { height: 34px; }
+  select { padding-right: 28px; text-overflow: ellipsis; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  #form fieldset { border: 0; margin: 20px 0 0; padding: 0; min-width: 0; }
+  #form fieldset:first-child { margin-top: 0; }
+  #form legend { float: left; width: 100%; padding: 6px 10px; margin-bottom: 10px; border-radius: 6px; background: var(--section);
+    font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  #form legend + * { clear: both; }
+  #form legend { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
+  #form legend::before { content: "▾"; display: inline-block; width: 10px; font-size: 14px; line-height: 1; }
+  #form fieldset.collapsed > legend::before { content: "▸"; }
+  #form fieldset.collapsed > :not(legend) { display: none; }
+  #form fieldset.collapsed > legend { margin-bottom: 0; }
+  #form legend:hover { color: var(--text); }
+  #form .sec-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none;
+    letter-spacing: 0; font-weight: 400; }
+  #form fieldset:not(.collapsed) .sec-sum { display: none; }
+  /* icon button in a section header (health check): does not toggle the section */
+  .sec-icon { margin: -4px -4px -4px auto; height: 24px; width: 28px; padding: 0; display: inline-flex;
+    align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 6px; background: none;
+    color: var(--muted); cursor: pointer; flex: 0 0 auto; }
+  .sec-icon:not(:disabled):hover, .sec-icon:focus-visible { color: var(--accent); border-color: var(--line); background: var(--card); }
+  .sec-icon:disabled { opacity: .35; cursor: default; }
+  .sec-icon.ok { color: var(--ok); }
+  .sec-icon.fail { color: var(--err); }
+  .sec-icon.busy svg { animation: pulse 0.9s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  #form label:not(.check) { margin: 12px 0 5px; font-size: 13px; color: var(--text); font-weight: 500; }
+  #form legend + label:not(.check) { margin-top: 0; }
+  #form input:not([type=checkbox]), #form select, #form textarea { margin: 0; }
+  #form .info { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px;
+    border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font: italic 600 10px Georgia, serif;
+    cursor: help; position: relative; vertical-align: 1px; }
+  #form .info:hover, #form .info:focus { color: var(--accent); border-color: var(--accent); outline: none; }
+  #form .info:hover::after, #form .info:focus::after { content: attr(data-tip); position: absolute; left: -8px; top: 22px; z-index: 10;
+    width: 340px; max-width: 80vw; padding: 8px 10px; border-radius: 6px; background: var(--text); color: var(--card);
+    font: 400 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  #form .opt { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 4px; }
+  #form .inline { display: flex; gap: 8px; }
+  #form .inline > input, #form .inline > select { flex: 1; min-width: 0; }
+  #form .inline > button { flex: 0 0 auto; }
+  #form .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #form .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 12px 0 0; }
+  #form legend + .checks, #form legend + .check { margin-top: 0; }
+  #form .hint { margin-top: 4px; }
+  #form .buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  #form .buttons.send { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #stop { color: var(--err); border-color: var(--err); }
+  #stop:disabled { opacity: .45; cursor: default; }
+  /* below the buttons: session line, then the information of the current request */
+  #form .session-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px;
+    border-top: 1px solid var(--line); }
+  #form .session-row label.check { margin: 0; }
+  #form .archive { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  #form .archive .item { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  #form .archive .item.current { border-color: var(--accent); }
+  #form .archive .snip { font-size: 12px; color: var(--muted, #666); overflow-wrap: anywhere; }
+  #form .archive .snip mark { background: #fde68a; color: #1d2330; border-radius: 2px; }
+  #form .archive .title { font-weight: 500; overflow-wrap: anywhere; }
+  #form .archive .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  #form .archive .acts button { padding: 2px 8px; font-size: 12px; }
+  #form .run-info { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
+  textarea { resize: vertical; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .row label { flex: 1; min-width: 140px; }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--text); margin: 0; flex: 0 0 auto; min-width: 0; }
+  .check input { width: auto; display: inline; margin: 0; }
+  button { font: inherit; padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); padding: 10px; border-radius: 6px; margin: 0;
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 70vh; overflow: auto; }
+  .status { color: var(--muted); margin: 8px 0; white-space: pre-wrap; }
+  .status.err { color: var(--err); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--err); }
+  td.clip { max-width: 0; width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+    font-family: ui-monospace, Menlo, monospace; }
+  .json { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--bg); padding: 10px;
+    border-radius: 6px; overflow-x: hidden; line-height: 1.5; max-width: 100%; }
+  /* every line fits the column: values (and very long keys) are cut with "…"; a click on a string shows it in full */
+  .json .jl { display: flex; white-space: pre; min-width: 0; }
+  .json .jl > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .json .jl > .jkey { flex-shrink: 0; max-width: 60%; }
+  .json summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .json .jk { padding-left: 16px; border-left: 1px dotted var(--line); margin-left: 4px; }
+  .json details > summary { cursor: pointer; list-style: none; }
+  .json details > summary::-webkit-details-marker { display: none; }
+  .json details > summary::before { content: "▸"; color: var(--muted); display: inline-block; width: 12px; margin-left: -12px; }
+  .json details[open] > summary::before { content: "▾"; }
+  .json details[open] > summary .jc { display: none; }
+  .json details:not([open]) > summary .jo { display: none; }
+  .json .jc { color: var(--muted); }
+  .json .jkey { color: #8a3ab9; } .json .jstr { color: #1e7b34; } .json .jnum { color: #2f5bd3; } .json .jlit { color: #b4531a; }
+  .json .jstr.clip { cursor: pointer; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .json .jstr.clip.open { white-space: pre-wrap; word-break: break-word; }
+  td.clip.open { white-space: pre-wrap; word-break: break-word; overflow: visible; }
+  td { overflow-wrap: anywhere; }
+  h2.col .col-meta { margin-left: auto; font-weight: 400; text-transform: none; letter-spacing: 0; }
+  h2.col .col-meta + .sec-icon { margin-left: 0; }
+  .summary { margin: 4px 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
+  .summary:empty { display: none; }
+  .warn { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--warn-line); border-left-width: 4px; border-radius: 6px;
+    background: var(--warn-bg); color: var(--warn-text); }
+  .warn button { margin-top: 8px; border-color: var(--warn-line); }
+  .summary b { font-weight: 600; }
+  .md { line-height: 1.55; overflow-wrap: anywhere; max-height: 80vh; overflow: auto; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1.1em 0 .5em; line-height: 1.3; }
+  .md h1 { font-size: 1.5em; } .md h2 { font-size: 1.3em; } .md h3 { font-size: 1.15em; } .md h4, .md h5, .md h6 { font-size: 1em; }
+  .md p, .md ul, .md ol, .md blockquote, .md pre, .md .tbl { margin: 0 0 .8em; }
+  .md ul, .md ol { padding-left: 1.6em; } .md li > p { margin: 0 0 .3em; } .md li > ul, .md li > ol { margin: .2em 0; }
+  .md code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  .md pre code { padding: 0; background: none; font-size: 12px; }
+  .md blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); margin-left: 0; }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+  .md a { color: var(--accent); }
+  .md .tbl { overflow-x: auto; } .md table { font-size: 13px; width: auto; min-width: 50%; }
+  .md th { border-bottom: 2px solid var(--line); }
+  details.thinking { margin-bottom: 12px; color: var(--muted); } details.thinking summary { cursor: pointer; }
+  details.thinking pre { margin-top: 6px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .session-box { clear: both; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--accent); border-left-width: 4px;
+    border-radius: 6px; }
+  .session-box.expired { border-color: var(--err); }
+  .session-box button { margin-top: 8px; }
+  details.steps { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  details.steps > summary { cursor: pointer; color: var(--muted); }
+  .step { margin: 8px 0; }
+  .step .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 2px; }
+  .step pre { max-height: 260px; }
+  .step .md { max-height: none; font-size: 13px; }
+  .step code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  details.step > summary { cursor: pointer; color: var(--muted); }   /* triangle (marker) takes this color too */
+  details.step > summary::marker, details.step > summary::-webkit-details-marker { color: var(--muted); }
+  .tool-names { font-family: ui-monospace, Menlo, "Courier New", monospace; font-size: 12px; color: var(--muted); }
+  details.step > summary .lbl { display: inline; }
+  .dots { display: inline-block; width: 1.5em; color: var(--accent); font-weight: 700; }
+  .tool-item { margin-top: 6px; } .tool-item pre { max-height: 160px; margin-top: 4px; }
+  .step.text { margin: 16px 0; }
+  .call-info { color: var(--muted); font-size: 12px; }
+  .step.note { color: var(--muted); font-style: italic; font-size: 12px; }
+  /* a loaded skill stands out from ordinary tool calls */
+  details.step.skill { border-left: 3px solid var(--accent, #2f5bd3); padding-left: 8px; }
+  details.step.skill > summary .lbl { color: var(--accent, #2f5bd3); font-weight: 700; }
+  .turn { margin-bottom: 16px; } .turn:last-child { margin-bottom: 0; }
+  /* SVG images from the answer: shown with <img> only (no scripts, no external loads) */
+  .md figure.svg { margin: 0 0 .8em; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  .md figure.svg img, .md img.wsimg { display: block; max-width: 100%; height: auto; margin: 0 auto; background: #fff; border-radius: 4px; }
+  .md img.wsimg { margin: 6px 0; border: 1px solid var(--line); }
+  .md img.wsimg.thumb { max-width: 240px; max-height: 160px; margin: 6px 0 0; cursor: zoom-in; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .md figure.svg figcaption { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .md figure.svg details { flex-basis: 100%; } .md figure.svg summary { cursor: pointer; }
+  button.small { height: auto; padding: 3px 10px; font-size: 12px; }
+  a.wsfile { display: inline-flex; gap: 4px; align-items: center; padding: 0 8px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--bg); color: var(--accent); text-decoration: none; }
+  a.wsfile:hover { border-color: var(--accent); }
+  .viewed { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .viewed .hint { display: block; margin-bottom: 4px; }
+  .viewed.looked > summary { display: list-item; cursor: pointer; margin-bottom: 0; }
+  .viewed.looked[open] > summary { margin-bottom: 4px; }
+  .i-icon { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin: 0 5px 0 2px;
+    border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font: italic 600 10px Georgia, serif; vertical-align: 1px; }
+  .attach { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .chips:empty { display: none; }
+  .chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 4px 2px 10px; border: 1px solid var(--line);
+    border-radius: 12px; background: var(--bg); font-size: 12px; }
+  .chip.bad { border-color: var(--err); }
+  .chip button { height: auto; padding: 0 6px; border: 0; background: none; color: var(--muted); }
+  textarea.drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
+  .turn .q { background: var(--bg); border-left: 3px solid var(--accent); border-radius: 4px; padding: 6px 10px;
+    margin-bottom: 8px; white-space: pre-wrap; font-weight: 500; }
+  .turn + .turn { border-top: 1px solid var(--line); padding-top: 16px; }
+  /* image overlay: large images fit the window, smaller ones keep their original size */
+  .md figure.svg img, .md img.wsimg[src] { cursor: zoom-in; }
+  #imgDlg { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; padding: 0; border: 0;
+    background: transparent; overflow: hidden; }
+  #imgDlg::backdrop { background: rgba(0, 0, 0, .88); }
+  #imgDlg .img-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 52px 16px 16px; box-sizing: border-box; cursor: zoom-out; }
+  #imgDlg img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;
+    background: #fff; border-radius: 4px; box-shadow: 0 4px 24px rgba(0, 0, 0, .5); cursor: default; }
+  #imgDlg .img-bar { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 8px; align-items: center;
+    padding: 10px 14px; color: #eee; font-size: 13px; }
+  #imgDlg .img-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #imgDlg .img-bar button { background: rgba(255, 255, 255, .12); color: #fff; border: 1px solid rgba(255, 255, 255, .3); }
+  #imgDlg .img-bar button:hover { background: rgba(255, 255, 255, .25); }
+  /* dialog: the assembled system prompt */
+  #systemDlg { width: min(900px, 92vw); max-height: 86vh; padding: 0; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); color: var(--text); }
+  #systemDlg::backdrop { background: rgba(0, 0, 0, .4); }
+  #systemDlg .dlg-body { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; max-height: 86vh; box-sizing: border-box; }
+  #systemDlg h3 { margin: 0; font-size: 15px; }
+  #systemText { flex: 1; overflow: auto; margin: 0; padding: 10px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; min-height: 120px; }
+  #systemDlg .dlg-note { font-size: 12px; color: var(--muted); }
+  #systemMeta { white-space: pre-wrap; font-size: 12px; color: var(--muted); }
+  #systemMeta.err { color: var(--err); }
+  #systemDlg .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; }
+</style>
+</head>
+<body>
+<h1>Ollama MCP Proxy – Test client</h1>
+<main>
+  <section class="card" id="form">
+    <fieldset data-section="connection">
+      <legend tabindex="0" role="button" aria-expanded="true">Connection<span class="sec-sum"></span><button type="button" id="health" class="sec-icon" title="Health check (deep): proxy, Ollama and MCP connection" aria-label="Health check (deep): proxy, Ollama and MCP connection"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></legend>
+      <div id="sessionBox" class="session-box" hidden></div>
+      <label for="key">Proxy API key <span class="info" tabindex="0" data-tip="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab." aria-label="Protects this proxy: required for every request (Send, Load models, Health). It is PROXY_API_KEY in the .env file of the MCP project (created by scripts/init-env.sh). It is kept only in this browser tab.">i</span></label>
+      <input id="key" type="password" autocomplete="off">
+      <label for="mcpKey">MCP access key <span class="info" tabindex="0" data-tip="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js), and which Ollama models are available to it. Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated." aria-label="Decides which workspace folder and which tools the model may use (e.g. write_file or run_js), and which Ollama models are available to it. Empty = the proxy's own key (MCP_ACCESS_KEY in .env). Create keys and set their rights in the admin frontend (http://127.0.0.1:8766) or with scripts/create-key.sh; the secret is shown only once, when the key is created or rotated.">i</span> <span class="opt">optional – overrides the server default</span></label>
+      <input id="mcpKey" type="password" autocomplete="off">
+    </fieldset>
+
+    <fieldset data-section="model">
+      <legend tabindex="0" role="button" aria-expanded="true">Model<span class="sec-sum"></span></legend>
+      <label for="model">Model</label>
+      <div class="inline"><select id="model"></select><button id="loadModels">Load models</button></div>
+      <label for="temperature">Temperature</label>
+      <select id="temperature">
+        <option value="">model default (usually 0.6–0.8)</option>
+        <option value="0">0 – deterministic: JSON, extraction, classification</option>
+        <option value="0.1">0.1 – code, tests, bug fixing, tool use</option>
+        <option value="0.2">0.2 – facts, math, step-by-step reasoning</option>
+        <option value="0.3">0.3 – technical docs, summaries, translation</option>
+        <option value="0.5">0.5 – explanations, Q&amp;A, analysis</option>
+        <option value="0.7">0.7 – conversation, emails, general writing</option>
+        <option value="0.9">0.9 – brainstorming, varied phrasing</option>
+        <option value="1.1">1.1 – creative writing, stories, slogans</option>
+        <option value="1.4">1.4 – very free ideas (less coherent)</option>
+        <option value="2">2 – maximum randomness (experiments only)</option>
+      </select>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="think"> Think</label>
+        <label class="check"><input type="checkbox" id="json"> JSON mode</label>
+      </div>
+    </fieldset>
+
+    <fieldset data-section="tools">
+      <legend tabindex="0" role="button" aria-expanded="true">Tools &amp; limits<span class="sec-sum"></span></legend>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="tools" checked> MCP tools</label>
+      </div>
+      <label for="liveView">Live view <span class="opt">what is shown while the request runs</span></label>
+      <select id="liveView">
+        <option value="steps">Steps – thinking, interim text and tool calls</option>
+        <option value="thinking">Thinking only</option>
+        <option value="off">Off – only the final answer (no streaming)</option>
+      </select>
+      <div class="grid2">
+        <div><label for="fileMode">Files <span class="opt">where the file tools work</span></label>
+          <select id="fileMode">
+            <option value="directory">Directory – the key's folder</option>
+            <option value="session">Session – an own folder per conversation</option>
+          </select></div>
+        <div><label for="sessionTtl">Session kept for</label><select id="sessionTtl"></select></div>
+      </div>
+      <div id="fileModeInfo" class="hint"></div>
+      <label for="toolNames">Only these tools <span class="opt">comma-separated, empty = all permitted</span></label>
+      <input id="toolNames" placeholder="list_dir, read_file">
+      <div class="checks">
+        <label class="check" title="Offer the skills of the MCP key (only with MCP tools; the key needs the skills right)"><input type="checkbox" id="skills" checked> Skills</label>
+      </div>
+      <label for="skillNames">Only these skills <span class="opt">comma-separated, empty = all the MCP key permits</span></label>
+      <input id="skillNames" placeholder="pdf-report, meeting-notes">
+      <div class="checks">
+        <label class="check" title="Send the browser's location with each request (the browser asks for permission once); the model gets it only by calling the tool get_location. Only with MCP tools."><input type="checkbox" id="shareLocation"> Share my location</label>
+      </div>
+      <div id="locationHint" class="hint"></div>
+      <div class="grid2">
+        <div><label for="rounds">Max tool rounds</label><input id="rounds" type="number" min="1" max="8" placeholder="8 (default)">
+          <div id="roundsLabel" class="hint">default 8, range 1–8</div></div>
+        <div><label for="timeout">Timeout (s)</label><input id="timeout" type="number" min="30" max="900" placeholder="300 (default)">
+          <div id="timeoutLabel" class="hint">default 300 s, range 30–900 s</div></div>
+      </div>
+    </fieldset>
+
+    <fieldset data-section="archive">
+      <legend tabindex="0" role="button" aria-expanded="true">Session archive<span class="sec-sum"></span><button type="button" id="archiveRefresh" class="sec-icon" title="Reload the list of sessions" aria-label="Reload the list of sessions"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></legend>
+      <div class="hint">Conversations in file mode “Session” of this MCP key: their folder and their questions and answers, kept until they expire.</div>
+      <input type="search" id="archiveSearch" placeholder="Search titles and conversations…" maxlength="200" autocomplete="off" aria-label="Search the session archive">
+      <div id="archiveList" class="archive"></div>
+    </fieldset>
+
+    <fieldset data-section="prompt">
+      <legend tabindex="0" role="button" aria-expanded="true">Prompt<span class="sec-sum"></span><button type="button" id="showSystem" class="sec-icon" title="Show the assembled system prompt (server rules, tool and skill rules, your system prompt) as the proxy would send it" aria-label="Show the assembled system prompt"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></legend>
+      <label for="systemprompt">System prompt <span class="opt">optional</span></label>
+      <textarea id="systemprompt" rows="3"></textarea>
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" rows="6">List the files in the workspace and summarize what you find.</textarea>
+      <div class="attach">
+        <input type="file" id="attachInput" multiple hidden>
+        <button id="attachBtn" type="button">Attach files</button>
+        <span id="attachHint" class="hint"></span>
+      </div>
+      <div id="attachList" class="chips"></div>
+    </fieldset>
+
+    <div class="buttons send">
+      <button id="send" class="primary">Send</button><button id="stop" disabled>Stop</button>
+      <button id="newSession" type="button" title="Forget the earlier questions and answers">New session</button>
+      <span class="hint">Ctrl/⌘ + Enter in the prompt also sends</span>
+    </div>
+    <div class="session-row">
+      <label class="check" title="The model remembers earlier questions and answers"><input type="checkbox" id="keepSession" checked> Keep session</label>
+      <span id="sessionInfo" class="hint"></span>
+    </div>
+    <div class="run-info">
+      <div id="status" class="status"></div>
+      <div id="summary" class="summary"></div>
+    </div>
+  </section>
+  <section class="card" id="answerCard">
+    <h2 class="col">Answer (Markdown)<button id="saveMd" type="button" class="sec-icon" title="Save as Markdown: all questions and answers, with the thinking" aria-label="Save as Markdown"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2>
+    <div id="answer" class="md">–</div>
+  </section>
+  <section class="card" id="rawCard">
+    <h2 class="col">Raw response<span id="rawTime" class="col-meta"></span><button id="saveLog" type="button" class="sec-icon" title="Download protocol (Markdown): every question with its settings, the tool calls with arguments and result excerpts, notes and the complete JSON response incl. information" aria-label="Download protocol as Markdown"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2>
+    <div id="toolTrace"></div>
+    <div id="out" class="json">–</div>
+  </section>
+</main>
+<dialog id="imgDlg" aria-label="Image">
+  <div class="img-stage" id="imgStage"><img id="imgView" alt=""></div>
+  <div class="img-bar">
+    <span class="img-name" id="imgName"></span><span id="imgSize" class="img-size"></span>
+    <button type="button" id="imgTab" title="Show the image alone in a new tab">New tab</button>
+    <button type="button" id="imgSave">Download</button>
+    <button type="button" id="imgClose" title="Close (Esc)" aria-label="Close">✕</button>
+  </div>
+</dialog>
+<dialog id="systemDlg" aria-labelledby="systemTitle">
+  <div class="dlg-body">
+    <h3 id="systemTitle">Assembled system prompt</h3>
+    <div class="dlg-note">As the proxy would send it with the current settings (model, tools, skills, MCP key, your
+      system prompt). Each request starts with this message, then the history and the prompt.</div>
+    <pre id="systemText"></pre>
+    <div id="systemMeta"></div>
+    <div class="dlg-actions"><button type="button" id="systemCopy">Copy</button><button type="button" id="systemClose">Close</button></div>
+  </div>
+</dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+// ---- Test session opened from the admin frontend ("Test client" of an access key): #session=<token>&name=&exp=.
+// The token replaces the proxy key and the MCP key (the proxy always uses it with that key's rights). It is moved
+// from the URL into sessionStorage (this tab only) and removed from the address bar and history.
+const testSession = (() => {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("session")) {
+    sessionStorage.setItem("testSession", JSON.stringify(
+      { token: p.get("session"), name: p.get("name") || "", exp: Number(p.get("exp")) || 0 }));
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  try { return JSON.parse(sessionStorage.getItem("testSession")); } catch { return null; }
+})();
+function applyTestSession() {
+  if (!testSession) return;
+  $("key").value = testSession.token;
+  $("mcpKey").value = "";
+  // the key fields are not needed (the token replaces both): hidden until "End test session"
+  for (const id of ["key", "mcpKey"]) {
+    $(id).disabled = true;
+    $(id).hidden = true;
+    document.querySelector(`label[for="${id}"]`).hidden = true;
+  }
+  const expired = testSession.exp && testSession.exp * 1000 < Date.now();
+  const box = $("sessionBox");
+  box.hidden = false;
+  box.classList.toggle("expired", !!expired);
+  box.innerHTML = `<b>Test session</b> for access key <b>${esc(testSession.name || "?")}</b> – `
+    + (expired ? '<b style="color: var(--err)">expired</b>: open a new one from the admin frontend.'
+      : `valid until ${esc(new Date(testSession.exp * 1000).toLocaleString())}.`)
+    + '<div class="hint">Opened from the admin frontend: the key\'s rights apply, its calls are logged under it '
+    + '(marked “test session”). Rotating, disabling or deleting the key ends the session.</div>'
+    + '<button type="button" id="endSession">End test session</button>';
+  $("endSession").addEventListener("click", () => {
+    for (const k of ["testSession", "proxyKey", "formState", "chatTurns", "lastRaw"]) sessionStorage.removeItem(k);
+    location.reload();
+  });
+}
+$("key").value = sessionStorage.getItem("proxyKey") || "";
+$("key").addEventListener("change", () => { sessionStorage.setItem("proxyKey", $("key").value); loadTimeoutInfo(); });
+
+// ---- Form state survives a reload (sessionStorage: this tab only, cleared when the tab is closed).
+const FIELDS = ["systemprompt", "prompt", "tools", "json", "think", "liveView", "toolNames", "skills", "skillNames", "shareLocation", "rounds", "mcpKey", "timeout", "model", "temperature", "fileMode", "sessionTtl"];
+// the TTL options must exist before the saved value is restored; "" = the MCP key's default (sent as nothing)
+const keyTtl = { days: null };
+{
+  const o = document.createElement("option");
+  o.value = "";
+  o.textContent = "key default";
+  $("sessionTtl").append(o);
+}
+for (let d = 1; d <= 30; d++) {
+  const o = document.createElement("option");
+  o.value = String(d);
+  o.textContent = d === 1 ? "1 day" : `${d} days`;
+  $("sessionTtl").append(o);
+}
+$("sessionTtl").value = "";
+// the chosen lifetime in days: the own choice, else the key's default (null = not known yet)
+const ttlChoice = () => ($("sessionTtl").value ? Number($("sessionTtl").value) : keyTtl.days);
+const store = {
+  get(name, fallback) { try { return JSON.parse(sessionStorage.getItem(name)) ?? fallback; } catch { return fallback; } },
+  set(name, value) { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* storage full */ } },
+};
+const formState = store.get("formState", {});
+function saveForm() {
+  for (const id of FIELDS) {
+    const el = $(id);
+    if (id === "model" && !el.value) continue;    // models not loaded yet: keep the saved choice
+    formState[id] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  store.set("formState", formState);
+}
+if (!("liveView" in formState) && formState.stream === false) formState.liveView = "off";   // old "Live steps" checkbox
+function restoreForm() {
+  for (const id of FIELDS) {
+    if (!(id in formState)) continue;
+    const el = $(id);
+    if (id === "model") {   // until the model list is loaded, offer just the saved model
+      const o = document.createElement("option");
+      o.value = o.textContent = formState.model;
+      el.replaceChildren(o);
+    } else if (el.type === "checkbox") el.checked = !!formState[id];
+    else el.value = formState[id];
+  }
+}
+for (const id of FIELDS) { $(id).addEventListener("input", saveForm); $(id).addEventListener("change", saveForm); }
+
+// Raw response column, also restored after a reload.
+function showRaw(data, at) {
+  if (data) $("out").innerHTML = jsonHtml(data); else $("out").textContent = "–";
+  renderTrace(data && (data.information || data._information));
+  renderSummary(data && (data.information || data._information));
+  const time = data ? at || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "";
+  $("rawTime").textContent = time ? "Last update: " + time : "";
+  store.set("lastRaw", data || null);
+  store.set("lastRawAt", time || null);
+}
+
+// Raw JSON as a tree: objects and arrays collapse/expand (levels below the second start collapsed),
+// every line is cut to the column width; strings expand on click.
+const JSON_OPEN_DEPTH = 2;
+function jsonHtml(v, key, last = true, depth = 0) {
+  const k = key === undefined ? "" : `<span class="jkey">${esc(JSON.stringify(key))}</span>: `;
+  const comma = last ? "" : ",";
+  if (v !== null && typeof v === "object") {
+    const arr = Array.isArray(v), entries = arr ? v.map((x, i) => [i, x]) : Object.entries(v);
+    const [o, c] = arr ? ["[", "]"] : ["{", "}"];
+    if (!entries.length) return `<div class="jl">${k}${o}${c}${comma}</div>`;
+    const n = entries.length, what = arr ? (n === 1 ? "item" : "items") : (n === 1 ? "key" : "keys");
+    return `<details${depth < JSON_OPEN_DEPTH ? " open" : ""}><summary>${k}${o}<span class="jc">…${c}${comma} <i>${n} ${what}</i></span></summary>`
+      + '<div class="jk">' + entries.map(([ek, ev], i) => jsonHtml(ev, arr ? undefined : ek, i === n - 1, depth + 1)).join("")
+      + `</div><div class="jl">${c}${comma}</div></details>`;
+  }
+  if (typeof v === "string") {
+    // any string can be cut by the column width: a click shows it in full (wrapped)
+    const one = JSON.stringify(v);
+    return `<div class="jl">${k}<span class="jstr clip" title="Click to expand (${v.length} chars)" data-full="${esc('"' + v + '"')}">${esc(one)}</span>${comma}</div>`;
+  }
+  const cls = typeof v === "number" ? "jnum" : "jlit";
+  return `<div class="jl">${k}<span class="${cls}">${esc(String(v))}</span>${comma}</div>`;
+}
+$("out").addEventListener("click", (e) => {
+  const el = e.target.closest(".jstr.clip");
+  if (!el || window.getSelection().toString()) return;   // selecting text does not toggle
+  const open = el.classList.toggle("open");
+  if (!el.dataset.short) el.dataset.short = el.textContent;
+  el.textContent = open ? el.dataset.full : el.dataset.short;
+  el.title = open ? "Click to collapse" : `Click to expand (${el.dataset.full.length - 2} chars)`;
+});
+
+// Collapsible form sections; the open/closed state survives reloads. A collapsed section shows a short summary.
+const SECTION_SUMMARY = {
+  connection: () => testSession ? ["test session: " + (testSession.name || "?")]
+    : [$("key").value ? "API key set" : "no API key", $("mcpKey").value.trim() ? "own MCP key" : ""],
+  model: () => [$("model").value || "server default model", "temperature " + ($("temperature").value || "default"),
+    $("think").checked ? "think on" : "think off", $("json").checked ? "JSON" : ""],
+  prompt: () => [($("systemprompt").value.trim() ? "system prompt · " : "") + $("prompt").value.trim().replace(/\s+/g, " ")],
+  archive: () => [archiveCount === null ? "" : `${archiveCount} ${archiveCount === 1 ? "session" : "sessions"}`],
+  tools: () => [!$("tools").checked ? "no tools" : $("toolNames").value.trim() || "all permitted tools",
+    $("tools").checked ? ($("fileMode").value === "session" ? "session files" : "directory files") : "",
+    $("tools").checked ? (!$("skills").checked ? "no skills" : $("skillNames").value.trim() ? "skills: " + $("skillNames").value.trim() : "all skills") : "",
+    { steps: "live steps", thinking: "live thinking", off: "" }[$("liveView").value] || "", $("rounds").value ? $("rounds").value + " rounds" : "",
+    $("timeout").value ? "timeout " + $("timeout").value + " s" : ""],
+};
+// until the user opens or closes a section: only the prompt is open
+const collapsedSections = new Set(store.get("collapsedSections", ["connection", "model", "tools", "archive"]));
+let archiveCount = null;
+function updateSectionSummaries() {
+  document.querySelectorAll("#form fieldset.collapsed").forEach((fs) => {
+    const f = SECTION_SUMMARY[fs.dataset.section];
+    fs.querySelector(".sec-sum").textContent = f ? f().filter(Boolean).join(" · ") : "";
+  });
+}
+function setSection(fs, collapsed) {
+  fs.classList.toggle("collapsed", collapsed);
+  fs.querySelector("legend").setAttribute("aria-expanded", String(!collapsed));
+  if (collapsed) collapsedSections.add(fs.dataset.section); else collapsedSections.delete(fs.dataset.section);
+  updateSectionSummaries();
+}
+document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => {
+  const lg = fs.querySelector("legend");
+  const toggle = () => {
+    setSection(fs, !fs.classList.contains("collapsed"));
+    store.set("collapsedSections", [...collapsedSections]);
+    if (fs.dataset.section === "archive" && !fs.classList.contains("collapsed")) loadArchive();
+  };
+  lg.addEventListener("click", toggle);
+  lg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+});
+$("form").addEventListener("input", updateSectionSummaries);
+$("form").addEventListener("change", updateSectionSummaries);
+
+// Timeout default and range: fallback values, replaced by the server's when /health accepts the key.
+const timeoutCfg = { def: 300, min: 30, max: 900, rounds: 8 };
+function showTimeoutInfo() {
+  $("timeoutLabel").textContent = `default ${timeoutCfg.def} s, range ${timeoutCfg.min}–${timeoutCfg.max} s`;
+  // the proxy caps max_tool_rounds at its own setting, which is also the default
+  $("roundsLabel").textContent = `default ${timeoutCfg.rounds}, range 1–${timeoutCfg.rounds}`;
+  $("rounds").placeholder = `${timeoutCfg.rounds} (default)`;
+  $("rounds").max = timeoutCfg.rounds;
+  $("timeout").placeholder = `${timeoutCfg.def} (default)`;
+  $("timeout").min = timeoutCfg.min;
+  $("timeout").max = timeoutCfg.max;
+}
+async function loadTimeoutInfo() {
+  if (!$("key").value) return;
+  try {
+    const { res, data } = await call("GET", "/health");
+    if (res.ok && Number.isFinite(data.default_timeout) && Array.isArray(data.timeout_range)) {
+      [timeoutCfg.min, timeoutCfg.max] = data.timeout_range;
+      timeoutCfg.def = data.default_timeout;
+      if (Number.isInteger(data.max_tool_rounds)) timeoutCfg.rounds = data.max_tool_rounds;
+      if (Number.isInteger(data.upload_max_bytes)) { uploadLimit.bytes = data.upload_max_bytes; updateAttach(); }
+      showTimeoutInfo();
+    }
+  } catch { /* keep fallback values */ }
+}
+
+async function call(method, path, body, signal) {
+  const t0 = performance.now();
+  const res = await fetch(path, { method, signal, headers: { "X-API-Key": $("key").value, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({ error: "no JSON response" }));
+  return { res, data, ms: Math.round(performance.now() - t0) };
+}
+
+function setStatus(text, err) { $("status").textContent = text; $("status").className = "status" + (err ? " err" : ""); }
+
+// Durations: "5.123 s", "01:05.400" (minutes), "01:02:03.004" (hours) – hours and minutes only when not 0.
+// withMs = false (running timer, timeout): whole seconds, "5 s", "01:05", "01:02:03".
+function fmtDuration(ms, withMs = true) {
+  if (typeof ms !== "number" || !isFinite(ms)) return "–";
+  ms = Math.max(0, withMs ? Math.round(ms) : Math.floor(ms / 1000) * 1000);
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
+  const p2 = (n) => String(n).padStart(2, "0"), frac = withMs ? "." + String(ms % 1000).padStart(3, "0") : "";
+  if (h) return `${p2(h)}:${p2(m)}:${p2(sec)}${frac}`;
+  if (m) return `${p2(m)}:${p2(sec)}${frac}`;
+  return `${sec}${frac} s`;
+}
+const fmtNum = (n) => (typeof n === "number" ? n.toLocaleString("en-US") : "–");
+
+// A table cell that shows one shortened line and the full text on click.
+function clipCell(td, short, full) {
+  td.className = "clip";
+  td.textContent = short;
+  td.title = "Click to expand";
+  td.addEventListener("click", () => {
+    const open = td.classList.toggle("open");
+    td.textContent = open ? full : short;
+    td.title = open ? "Click to collapse" : "Click to expand";
+  });
+}
+
+function renderTrace(info) {
+  const box = $("toolTrace");
+  box.replaceChildren();
+  if (!info || !info.tool_calls || !info.tool_calls.length) return;
+  const table = document.createElement("table");
+  table.innerHTML = "<tr><th>#</th><th>Tool</th><th>Arguments</th><th>Result</th><th>Time</th></tr>";
+  info.tool_calls.forEach((c, i) => {
+    const tr = table.insertRow();
+    tr.insertCell().textContent = String(i + 1);
+    tr.insertCell().textContent = c.name;
+    clipCell(tr.insertCell(), JSON.stringify(c.args), JSON.stringify(c.args, null, 2));
+    const res = tr.insertCell(), text = c.ok ? "ok" : (c.error || "error");
+    if (text.length > 40) clipCell(res, text, text); else res.textContent = text;
+    res.classList.add(c.ok ? "ok" : "bad");
+    tr.insertCell().textContent = fmtDuration(c.duration_ms);
+  });
+  box.append(table);
+}
+
+// Summary below the Send button: duration, tokens and speed of the last finished request.
+function renderSummary(info) {
+  const box = $("summary");
+  if (!info || !info.tokens) { box.textContent = ""; return; }
+  const t = info.tokens;
+  box.innerHTML = `<b>Done in ${esc(fmtDuration(info.duration_ms))}</b><br>`
+    + (info.model ? `-&gt; model: ${esc(info.model)}<br>` : "")
+    + `-&gt; tokens: ${fmtNum(t.input)} in / ${fmtNum(t.output)} out / ${fmtNum(t.total)} total<br>`
+    + `-&gt; ${info.tokens_per_second != null ? esc(String(info.tokens_per_second)) : "–"} tokens/s`
+    + imageGenSummary(info.image_generation);
+}
+
+// "-> images: 1 × 768x512 (358 KB) in 13.9 s with x/z-image-turbo · 1 failed"
+function imageGenSummary(g) {
+  if (!g) return "";
+  const sizes = Object.entries((g.sizes || []).reduce((a, s) => ((a[s] = (a[s] || 0) + 1), a), {}))
+    .map(([s, n]) => `${n} × ${s}`).join(", ");
+  const kb = g.bytes ? ` (${g.bytes >= 1048576 ? (g.bytes / 1048576).toFixed(1) + " MB" : Math.round(g.bytes / 1024) + " KB"})` : "";
+  return `<br>-&gt; images: ${g.images ? esc(sizes) + kb : "none"} in ${esc(fmtDuration(g.duration_ms))}`
+    + ` with ${esc(g.model)}${g.failed ? ` · <span style="color:var(--err)">${g.failed} failed</span>` : ""}`;
+}
+
+// Minimal Markdown renderer. Everything is HTML-escaped first (model output may echo untrusted workspace
+// content); only http(s) links are turned into anchors, images are not loaded.
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+const TABLE_SEP_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const indentOf = (l) => l.match(/^\s*/)[0].length;
+const isBlank = (l) => !l.trim();
+
+function mdInline(text) {
+  const codes = [];
+  let s = text.replace(/`([^`\n]+)`/g, (m, c) => { codes.push("<code>" + esc(c) + "</code>"); return "\u0000" + (codes.length - 1) + "\u0000"; })
+    // workspace links are finished HTML (kept away from the emphasis rules, which could change the path)
+    .replace(/\[([^\]\n]+)\]\(workspace:([^\s)]+)\)/g, (m, label, path) => { codes.push(wsLinkHtml(mdInline(label), path)); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  s = esc(s)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*(.+?)\*\*|__(.+?)__/g, (m, a, b) => "<strong>" + (a ?? b) + "</strong>")
+    .replace(/\*([^*\s](?:[^*]*?[^*\s])?)\*/g, "<em>$1</em>")
+    .replace(/(^|[^\w])_([^_\s](?:[^_]*?[^_\s])?)_(?=[^\w]|$)/g, "$1<em>$2</em>")
+    .replace(/~~(.+?)~~/g, "<del>$1</del>")
+    .replace(/(?: {2,}|\\)\n/g, "<br>\n");
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[i]);
+}
+
+const SVG_START_RE = /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)?<svg[\s>]/i;
+function b64encode(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// An SVG from the answer as an image: <img> runs no scripts and loads nothing external, so no sanitizer is needed.
+function svgFigure(code) {
+  return '<figure class="svg"><img alt="SVG image from the answer" src="data:image/svg+xml;base64,' + b64encode(code) + '">'
+    + '<figcaption><button type="button" class="small" data-svg="open" title="Show the image alone in a new tab">Open</button>'
+    + '<button type="button" class="small" data-svg="download">Download .svg</button>'
+    + '<details><summary class="hint">Source</summary><pre><code>' + esc(code) + "</code></pre></details></figcaption></figure>";
+}
+// [label](workspace:path) – a workspace file the model offers: a download chip (via GET /file), plus a preview for .svg.
+function wsPath(raw) {
+  let p = String(raw);
+  try { p = decodeURIComponent(p); } catch { /* keep as written */ }
+  return p.replace(/^(\.?\/)+/, "");
+}
+const IMAGE_TYPES = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+const imageType = (path) => IMAGE_TYPES[(path.split(".").pop() || "").toLowerCase()] || "";
+// a preview of a workspace image (loaded with GET /file by loadWsImages; shown as <img> only)
+let renderSid = null;      // session of the turn turnInner() is rendering (for the preview cache)
+function wsPreviewHtml(path, cls = "wsimg") {
+  if (!imageType(path)) return "";
+  const attr = esc(path), have = wsImages.get(wsKey(renderSid, path));
+  return have && have.error ? `<span class="hint"> (preview not available: ${esc(have.error)})</span>`
+    : `<img class="${cls}" alt="${attr}" title="${attr}" data-path="${attr}"${typeof have === "string" ? ` src="${have}"` : ""}>`;
+}
+function wsLinkHtml(label, rawPath) {
+  const path = wsPath(rawPath), attr = esc(path);
+  return `<a href="#" class="wsfile" data-path="${attr}" title="Download ${attr} from the workspace">⤓ ${label}</a>`
+    + wsPreviewHtml(path);
+}
+
+// Images the model generated or looked at but did not link in the answer: shown once below it, grouped by what
+// happened to them ("generated and looked at" when both).
+const LOOKED_AT = "Images the model looked at:";
+function viewedImagesHtml(info, html) {
+  const imgs = (info && info.images) || {};
+  const gen = new Set((imgs.generated || []).map(wsPath)), seen = new Set((imgs.viewed || []).map(wsPath));
+  const open = [...new Set([...gen, ...seen])].filter((p) => !html.includes(`data-path="${esc(p)}"`));
+  const groups = [
+    ["Images generated and looked at by the model:", open.filter((p) => gen.has(p) && seen.has(p))],
+    ["Images generated in this request:", open.filter((p) => gen.has(p) && !seen.has(p))],
+    [LOOKED_AT, open.filter((p) => !gen.has(p) && seen.has(p))]];
+  const links = (list) => list.map((p) => wsLinkHtml(esc(p.split("/").pop()), p)).join("");
+  return groups.filter(([, list]) => list.length).map(([label, list]) => label === LOOKED_AT
+    // only looked at (not generated): background information, collapsed by default
+    ? `<details class="viewed looked"><summary class="hint"><span class="i-icon" aria-hidden="true">i</span>${label.replace(/:$/, "")}`
+      + ` (${list.length})</summary>${links(list)}</details>`
+    : `<div class="viewed"><span class="hint">${label}</span>${links(list)}</div>`).join("");
+}
+
+function startsBlock(lines, i) {
+  const l = lines[i];
+  return FENCE_RE.test(l) || /^\s{0,3}#{1,6}\s/.test(l) || /^\s{0,3}>/.test(l) || LIST_RE.test(l)
+    || /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l) || (l.includes("|") && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1]));
+}
+
+function dedent(lines) {
+  const n = Math.min(...lines.filter((l) => !isBlank(l)).map(indentOf));
+  return lines.map((l) => l.slice(Math.min(n, indentOf(l)))).join("\n");
+}
+
+// An answer that links an .svg in the workspace shows it as preview below the link: its SVG code blocks are then
+// left out (no second image with Open / Download / Source).
+const LINKED_SVG_RE = /\]\(workspace:[^\s)]+\.svg\)/i;
+const renderAnswerMd = (text) => renderMarkdown(text, { svgBlocks: !LINKED_SVG_RE.test(text) });
+
+function renderMarkdown(src, opts = {}) {
+  const lines = String(src).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
+  const out = [];
+  let i = 0, m;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlank(line)) { i++; continue; }
+    if ((m = line.match(FENCE_RE))) {
+      const fence = m[1], lang = (line.trim().slice(fence.length).trim().split(/\s+/)[0] || "").toLowerCase(), buf = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) buf.push(lines[i++]);
+      const closed = i < lines.length;     // while the answer streams in, an open fence stays code
+      i++;
+      const code = buf.join("\n");
+      const svg = closed && (lang === "svg" || (["", "xml", "html", "image/svg+xml"].includes(lang) && SVG_START_RE.test(code)));
+      if (svg && opts.svgBlocks === false) continue;
+      out.push(svg ? svgFigure(code) : "<pre><code>" + esc(code) + "</code></pre>");
+    } else if (SVG_START_RE.test(line) && lines.slice(i).some((l) => l.includes("</svg>"))) {
+      const buf = [];       // an SVG written without a code fence
+      while (i < lines.length) { const l = lines[i++]; buf.push(l); if (l.includes("</svg>")) break; }
+      if (opts.svgBlocks !== false) out.push(svgFigure(buf.join("\n")));
+    } else if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/))) {
+      out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++;
+    } else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      out.push("<hr>"); i++;
+    } else if (/^\s{0,3}>/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s{0,3}>/.test(lines[i])) buf.push(lines[i++].replace(/^\s{0,3}> ?/, ""));
+      out.push("<blockquote>" + renderMarkdown(buf.join("\n"), opts) + "</blockquote>");
+    } else if (line.includes("|") && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
+      const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+      const align = cells(lines[i + 1]).map((c) => c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : (c.startsWith(":") ? "left" : ""));
+      const td = (tag, c, j) => `<${tag}${align[j] ? ` style="text-align:${align[j]}"` : ""}>${mdInline(c)}</${tag}>`;
+      let html = "<tr>" + cells(line).map((c, j) => td("th", c, j)).join("") + "</tr>";
+      i += 2;
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes("|")) {
+        html += "<tr>" + cells(lines[i++]).map((c, j) => td("td", c, j)).join("") + "</tr>";
+      }
+      out.push('<div class="tbl"><table>' + html + "</table></div>");
+    } else if ((m = line.match(LIST_RE))) {
+      const indent = m[1].length, ordered = /\d/.test(m[2]), items = [];
+      while (i < lines.length) {
+        const l = lines[i], mm = l.match(LIST_RE);
+        if (mm && mm[1].length === indent && /\d/.test(mm[2]) === ordered) { items.push([mm[3]]); i++; continue; }
+        if (isBlank(l)) {
+          const nx = lines[i + 1], nm = nx !== undefined && nx.match(LIST_RE);
+          if (nx !== undefined && !isBlank(nx) && (indentOf(nx) > indent || (nm && nm[1].length === indent))) { items[items.length - 1].push(""); i++; continue; }
+          break;
+        }
+        if (indentOf(l) > indent || !startsBlock(lines, i)) { items[items.length - 1].push(l); i++; continue; }
+        break;
+      }
+      const tag = ordered ? "ol" : "ul", start = ordered ? parseInt(m[2], 10) : 1;
+      out.push(`<${tag}${start !== 1 ? ` start="${start}"` : ""}>` + items.map((it) => {
+        const rest = it.length > 1 ? dedent(it.slice(1)) : "";
+        return "<li>" + (rest.trim() ? renderMarkdown(it[0] + "\n" + rest, opts) : mdInline(it[0])) + "</li>";
+      }).join("") + `</${tag}>`);
+    } else {
+      const buf = [line];
+      i++;
+      while (i < lines.length && !isBlank(lines[i]) && !startsBlock(lines, i)) buf.push(lines[i++]);
+      out.push("<p>" + mdInline(buf.map((l) => l.replace(/^\s+/, "")).join("\n")) + "</p>");
+    }
+  }
+  return out.join("\n");
+}
+
+// The proxy reports REQUEST_NOT_FINISHED as information.request_not_finished (+ unfinished_reason).
+const continuePrompt = (reason) => "Please continue and finish everything from my request that is still open"
+  + (reason ? ` (you noted: "${reason}")` : "") + ". Do not repeat what is already done.";
+
+function unfinishedHtml(info, latest) {
+  if (!info || !info.request_not_finished) return "";
+  return '<div class="warn"><b>⚠ Warning: request not finished</b>'
+    + (info.unfinished_reason ? " – " + esc(info.unfinished_reason) : " – the model reports that parts are still open.")
+    + (latest ? '<div><button type="button" data-action="continue">Finish the open parts</button></div>' : "") + "</div>";
+}
+
+// A request that broke off (browser error like "TypeError: Load failed", or a stream without result): hint with
+// Retry (same prompt again) and Proceed (same prompt, told to check what is already done and continue).
+const LOST_CODES = ["connection_lost", "stream_incomplete"];
+const proceedPrompt = (prompt) => prompt + "\n\nNote: an earlier attempt at this request was interrupted by a connection "
+  + "error. Parts of it may already be done (for example files written). Check the current state first and continue "
+  + "from there instead of starting over.";
+
+function connectionLostHtml(data, latest) {
+  return '<div class="warn"><b>⚠ Connection to the proxy lost</b> – ' + esc(data.error)
+    + '<div class="hint">The request was interrupted (the proxy cancels it too). Parts of it may already be done, e.g. files written.</div>'
+    + (latest ? '<div><button type="button" data-action="retry">Retry</button> '
+      + '<button type="button" data-action="proceed">Proceed (continue from the current state)</button></div>' : "")
+    + "</div>";
+}
+
+// latest: the newest finished answer – only it gets the "Finish the open parts" button
+function answerHtml(data, hasSteps, latest) {
+  const info = data.information || data._information;
+  let html = "";
+  if (info && info.thinking && !hasSteps) html += '<details class="thinking"><summary>Thinking</summary><pre>' + esc(info.thinking) + "</pre></details>";
+  if (typeof data.answer === "string") {
+    const md = renderAnswerMd(data.answer);
+    html += md + viewedImagesHtml(info, md);
+  }
+  else if (data.error && LOST_CODES.includes(data.code)) html += connectionLostHtml(data, latest);
+  else if (data.error) html += '<p class="bad">' + esc(data.error) + (data.code ? ` (${esc(data.code)})` : "") + "</p>";
+  else {
+    const rest = { ...data };
+    delete rest.information; delete rest._information;
+    html += "<pre><code>" + esc(JSON.stringify(rest, null, 2)) + "</code></pre>";
+  }
+  const loaded = !hasSteps && info && info.skills && info.skills.loaded && info.skills.loaded.length
+    ? '<p class="step note">Load skill: ' + info.skills.loaded.map((n) => "<code>" + esc(n) + "</code>").join(", ") + "</p>" : "";
+  return loaded + html + (hasSteps ? "" : skillWarningsHtml(info && info.skills && info.skills.warnings)) + unfinishedHtml(info, latest);
+}
+
+// Skill warnings (e.g. the same skill name in several folders) come with the start event and in information.skills.
+function skillWarningsHtml(warnings) {
+  if (!warnings || !warnings.length) return "";
+  return '<div class="warn"><b>⚠ Skill warnings</b><ul>' + warnings.map((w) => "<li>" + esc(w) + "</li>").join("") + "</ul></div>";
+}
+
+// ---- Steps of one request (stream mode): built from the NDJSON events of /run.
+function applyEvent(steps, ev) {
+  const last = steps[steps.length - 1];
+  if (ev.type === "thinking" || ev.type === "content") {
+    if (last && last.type === ev.type && last.call === ev.call) last.text += ev.text;
+    else steps.push({ type: ev.type, call: ev.call, text: ev.text });
+  } else if (ev.type === "call") steps.push({ type: "call", call: ev.call, tools_offered: ev.tools_offered, json: ev.json });
+  else if (ev.type === "tool_call") steps.push({ type: "tool_call", call: ev.call, name: ev.name, args: ev.args });
+  else if (ev.type === "tool_result") {
+    const t = [...steps].reverse().find((s) => s.type === "tool_call" && s.name === ev.name && !s.result);
+    if (t) t.result = { ok: ev.ok, duration_ms: ev.duration_ms, chars: ev.chars, excerpt: ev.excerpt,
+      truncated: !!ev.truncated, full_chars: ev.full_chars };
+  } else if (ev.type === "note") steps.push({ type: "note", text: ev.text });
+  else if (ev.type === "start" && ev.skills) steps.push({ type: "skills", skills: ev.skills, warnings: ev.skill_warnings || [] });
+}
+
+// Animated "." / ".." / "..." for parts that are still being written (updated by a timer while a request runs).
+const dots = () => ".".repeat(1 + Math.floor(Date.now() / 400) % 3);
+const dotsHtml = () => ' <span class="dots">' + dots() + "</span>";
+
+function toolItemHtml(g, live) {
+  const r = g.result;
+  return '<div class="tool-item"><code>' + esc(g.name) + "</code> <code>" + esc(JSON.stringify(g.args)) + "</code> "
+    + (!r ? (live ? '<span class="hint">running</span>' + dotsHtml() : '<span class="hint">no result</span>')
+      : `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "ok" : "error"}</span> <span class="hint">${fmtDuration(r.duration_ms)} · ${r.chars} chars`
+        + (r.chars > r.excerpt.length ? `, first ${r.excerpt.length} shown here` : "") + "</span>"
+        + (r.truncated ? ` <span class="bad" title="MAX_TOOL_RESULT_CHARS of the proxy">cut for the model – full result: ${r.full_chars} characters</span>` : "")
+        + "<pre>" + esc(r.excerpt) + "</pre>"
+        + (g.name === "view_image" && r.ok && g.args && typeof g.args.path === "string" ? wsPreviewHtml(g.args.path, "wsimg thumb") : ""))
+    + "</div>";
+}
+
+// answer: the final answer text; the last call's text is left out only when it is exactly that answer (shown below).
+// Thinking and tool calls are collapsed; consecutive tool calls form one group "Tool calls (n)".
+// view "thinking": only the thinking sections are shown (the other steps are kept, e.g. for the Markdown export)
+function stepsHtml(steps, live, answer, open, view) {
+  if (writingAnswer(steps, live)) steps = steps.slice(0, -1);   // shown below the steps by turnInner
+  const lastCall = Math.max(0, ...steps.map((s) => s.call || 0));
+  const out = [];
+  // "model call n · tools offered" is shown in the title of that call's first thinking or tool section
+  const calls = new Map(steps.filter((s) => s.type === "call").map((s) => [s.call, s]));
+  const labelled = new Set();
+  const callInfo = (n) => {
+    const c = calls.get(n);
+    if (view === "thinking" || !c || labelled.has(n)) return "";   // "Thinking only" shows no call details
+    labelled.add(n);
+    return ` <span class="call-info">· model call ${n}${c.tools_offered ? " · tools offered" : ""}${c.json ? " · JSON mode" : ""}</span>`;
+  };
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i], ongoing = live && i === steps.length - 1;
+    if (view === "thinking" && s.type !== "thinking") continue;
+    if (s.type === "thinking") {
+      // the thinking being written is expanded (data-live); it collapses once the next step starts
+      // "Thinking only": each thinking is titled with its step (the number of its model call)
+      const lbl = view === "thinking" ? `Step ${s.call || 1}` : "Thinking";
+      out.push(`<details class="step"${ongoing ? " open data-live" : ""}><summary><span class="lbl">${lbl}</span>${callInfo(s.call)}${ongoing ? dotsHtml() : ""}</summary>`
+        + `<pre${ongoing ? " data-follow" : ""}>${esc(s.text)}</pre></details>`);
+    } else if (s.type === "content") {
+      if (!live && s.call === lastCall && typeof answer === "string"
+        && s.text.replace(/[*_`]*REQUEST_NOT_FINISHED[^\n]*/g, "").trim() === answer.trim()) continue;
+      out.push(`<div class="step text"><div class="md">${renderAnswerMd(s.text)}</div>${ongoing ? '<span class="hint">writing</span>' + dotsHtml() : ""}</div>`);
+    } else if (s.type === "tool_call" && s.name === "load_skill") {
+      const r = s.result, name = (s.args && s.args.name) || "?";
+      out.push(`<details class="step skill"><summary><span class="lbl">Load skill</span> <code>${esc(name)}</code>${callInfo(s.call)} `
+        + (!r ? (live ? '<span class="hint">loading</span>' + dotsHtml() : '<span class="hint">no result</span>')
+          : r.ok ? `<span class="ok">loaded</span> <span class="hint">${fmtDuration(r.duration_ms)}</span>` : '<span class="bad">failed</span>')
+        + "</summary>" + toolItemHtml(s, live) + "</details>");
+    } else if (s.type === "tool_call") {
+      const group = [s];
+      while (i + 1 < steps.length && steps[i + 1].type === "tool_call" && steps[i + 1].name !== "load_skill") group.push(steps[++i]);
+      const running = live && group.some((g) => !g.result), failed = group.filter((g) => g.result && !g.result.ok).length;
+      out.push(`<details class="step"><summary><span class="lbl">${group.length > 1 ? `Tool calls (${group.length})` : "Tool call"}</span> `
+        + '<span class="tool-names">' + esc(group.map((g) => g.name).join(", ")) + "</span>" + callInfo(s.call) + (failed ? ` <span class="bad">${failed} failed</span>` : "") + (running ? dotsHtml() : "")
+        + "</summary>" + group.map((g) => toolItemHtml(g, live)).join("") + "</details>");
+    } else if (s.type === "note") {
+      out.push('<div class="step note">' + esc(s.text) + "</div>");
+    } else if (s.type === "skills") {
+      out.push('<div class="step note">' + (s.skills.length ? "Skills offered: " + esc(s.skills.join(", ")) : "No skills available for this request") + "</div>"
+        + skillWarningsHtml(s.warnings));
+    }
+  }
+  const nCalls = steps.filter((s) => s.type === "call").length, nTools = steps.filter((s) => s.type === "tool_call").length;
+  const nSkills = steps.filter((s) => s.type === "tool_call" && s.name === "load_skill" && s.result && s.result.ok).length;
+  const summary = view === "thinking" ? "Thinking"
+    : `Steps – ${nCalls} model ${nCalls === 1 ? "call" : "calls"}, ${nTools} tool ${nTools === 1 ? "call" : "calls"}`
+      + (nSkills ? `, ${nSkills} ${nSkills === 1 ? "skill" : "skills"} loaded` : "");
+  return `<details class="steps"${live || open ? " open" : ""}><summary>${summary}${live ? dotsHtml() : ""}</summary>${out.join("")}</details>`;
+}
+
+// ---- Answer column: the session's turns (or only the latest one without a session), each with steps and answer.
+let lastSingle = (() => { const v = store.get("lastAnswer", null); return v && v.prompt !== undefined ? v : null; })();
+
+// open: steps expanded – the running and the latest finished turn; older turns start collapsed.
+// The model is writing text in the newest step of a running request: most likely the answer. It is shown below the
+// steps section (which then collapses, see renderLive); if tool calls follow, it moves back as interim text.
+function writingAnswer(steps, live) {
+  return !!(live && steps && steps.length && steps[steps.length - 1].type === "content");
+}
+
+function turnInner(t, open) {
+  renderSid = t.sessionId || viewSession();
+  const hasSteps = !!(t.steps && t.steps.length);
+  const writing = writingAnswer(t.steps, t.live);
+  const only = writing && t.steps.length === 1;    // nothing but the answer: no steps section at all
+  // "Thinking only": the section is shown only when there is thinking
+  const visible = t.view === "thinking" ? hasSteps && t.steps.some((s) => s.type === "thinking") : hasSteps && !only;
+  return '<div class="q">' + esc(t.prompt) + attachmentsHtml(t.attachments) + '</div><div class="a">'
+    + (visible ? stepsHtml(t.steps, t.live, t.data && t.data.answer, open && t.stepsOpen !== false, t.view) : "")
+    + (writing ? `<div class="step text"><div class="md">${renderAnswerMd(t.steps[t.steps.length - 1].text)}</div>`
+      + '<span class="hint">writing</span>' + dotsHtml() + "</div>" : "")
+    + (t.data ? answerHtml(t.data, hasSteps, open && !t.live)
+      : t.live && !writing ? '<p class="hint">waiting for the answer' + dotsHtml() + "</p>" : "") + "</div>";
+}
+
+// Live updates patch the running turn in place (same elements, only changed text/attributes), so clicks on a
+// section title are not lost while text streams in, and expanded sections and scroll positions stay as they are.
+function morph(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
+  if (from.nodeType !== Node.ELEMENT_NODE) {
+    if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+    return;
+  }
+  if (from.tagName === "DETAILS" && from.hasAttribute("data-live") && !to.hasAttribute("data-live")) from.open = false;
+  const userState = (name) => from.tagName === "DETAILS" && name === "open";   // otherwise open/closed belongs to the user
+  for (const at of [...from.attributes]) if (!to.hasAttribute(at.name) && !userState(at.name)) from.removeAttribute(at.name);
+  for (const at of [...to.attributes]) if (!userState(at.name) && from.getAttribute(at.name) !== at.value) from.setAttribute(at.name, at.value);
+  morphChildren(from, to);
+}
+function morphChildren(from, to) {
+  const a = [...from.childNodes], b = [...to.childNodes];
+  b.forEach((node, i) => { if (i < a.length) morph(a[i], node); else from.appendChild(node); });
+  a.slice(b.length).forEach((node) => node.remove());
+}
+// A click on a section title of the running turn (steps, thinking, tool calls) is an interaction: from then on its
+// steps section is left as the user sets it (no automatic collapsing).
+let liveCur = null;
+$("answer").addEventListener("click", (e) => {
+  const summary = e.target.closest && e.target.closest("summary");
+  if (summary && liveCur && summary.closest("#liveTurn")) liveCur.touched = true;
+}, true);
+// opening the thinking that is being written jumps to its end (toggle does not bubble: capture)
+$("answer").addEventListener("toggle", (e) => {
+  const pre = e.target.querySelector && e.target.querySelector(":scope > pre[data-follow]");
+  if (pre) pre.scrollTop = pre.scrollHeight;
+}, true);
+
+// ---- Workspace files: downloads and .svg previews via GET /file, uploads via POST /upload (both use the MCP key).
+function keyHeaders() {
+  const h = { "X-API-Key": $("key").value };
+  if ($("mcpKey").value.trim()) h["X-MCP-Key"] = $("mcpKey").value.trim();
+  return h;
+}
+// the session folder a file of the answer column belongs to: that of its turn (data-session), else the current one
+function sessionOf(elem) {
+  const turn = elem && elem.closest ? elem.closest(".turn") : null;
+  return (turn && turn.dataset.session) || viewSession();     // turns stored before sessions: the current one
+}
+async function fetchWsFile(path, sid) {
+  if (sid === undefined) sid = viewSession();
+  const res = await fetch("/file?path=" + encodeURIComponent(path) + (sid ? "&session_id=" + encodeURIComponent(sid) : ""),
+    { headers: keyHeaders() });
+  if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `HTTP ${res.status}`); }
+  return res;
+}
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+// "<session id>|path" → blob URL of a loaded preview, a Promise while loading, or {error}; cleared after every
+// request (the model may have changed the file). wsGen tells results of loads started before a clear apart.
+const wsImages = new Map();
+let wsGen = 0;
+const wsKey = (sid, path) => `${sid || ""}|${path}`;
+function clearWsImages() {
+  for (const v of wsImages.values()) if (typeof v === "string") URL.revokeObjectURL(v);
+  wsImages.clear();
+  wsGen++;
+}
+function loadWsImages() {
+  document.querySelectorAll("#answer img.wsimg:not([src])").forEach((img) => {
+    const path = img.dataset.path, sid = sessionOf(img), key = wsKey(sid, path), gen = wsGen;
+    const have = wsImages.get(key);
+    if (typeof have === "string") { img.src = have; return; }
+    if (have) return;
+    const each = (fn) => document.querySelectorAll("#answer img.wsimg").forEach((i) => {
+      if (i.dataset.path === path && wsKey(sessionOf(i), path) === key) fn(i);
+    });
+    wsImages.set(key, fetchWsFile(path, sid).then(async (res) => {
+      const blob = new Blob([await res.arrayBuffer()], { type: imageType(path) });
+      if (gen !== wsGen) return;          // cleared meanwhile: a newer load takes over
+      const url = URL.createObjectURL(blob);
+      wsImages.set(key, url);
+      each((i) => { i.src = url; });
+    }).catch((e) => {
+      if (gen !== wsGen) return;
+      wsImages.set(key, { error: e.message || String(e) });
+      each((i) => { const span = document.createElement("span"); span.className = "hint"; span.textContent = ` (preview not available: ${e.message || e})`; i.replaceWith(span); });
+    }));
+  });
+}
+// a page of its own for the image only, still as <img> (a blob/data URL opened directly would run its scripts)
+function openImage(src, title) {
+  const w = window.open("", "_blank");
+  if (!w) return setStatus("The browser blocked the new tab.", true);
+  w.opener = null;
+  w.document.title = title;
+  w.document.body.style.cssText = "margin:0;background:#fff;display:flex;justify-content:center;align-items:flex-start";
+  const img = w.document.createElement("img");
+  img.src = src;
+  img.alt = title;
+  img.style.cssText = "max-width:100%;height:auto";
+  w.document.body.appendChild(img);
+}
+const stampNow = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+$("answer").addEventListener("click", async (e) => {
+  const link = e.target.closest("a.wsfile");
+  if (link) {
+    e.preventDefault();
+    const path = link.dataset.path;
+    setStatus(`Downloading ${path}…`);
+    try {
+      const blob = await (await fetchWsFile(path, sessionOf(link))).blob();
+      saveBlob(blob, path.split("/").pop() || "download");
+      setStatus(`Downloaded ${path} (${fmtBytes(blob.size)}).`);
+    } catch (err) { setStatus(`Download of ${path} failed: ${err.message}`, true); }
+    return;
+  }
+  const pic = e.target.closest("img.wsimg[src], figure.svg > img");
+  if (pic) return showImageOverlay(pic.src, pic.dataset.path || "");
+  const btn = e.target.closest("button[data-svg]");
+  if (!btn) return;
+  const src = btn.closest("figure").querySelector("img").src;
+  if (btn.dataset.svg === "open") openImage(src, "SVG image");
+  else saveBlob(await (await fetch(src)).blob(), `image-${stampNow()}.svg`);
+});
+
+// Image overlay: the image on a dark backdrop, as large as the window allows (never enlarged beyond its original
+// size); closed with ✕, Esc or a click next to the image. Still only an <img> (no scripts, no external loads).
+function showImageOverlay(src, path) {
+  const dlg = $("imgDlg"), img = $("imgView");
+  img.onload = () => { $("imgSize").textContent = img.naturalWidth ? `${img.naturalWidth} × ${img.naturalHeight}` : ""; };
+  $("imgSize").textContent = "";
+  img.src = src;
+  img.alt = path || "Image from the answer";
+  $("imgName").textContent = path || "Image from the answer";
+  dlg.dataset.path = path;
+  if (!dlg.open) dlg.showModal();
+}
+$("imgClose").addEventListener("click", () => $("imgDlg").close());
+$("imgStage").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("imgDlg").close(); });
+$("imgDlg").addEventListener("close", () => { $("imgView").removeAttribute("src"); });
+$("imgTab").addEventListener("click", () => openImage($("imgView").src, $("imgName").textContent));
+$("imgSave").addEventListener("click", async () => {
+  const path = $("imgDlg").dataset.path;
+  const blob = await (await fetch($("imgView").src)).blob();
+  saveBlob(blob, path ? path.split("/").pop() : `image-${stampNow()}.${blob.type === "image/svg+xml" ? "svg" : "png"}`);
+});
+
+// Files attached to the next prompt: uploaded to uploads/ in the workspace on Send, then named in /run 'attachments'.
+// Needs write_file for the MCP key (and in 'Only these tools', if that is set). Not kept across reloads.
+const MAX_ATTACHMENTS = 10;
+const uploadLimit = { bytes: 5000000 };
+let pendingFiles = [];          // [{file, uploaded?}]
+let mcpTools = null, mcpToolsError = "";
+const toolNameList = () => $("toolNames").value.split(",").map((s) => s.trim()).filter(Boolean);
+function uploadBlocker() {
+  if (!$("tools").checked) return "MCP tools are off";
+  if (!mcpTools) return mcpToolsError || "the MCP key has not been checked yet";
+  if (!mcpTools.includes("write_file")) return "the MCP key cannot write files (read-only key, or write_file not permitted)";
+  const names = toolNameList();
+  if (names.length && !names.includes("write_file")) return "write_file is not in 'Only these tools'";
+  return "";
+}
+const modelVision = {};       // model id → true/false/null (from /models)
+const isRasterImage = (name) => /\.(png|jpe?g|webp)$/i.test(name);
+function updateAttach() {
+  const why = uploadBlocker();
+  const noVision = !why && modelVision[$("model").value] === false && pendingFiles.some((p) => isRasterImage(p.file.name));
+  $("attachBtn").disabled = !!why;
+  $("attachBtn").title = why ? "Upload not possible: " + why
+    : `Upload files to uploads/ in the workspace and name them in the prompt (max ${fmtBytes(uploadLimit.bytes)} each)`;
+  $("attachHint").textContent = why ? "Upload not possible: " + why
+    : noVision ? `⚠ ${$("model").value} cannot read images – choose a model with vision` : pendingFiles.length ? "" : "or drop files on the prompt";
+  $("attachList").innerHTML = pendingFiles.map((p, i) => `<span class="chip${why ? " bad" : ""}">📎 ${esc(p.file.name)} `
+    + `<span class="hint">${fmtBytes(p.file.size)}</span><button type="button" data-remove="${i}" title="Remove" `
+    + `aria-label="Remove ${esc(p.file.name)}">×</button></span>`).join("");
+}
+async function loadMcpTools() {
+  mcpTools = null;
+  if (!$("key").value) { mcpToolsError = "enter the proxy API key"; return updateAttach(); }
+  mcpToolsError = "checking the MCP key…";
+  updateAttach();
+  try {
+    const res = await fetch("/mcp/tools", { headers: keyHeaders() });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(d.tools)) {
+      mcpTools = d.tools;
+      mcpToolsError = "";
+      applyFileModes(d.file_modes, d.session_ttl_days);
+    }
+    else mcpToolsError = "MCP key check failed: " + (d.error || `HTTP ${res.status}`);
+  } catch (e) { mcpToolsError = "MCP key check failed: " + e; }
+  updateAttach();
+}
+function addFiles(files) {
+  const why = uploadBlocker();
+  if (why) return setStatus("Upload not possible: " + why, true);
+  const skipped = [];
+  for (const file of files) {
+    if (pendingFiles.length >= MAX_ATTACHMENTS) { skipped.push(`${file.name} (at most ${MAX_ATTACHMENTS} files)`); continue; }
+    if (!file.size) skipped.push(`${file.name} (empty)`);
+    else if (file.size > uploadLimit.bytes) skipped.push(`${file.name} (larger than ${fmtBytes(uploadLimit.bytes)})`);
+    else pendingFiles.push({ file });
+  }
+  if (skipped.length) setStatus("Not attached: " + skipped.join(", "), true);
+  updateAttach();
+}
+// uploads what is not uploaded yet (sid: into that session's folder); returns the attachments for /run
+async function uploadPending(sid) {
+  for (const p of pendingFiles) {
+    if (p.uploaded) continue;
+    setStatus(`Uploading ${p.file.name}…`);
+    const res = await fetch("/upload?name=" + encodeURIComponent(p.file.name) + (sid ? "&session_id=" + encodeURIComponent(sid) : ""),
+      { method: "POST", headers: keyHeaders(), body: p.file });
+    const d = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    if (!res.ok) throw new Error(`${p.file.name}: ${d.error || "HTTP " + res.status}`);
+    p.uploaded = { path: d.path, name: d.name, size: d.size };
+  }
+  return pendingFiles.map((p) => p.uploaded);
+}
+$("attachBtn").addEventListener("click", () => $("attachInput").click());
+$("attachInput").addEventListener("change", () => { addFiles([...$("attachInput").files]); $("attachInput").value = ""; });
+$("attachList").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-remove]");
+  if (b) { pendingFiles.splice(Number(b.dataset.remove), 1); updateAttach(); }
+});
+$("prompt").addEventListener("dragover", (e) => {
+  if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = uploadBlocker() ? "none" : "copy";
+  $("prompt").classList.add("drop");
+});
+$("prompt").addEventListener("dragleave", () => $("prompt").classList.remove("drop"));
+$("prompt").addEventListener("drop", (e) => {
+  $("prompt").classList.remove("drop");
+  if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  addFiles([...e.dataTransfer.files]);
+});
+$("key").addEventListener("change", loadMcpTools);
+$("mcpKey").addEventListener("change", loadMcpTools);
+for (const id of ["tools", "toolNames"]) $(id).addEventListener("input", updateAttach);
+$("tools").addEventListener("change", updateAttach);
+$("model").addEventListener("change", updateAttach);
+const attachmentsHtml = (list) => list && list.length ? '<div class="chips">' + list.map((a) =>
+  `<a href="#" class="wsfile chip" data-path="${esc(a.path)}" title="${esc(a.path)}">📎 ${esc(a.name)}</a>`).join("") + "</div>"
+  + '<div class="thumbs">' + list.filter((a) => imageType(a.path) && !a.path.toLowerCase().endsWith(".svg"))
+    .map((a) => wsPreviewHtml(a.path, "wsimg thumb")).join("") + "</div>" : "";
+
+// The answer column follows the end of the answer – also when images load later and make it taller – until the user
+// scrolls up; scrolling back to the end follows again. A new rendering of the whole view always jumps to the end.
+let answerFollow = true;
+const answerNearEnd = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+function scrollAnswerEnd() {
+  const box = $("answer");
+  box.scrollTop = box.scrollHeight;
+  answerFollow = true;
+}
+$("answer").addEventListener("scroll", () => { answerFollow = answerNearEnd($("answer")); }, { passive: true });
+// load events do not bubble: catch them in the capture phase (workspace images, SVG previews, thumbnails)
+$("answer").addEventListener("load", (e) => {
+  if (answerFollow && e.target.tagName === "IMG") $("answer").scrollTop = $("answer").scrollHeight;
+}, true);
+
+function renderView(pending) {
+  const box = $("answer");
+  const list = $("keepSession").checked ? turns.map((t) => ({ t })) : [];
+  const cur = pending || (!$("keepSession").checked && lastSingle);
+  if (cur) list.push({ t: cur, live: !!pending });
+  if (list.length) {
+    box.innerHTML = list.map(({ t, live }, i) =>
+      `<div class="turn"${live ? ' id="liveTurn"' : ""} data-session="${esc(t.sessionId || "")}">${turnInner(t, i === list.length - 1)}</div>`).join("");
+  }
+  else box.textContent = "–";
+  scrollAnswerEnd();
+  loadWsImages();
+  updateSessionInfo();
+}
+
+function renderLive(cur) {
+  const el = document.getElementById("liveTurn"), box = $("answer");
+  if (!el) return renderView(cur);
+  el.dataset.session = cur.sessionId || "";
+  const atBottom = answerFollow || answerNearEnd(box);
+  const next = document.createElement("div");
+  next.innerHTML = turnInner(cur, true);
+  morphChildren(el, next);
+  const det = el.querySelector("details.steps");
+  if (det && !cur.touched) {
+    if (writingAnswer(cur.steps, cur.live)) {
+      if (det.open) { det.open = false; cur.autoClosed = true; }
+    } else if (cur.autoClosed) {          // more steps followed the text: show them again
+      det.open = true;
+      cur.autoClosed = false;
+    }
+  }
+  el.querySelectorAll("pre[data-follow]").forEach((pre) => { pre.scrollTop = pre.scrollHeight; });
+  loadWsImages();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// /run with stream: true – reads the NDJSON events; validation errors arrive as a plain JSON error instead.
+async function runStream(body, signal, onEvent) {
+  const t0 = performance.now();
+  const res = await fetch("/run", { method: "POST", signal, body: JSON.stringify(body),
+    headers: { "X-API-Key": $("key").value, "Content-Type": "application/json" } });
+  if (!(res.headers.get("content-type") || "").includes("ndjson")) {
+    const data = await res.json().catch(() => ({ error: "no JSON response" }));
+    return { ok: res.ok, status: res.status, data, ms: Math.round(performance.now() - t0) };
+  }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "", end = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === "final" || ev.type === "error") end = ev; else onEvent(ev);
+    }
+  }
+  const ms = Math.round(performance.now() - t0);
+  if (!end) return { ok: false, status: 502, data: { error: "the stream ended without a result", code: "stream_incomplete" }, ms };
+  if (end.type === "final") return { ok: true, status: 200, data: end.data, ms };
+  return { ok: false, status: end.status, data: { error: end.error, code: end.code }, ms };
+}
+
+// ---- Session: the proxy is stateless; earlier turns are kept here and sent as /run "history".
+const HISTORY_MAX_MESSAGES = 100, HISTORY_MAX_CHARS = 200000;   // server limits
+let turns = (() => {
+  try { const t = JSON.parse(sessionStorage.getItem("chatTurns") || "[]"); return Array.isArray(t) ? t : []; } catch { return []; }
+})();
+$("keepSession").checked = sessionStorage.getItem("keepSession") !== "0";
+
+// The complete responses (raw, for the protocol) can be large: if the storage is full, older turns are stored
+// without them (they stay in memory until the page is reloaded).
+function saveTurns() {
+  try { sessionStorage.setItem("chatTurns", JSON.stringify(turns)); return; } catch { /* storage full */ }
+  try {
+    sessionStorage.setItem("chatTurns", JSON.stringify(turns.map((t, i) => (i < turns.length - 1 ? { ...t, raw: undefined } : t))));
+  } catch { /* still full: keep in memory only */ }
+}
+
+// What is kept of a response: the answer itself plus the thinking text, without timings and tool trace.
+function slim(data, hasSteps) {
+  const info = data.information || data._information, d = { ...data };
+  delete d.information; delete d._information;
+  if (info) {
+    const keep = {};
+    if (info.thinking && !hasSteps) keep.thinking = info.thinking;
+    if (info.request_not_finished) Object.assign(keep, { request_not_finished: true, unfinished_reason: info.unfinished_reason });
+    if (info.skills) keep.skills = info.skills;
+    if (info.images && (info.images.viewed || []).concat(info.images.generated || []).length)
+      keep.images = { viewed: info.images.viewed || [], generated: info.images.generated || [] };
+    // for the history note "[Tools used in this turn: …]" and the protocol export
+    for (const k of ["tool_calls", "model", "duration_ms", "tokens", "tokens_per_second", "ollama_calls", "tool_rounds",
+      "stop_reason", "link_check", "image_generation", "history_messages"]) if (info[k] !== undefined && info[k] !== null) keep[k] = info[k];
+    if (Object.keys(keep).length) d.information = keep;
+  }
+  return d;
+}
+
+function answerText(data) {
+  if (typeof data.answer === "string") return data.answer;
+  const rest = { ...data };
+  delete rest.information; delete rest._information;
+  return JSON.stringify(rest);
+}
+
+// Oldest turns are dropped when the history would exceed the server limits.
+// "[Tools used in this turn: …]" after an answer in the history: without it the model sees only answers with file
+// links and tends to imitate them without calling the tools (e.g. "generated" images that do not exist)
+function toolsNote(data) {
+  const calls = (data && data.information && data.information.tool_calls) || [];
+  if (!calls.length) return "";
+  const parts = calls.map((c) => c.name + (c.args && c.args.path ? ` (${c.args.path})` : "") + (c.ok ? "" : " – failed"));
+  return "\n\n[Tools used in this turn: " + parts.join("; ") + "]";
+}
+
+function buildHistory() {
+  const h = turns.flatMap((t) => [{ role: "user", content: t.prompt + (t.attachments && t.attachments.length
+    ? "\n\nAttached files: " + t.attachments.map((a) => a.path).join(", ") : "") },
+  { role: "assistant", content: answerText(t.data) + toolsNote(t.data) }]);
+  let chars = h.reduce((n, m) => n + m.content.length, 0);
+  while (h.length && (h.length > HISTORY_MAX_MESSAGES || chars > HISTORY_MAX_CHARS)) {
+    chars -= h[0].content.length + h[1].content.length;
+    h.splice(0, 2);
+  }
+  return h;
+}
+
+function updateSessionInfo() {
+  const on = $("keepSession").checked, n = turns.length;
+  $("sessionInfo").textContent = !on ? "off – every request stands alone"
+    : n ? `${n} earlier ${n === 1 ? "exchange" : "exchanges"} in this session` : "new session";
+  $("newSession").disabled = !n;
+  $("saveMd").disabled = $("saveLog").disabled = !exportTurns().length;
+  updateSectionSummaries();
+}
+
+// ---- File mode "session": the MCP server keeps an own folder and the transcript per conversation. The id of the
+// current one is kept with the turns; "New session" starts a new one, the archive reopens an old one.
+let fileSession = store.get("fileSession", null);       // {id, expires_at, title}
+let fileModesAllowed = null;                            // from GET /mcp/tools; null = not known yet
+const mcpHeaders = () => ({ ...keyHeaders(), "Content-Type": "application/json" });
+async function sessionCall(method, path, body) {
+  const res = await fetch(path, { method, headers: mcpHeaders(), body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+function setFileSession(sess) {
+  fileSession = sess;
+  store.set("fileSession", sess);
+  updateFileModeInfo();
+}
+// the session the shown answers belong to (their file links and previews are read from its folder)
+function viewSession() {
+  if ($("keepSession").checked) return fileSession ? fileSession.id : null;
+  return lastSingle && lastSingle.sessionId || null;
+}
+const daysLeft = (ts) => {
+  const d = (ts * 1000 - Date.now()) / 86400000;
+  return d < 0 ? "expired" : d < 1 ? `expires in ${Math.max(1, Math.round(d * 24))} h` : `expires in ${Math.round(d)} days`;
+};
+function updateFileModeInfo() {
+  const session = $("fileMode").value === "session";
+  $("sessionTtl").disabled = !session;
+  const notAllowed = fileModesAllowed && !fileModesAllowed.includes($("fileMode").value);
+  $("fileModeInfo").textContent = notAllowed ? "⚠ The MCP key does not permit this file mode."
+    : !session ? "The file tools work in the MCP key's folder."
+    : fileSession && $("keepSession").checked ? `Session folder ${fileSession.id} – ${daysLeft(fileSession.expires_at)}.`
+    : "The next request starts a new session with an empty folder.";
+  $("fileModeInfo").classList.toggle("err", !!notAllowed);
+}
+function applyFileModes(modes, ttlDays) {
+  fileModesAllowed = Array.isArray(modes) ? modes : ["directory"];
+  for (const o of $("fileMode").options) o.disabled = !fileModesAllowed.includes(o.value);
+  if (!fileModesAllowed.includes($("fileMode").value)) { $("fileMode").value = fileModesAllowed[0]; saveForm(); }
+  keyTtl.days = Number.isInteger(ttlDays) ? ttlDays : null;
+  $("sessionTtl").options[0].textContent = keyTtl.days ? `key default (${keyTtl.days === 1 ? "1 day" : keyTtl.days + " days"})` : "key default";
+  updateFileModeInfo();
+  if (!$("form").querySelector('fieldset[data-section="archive"]').classList.contains("collapsed")) loadArchive();
+}
+$("fileMode").addEventListener("change", () => {
+  // the answers shown belong to the folder they were made in: a new file mode starts a new conversation
+  if (turns.length && !confirm("Switching the file mode starts a new session. Continue?")) {
+    $("fileMode").value = $("fileMode").value === "session" ? "directory" : "session";
+    saveForm();
+    return;
+  }
+  if (turns.length) { turns = []; saveTurns(); showRaw(null); renderView(); }
+  setFileSession(null);
+});
+$("sessionTtl").addEventListener("change", updateFileModeInfo);
+$("keepSession").addEventListener("change", updateFileModeInfo);
+
+// escaped text with the (case-insensitive) search words marked
+function highlight(text, q) {
+  const t = esc(text), needle = esc(q);
+  if (!needle) return t;
+  const i = t.toLowerCase().indexOf(needle.toLowerCase());
+  return i < 0 ? t : t.slice(0, i) + "<mark>" + t.slice(i, i + needle.length) + "</mark>" + t.slice(i + needle.length);
+}
+let archiveTimer = null;
+$("archiveSearch").addEventListener("input", () => { clearTimeout(archiveTimer); archiveTimer = setTimeout(loadArchive, 300); });
+$("archiveSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(archiveTimer); loadArchive(); } });
+
+async function loadArchive() {
+  const box = $("archiveList");
+  if (!$("key").value) { box.innerHTML = '<div class="hint">Enter the proxy API key first.</div>'; return; }
+  if (fileModesAllowed && !fileModesAllowed.includes("session")) {
+    archiveCount = null;
+    box.innerHTML = '<div class="hint">The MCP key does not use sessions.</div>';
+    return updateSectionSummaries();
+  }
+  box.innerHTML = '<div class="hint">Loading…</div>';
+  try {
+    const q = $("archiveSearch").value.trim();
+    const { sessions } = await sessionCall("GET", "/sessions" + (q ? "?q=" + encodeURIComponent(q) : ""));
+    if (!q) archiveCount = sessions.length;
+    box.innerHTML = sessions.length ? sessions.map((x) => `<div class="item${fileSession && fileSession.id === x.id ? " current" : ""}">`
+      + `<div class="title">${esc(x.title || "(untitled)")}</div>`
+      + `<div class="hint">${new Date(x.created_at * 1000).toLocaleString()} · ${x.turns} ${x.turns === 1 ? "turn" : "turns"} · ${daysLeft(x.expires_at)}</div>`
+      + (x.matches || []).filter((m) => m.where !== "title").map((m) => `<div class="snip">${esc(m.where)}${m.turn === null ? "" : " (turn " + (m.turn + 1) + ")"}: ${highlight(m.snippet, q)}</div>`).join("")
+      + `<div class="acts"><button type="button" data-arch="open" data-id="${esc(x.id)}">Open</button>`
+      + (ttlChoice() ? `<button type="button" data-arch="extend" data-id="${esc(x.id)}" title="Keep it for the time chosen in “Session kept for” from now on">Keep ${ttlChoice() === 1 ? "1 day" : ttlChoice() + " days"}</button>` : "")
+      + `<button type="button" data-arch="delete" data-id="${esc(x.id)}">Delete</button></div></div>`).join("")
+      : `<div class="hint">${q ? "No session matches." : "No sessions yet."}</div>`;
+  } catch (e) {
+    archiveCount = null;
+    box.innerHTML = `<div class="hint err">${esc(e.message)}</div>`;
+  }
+  updateSectionSummaries();
+}
+// an archived session as the current conversation (its successful turns become the history)
+async function openArchived(id) {
+  const d = await sessionCall("GET", "/sessions/" + encodeURIComponent(id));
+  turns = d.transcript.filter((t) => !t.error && t.answer !== undefined).map((t) => ({
+    prompt: t.prompt,
+    attachments: (t.attachments || []).map((a) => ({ path: a.path, name: a.name || a.path.split("/").pop() })),
+    data: { ...(typeof t.answer === "string" ? { answer: t.answer } : t.answer), information: {
+      tool_calls: (t.tool_calls || []).map((c) => ({ name: c.name, ok: c.ok, args: c.path ? { path: c.path } : {} })),
+      model: t.model, duration_ms: t.duration_ms,
+      ...(t.request_not_finished ? { request_not_finished: true, unfinished_reason: t.unfinished_reason } : {}) } },
+    at: t.ts * 1000, sessionId: id, settings: { model: t.model }, original: t.prompt,
+  }));
+  turns.forEach((t) => { if (!t.attachments.length) delete t.attachments; });
+  saveTurns();
+  $("keepSession").checked = true;
+  sessionStorage.setItem("keepSession", "1");
+  $("fileMode").value = "session";
+  saveForm();
+  setFileSession({ id: d.id, expires_at: d.expires_at, title: d.title });
+  clearWsImages();
+  showRaw(null);
+  renderView();
+  loadArchive();
+  setStatus(`Opened session “${d.title || d.id}” (${turns.length} ${turns.length === 1 ? "exchange" : "exchanges"}).`);
+}
+$("archiveList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-arch]");
+  if (!b || $("send").disabled) return;
+  const id = b.dataset.id;
+  try {
+    if (b.dataset.arch === "open") {
+      if (turns.length && !(fileSession && fileSession.id === id) && !confirm("Replace the conversation shown with this session?")) return;
+      await openArchived(id);
+    } else if (b.dataset.arch === "extend") {
+      const r = await sessionCall("PATCH", "/sessions/" + encodeURIComponent(id), { ttl_days: ttlChoice() });
+      if (fileSession && fileSession.id === id) setFileSession({ ...fileSession, expires_at: r.expires_at });
+      setStatus(`Session kept until ${new Date(r.expires_at * 1000).toLocaleString()}.`);
+      loadArchive();
+    } else if (b.dataset.arch === "delete") {
+      if (!confirm("Delete this session with its folder and conversation?")) return;
+      await sessionCall("DELETE", "/sessions/" + encodeURIComponent(id));
+      if (fileSession && fileSession.id === id) {
+        setFileSession(null);
+        turns = []; saveTurns(); showRaw(null); renderView();
+      }
+      setStatus("Session deleted.");
+      loadArchive();
+    }
+  } catch (err) { setStatus(err.message, true); }
+});
+$("archiveRefresh").addEventListener("keydown", (e) => e.stopPropagation());
+$("archiveRefresh").addEventListener("click", (e) => { e.stopPropagation(); loadArchive(); });
+
+$("newSession").addEventListener("click", () => {
+  turns = [];
+  saveTurns();
+  setFileSession(null);
+  showRaw(null);
+  renderView();
+  setStatus("New session started.");
+});
+
+// ---- Export: the shown turns (session, or the last answer without one) as one Markdown file.
+const quote = (text) => text.trim().split("\n").map((l) => (l ? "> " + l : ">")).join("\n");
+const stripMarker = (text) => text.replace(/[*_`]*REQUEST_NOT_FINISHED[^\n]*/g, "").trim();
+
+function turnMarkdown(t, n) {
+  const out = [`## ${n}. Question`, "", t.prompt.trim(), ""];
+  if (t.attachments && t.attachments.length) out.push("*Attachments:* " + t.attachments.map((a) => `\`${a.path}\``).join(", "), "");
+  const data = t.data || {}, info = data.information || {};
+  const answer = typeof data.answer === "string" ? data.answer : null;
+  const steps = t.steps || [];
+  const lastCall = Math.max(0, ...steps.map((s) => s.call || 0));
+  if (steps.length) {
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      if (s.type === "thinking" && s.text.trim()) out.push(`### Thinking (model call ${s.call})`, "", quote(s.text), "");
+      else if (s.type === "content" && s.text.trim()) {
+        if (s.call === lastCall && answer !== null && stripMarker(s.text) === answer.trim()) continue;
+        out.push(`### Interim text (model call ${s.call})`, "", s.text.trim(), "");
+      } else if (s.type === "tool_call" && s.name === "load_skill") {
+        out.push(`### LOAD SKILL: \`${(s.args && s.args.name) || "?"}\` (model call ${s.call}) – `
+          + (s.result ? (s.result.ok ? "loaded" : "failed: " + s.result.excerpt.split("\n")[0]) : "no result"), "");
+      } else if (s.type === "tool_call") {
+        const group = [s];
+        while (i + 1 < steps.length && steps[i + 1].type === "tool_call" && steps[i + 1].name !== "load_skill") group.push(steps[++i]);
+        out.push(`### Tool ${group.length > 1 ? `calls (${group.length})` : "call"} (model call ${s.call})`, "");
+        group.forEach((g) => out.push(`- \`${g.name}\` \`${JSON.stringify(g.args)}\` – `
+          + (g.result ? (g.result.ok ? "ok" : "error: " + g.result.excerpt.split("\n")[0]) : "no result")));
+        out.push("");
+      } else if (s.type === "note") out.push(`*${s.text}*`, "");
+      else if (s.type === "skills") out.push(`*Skills offered: ${s.skills.join(", ") || "none"}*`, "");
+    }
+  } else if (info.thinking) out.push("### Thinking", "", quote(info.thinking), "");
+  if (info.skills) {
+    if (info.skills.loaded && info.skills.loaded.length) out.push(`*Skills loaded: ${info.skills.loaded.join(", ")}*`, "");
+    (info.skills.warnings || []).forEach((w) => out.push(`> **Skill warning:** ${w}`, ""));
+  }
+  out.push(`### Answer`, "");
+  if (answer !== null) out.push(answer.trim() || "*(empty answer)*");
+  else if (data.error) out.push(`**Error:** ${data.error}` + (data.code ? ` (${data.code})` : ""));
+  else { const rest = { ...data }; delete rest.information; out.push("```json", JSON.stringify(rest, null, 2), "```"); }
+  if (info.request_not_finished) out.push("", `> **Warning – request not finished:** ${info.unfinished_reason || "the model reported open parts"}`);
+  out.push("");
+  return out.join("\n");
+}
+
+function exportTurns() {
+  return $("keepSession").checked ? turns : lastSingle ? [lastSingle] : [];
+}
+
+$("saveMd").addEventListener("click", () => {
+  const list = exportTurns();
+  if (!list.length) return setStatus("Nothing to save yet.", true);
+  const now = new Date(), pad = (v) => String(v).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const head = [`# Chat ${stamp} ${time}`, "", `- Model: ${$("model").value || "server default"}`,
+    `- Temperature: ${$("temperature").value || "model default"}`,
+    `- Exchanges: ${list.length}`, "", "---", ""];
+  const md = head.join("\n") + list.map((t, i) => turnMarkdown(t, i + 1)).join("\n---\n\n");
+  const name = `chat-${stamp}-${time.replace(/:/g, "")}.md`;
+  saveBlob(new Blob([md], { type: "text/markdown;charset=utf-8" }), name);
+  setStatus(`Saved ${list.length} ${list.length === 1 ? "exchange" : "exchanges"} as ${name}.`);
+});
+
+// ---- Protocol: a technical log of the shown turns (settings, tool calls with arguments and result excerpts, notes,
+// answer, key figures) as Markdown; the thinking is left out (it is in "Save as Markdown").
+const pad2 = (v) => String(v).padStart(2, "0");
+const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+const fence = (text, lang = "text") => {
+  const ticks = "`".repeat(Math.max(3, ...((text.match(/`{3,}/g) || []).map((m) => m.length + 1))));
+  return [ticks + lang, text, ticks].join("\n");
+};
+
+function settingsLine(s) {
+  if (!s) return "";
+  const tools = s.tools === false ? "off" : Array.isArray(s.tools) ? s.tools.join(", ") : "all permitted";
+  const skills = s.skills === undefined || s.tools === false ? "" : s.skills === false ? "off" : Array.isArray(s.skills) ? s.skills.join(", ") : "all";
+  return [`model ${s.model || "server default"}`, `temperature ${s.temperature ?? "default"}`, `think ${s.think ? "on" : "off"}`,
+    s.json ? "JSON" : "", `tools ${tools}`, skills ? `skills ${skills}` : "", s.location ? "location shared" : ""].filter(Boolean).join(" · ");
+}
+
+// a tool result as ```json (indented when it is complete JSON; an excerpt cut off by the proxy stays as it is)
+function resultFence(text, cut) {
+  const t = text.trim();
+  if (!cut) {
+    try { return fence(JSON.stringify(JSON.parse(t), null, 2), "json"); } catch { /* not (only) JSON */ }
+  }
+  return fence(t + (cut ? "\n…" : ""), /^[{[]/.test(t) ? "json" : "text");
+}
+
+function toolProtocol(name, args, r) {
+  const out = [`- **${name}** \`${JSON.stringify(args || {})}\``];
+  if (!r) return out.concat("  - no result").join("\n");
+  out.push(`  - ${r.ok ? "ok" : "error"} · ${fmtDuration(r.duration_ms)}` + (r.chars !== undefined ? ` · ${r.chars} chars` : "")
+    + (r.truncated ? ` · cut for the model (full result ${r.full_chars} chars)` : ""));
+  const text = r.excerpt !== undefined ? r.excerpt : r.error;
+  if (text) out.push(resultFence(text, r.chars > (r.excerpt || "").length).replace(/^/gm, "    "));
+  return out.join("\n");
+}
+
+function turnProtocol(t, n) {
+  const data = t.data || {}, info = data.information || {};
+  const out = [`## ${n}. Question` + (t.at ? ` – ${clock(new Date(t.at))}` : ""), ""];
+  const s = settingsLine(t.settings);
+  if (s) out.push(`*${s}*`, "");
+  if (t.settings && t.settings.systemprompt) out.push("System prompt (own):", "", quote(t.settings.systemprompt), "");
+  out.push(quote(t.prompt), "");
+  if (t.attachments && t.attachments.length) out.push("Attachments: " + t.attachments.map((a) => `\`${a.path}\``).join(", "), "");
+  const steps = t.steps || [];
+  if (steps.length) {
+    out.push("### Steps", "");
+    for (const st of steps) {
+      if (st.type === "call") out.push(`**Model call ${st.call}**` + (st.tools_offered ? " (tools offered)" : "") + (st.json ? " (JSON)" : ""), "");
+      else if (st.type === "tool_call") out.push(toolProtocol(st.name, st.args, st.result), "");
+      else if (st.type === "note") out.push(`> Note: ${st.text}`, "");
+      else if (st.type === "skills") out.push(`> Skills offered: ${st.skills.join(", ") || "none"}`
+        + (st.warnings && st.warnings.length ? " – warnings: " + st.warnings.join("; ") : ""), "");
+      else if (st.type === "content" && st.text.trim() && steps.some((x) => x.type === "tool_call" && x.call === st.call))
+        out.push(`*Interim text (model call ${st.call}):* ${st.text.trim().replace(/\s+/g, " ")}`, "");
+    }
+  } else if (info.tool_calls && info.tool_calls.length) {
+    out.push("### Tool calls", "");
+    info.tool_calls.forEach((c) => out.push(toolProtocol(c.name, c.args, { ok: c.ok, duration_ms: c.duration_ms, error: c.error,
+      truncated: c.truncated, full_chars: c.chars }), ""));
+  }
+  if (t.raw) {
+    out.push("### Response (complete JSON incl. information)", "", fence(JSON.stringify(t.raw, null, 2), "json"), "");
+    return out.join("\n");
+  }
+  // exchanges stored before the complete response was kept (or dropped because the storage was full)
+  out.push("### Answer", "", "*(complete JSON response not stored for this exchange)*", "");
+  if (typeof data.answer === "string") out.push(data.answer.trim() || "*(empty answer)*");
+  else if (data.error) out.push(`**Error:** ${data.error}` + (data.code ? ` (${data.code})` : ""));
+  else { const rest = { ...data }; delete rest.information; out.push(fence(JSON.stringify(rest, null, 2), "json")); }
+  out.push("");
+  const figs = [];
+  if (info.model) figs.push(`model ${info.model}`);
+  if (info.duration_ms !== undefined) figs.push(`duration ${fmtDuration(info.duration_ms)}`);
+  if (info.tokens) figs.push(`tokens ${info.tokens.input} in / ${info.tokens.output} out` + (info.tokens_per_second ? ` (${info.tokens_per_second} tok/s)` : ""));
+  if (info.ollama_calls) figs.push(`${info.ollama_calls} model ${info.ollama_calls === 1 ? "call" : "calls"}`);
+  if (info.tool_rounds !== undefined) figs.push(`${info.tool_rounds} tool ${info.tool_rounds === 1 ? "round" : "rounds"}`);
+  if (info.history_messages) figs.push(`${info.history_messages} history messages`);
+  if (info.stop_reason) figs.push(`stop ${info.stop_reason}`);
+  if (figs.length) out.push("### Information", "", "- " + figs.join(" · "));
+  if (info.image_generation) {
+    const g = info.image_generation;
+    out.push(`- image generation: ${g.images} saved, ${g.failed} failed, ${fmtDuration(g.duration_ms)}, ${(g.sizes || []).join(", ")} (${g.model})`);
+  }
+  if (info.images && info.images.generated && info.images.generated.length) out.push(`- images generated: ${info.images.generated.join(", ")}`);
+  if (info.images && info.images.viewed && info.images.viewed.length) out.push(`- images looked at: ${info.images.viewed.join(", ")}`);
+  if (info.link_check) {
+    if (info.link_check.retried_for) out.push(`- link check: asked again for missing ${info.link_check.retried_for.join(", ")}`);
+    if (info.link_check.missing) out.push(`- link check: **still missing** ${info.link_check.missing.join(", ")}`);
+  }
+  if (info.skills && info.skills.loaded && info.skills.loaded.length) out.push(`- skills loaded: ${info.skills.loaded.join(", ")}`);
+  if (info.request_not_finished) out.push(`- **request not finished:** ${info.unfinished_reason || "open parts"}`);
+  out.push("");
+  return out.join("\n");
+}
+
+$("saveLog").addEventListener("click", () => {
+  const list = exportTurns();
+  if (!list.length) return setStatus("Nothing to save yet.", true);
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  const head = [`# Protocol ${stamp} ${clock(now)}`, "", `- Exchanges: ${list.length}`,
+    `- Session: ${$("keepSession").checked ? "kept (history sent with each question)" : "off (single request)"}`,
+    "- Contents: questions with settings, tool calls with arguments and result excerpts (as far as the live view "
+    + "recorded them; without live view only name, arguments, status and duration), notes, and the complete JSON "
+    + "response of each request incl. information (tokens, timings, tool calls, thinking).", "", "---", ""];
+  const md = head.join("\n") + list.map((t, i) => turnProtocol(t, i + 1)).join("\n---\n\n");
+  const name = `protocol-${stamp}-${clock(now).replace(/:/g, "")}.md`;
+  saveBlob(new Blob([md], { type: "text/markdown;charset=utf-8" }), name);
+  setStatus(`Saved the protocol of ${list.length} ${list.length === 1 ? "exchange" : "exchanges"} as ${name}.`);
+});
+
+$("keepSession").addEventListener("change", () => {
+  sessionStorage.setItem("keepSession", $("keepSession").checked ? "1" : "0");
+  renderView();
+});
+
+$("prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !$("send").disabled) { e.preventDefault(); $("send").click(); }
+});
+
+async function loadModels() {
+  setStatus("Loading models…");
+  const { res, data } = await call("GET", "/models");
+  if (!res.ok) return setStatus(data.error || res.status, true);
+  const want = $("model").value || formState.model;
+  const usable = data.models.filter((m) => m.allowed !== false);   // the key's "models" right (and ALLOWED_MODELS)
+  const blocked = data.models.length - usable.length;
+  const pick = usable.some((m) => m.id === want) ? want
+    : (usable.find((m) => m.default) || usable[0] || {}).id;
+  $("model").replaceChildren(...data.models.map((m) => {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.textContent = m.id + (m.display_name ? ` (${m.display_name})` : "") + (m.tools === false ? " – no tool support" : "")
+      + (m.vision ? " · vision" : "") + (m.allowed === false ? " – not allowed for this key" : "");
+    o.disabled = m.allowed === false;
+    modelVision[m.id] = m.vision;
+    o.selected = m.id === pick;
+    return o;
+  }));
+  saveForm();
+  updateAttach();
+  const savedGone = want && want !== pick
+    ? `\nSaved model ${want} is ` + (data.models.some((m) => m.id === want && m.allowed === false)
+        ? "not allowed for this key." : "no longer available.")
+    : "";
+  setStatus(`${data.models.length} models (source: ${data.source})`
+    + (blocked ? `\n${blocked} not allowed for this key` : "")
+    + (data.api_error ? `\n⚠ ${data.api_error}` : "") + savedGone,
+    !!data.api_error || !!savedGone);
+}
+$("loadModels").addEventListener("click", loadModels);
+
+// health check icon in the "Connection" header: must not toggle the section
+$("health").addEventListener("keydown", (e) => e.stopPropagation());
+$("health").addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const icon = $("health");
+  if (icon.classList.contains("busy")) return;
+  icon.classList.remove("ok", "fail");
+  icon.classList.add("busy");
+  setStatus("Checking…");
+  try {
+    const { res, data, ms } = await call("GET", "/health?deep=1&fresh=1");
+    showRaw(data);
+    if (!$("keepSession").checked) { lastSingle = null; store.set("lastAnswer", null); renderView(); }
+    const ok = res.ok && data.status === "ok" && !(data.ollama && data.ollama.ok === false)
+      && !(data.mcp && data.mcp.ok === false) && "ollama" in data;   // without a valid key there is no deep check
+    icon.classList.add(ok ? "ok" : "fail");
+    icon.title = (ok ? "Healthy" : "Problem found – see the raw response") + " · click to check again";
+    setStatus(`health in ${fmtDuration(ms)}` + (ok ? "" : " – problem found, see the raw response"), !ok);
+  } catch (err) {
+    icon.classList.add("fail");
+    setStatus(String(err), true);
+  } finally {
+    icon.classList.remove("busy");
+  }
+});
+
+let abort = null;
+$("stop").addEventListener("click", () => { if (abort) abort.abort(); });
+
+$("send").addEventListener("click", () => send());
+let lostTurn = null;   // the interrupted turn in a session (it is not part of the session's history)
+$("answer").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (!btn || $("send").disabled) return;
+  if (btn.dataset.action === "retry" || btn.dataset.action === "proceed") {
+    const t = $("keepSession").checked ? lostTurn : lastSingle;
+    if (!t) return;
+    const original = t.original || t.prompt;
+    const next = btn.dataset.action === "retry" ? original : proceedPrompt(original);
+    return send(next, t.continueFrom, original, t.attachments);
+  }
+  if (btn.dataset.action !== "continue") return;
+  const last = $("keepSession").checked ? turns[turns.length - 1] : lastSingle;
+  const info = last && last.data && last.data.information;
+  send(continuePrompt(info && info.unfinished_reason), last);
+});
+
+// Browser location for the tool get_location: only with "Share my location" (the browser asks for permission).
+// Geolocation needs a secure context (https or localhost).
+function locationSupported() {
+  return window.isSecureContext && "geolocation" in navigator;
+}
+function showLocationHint(text, err) {
+  const h = $("locationHint");
+  h.textContent = text || "";
+  h.style.color = err ? "var(--err)" : "";
+}
+function getLocation() {
+  return new Promise((resolve, reject) => {
+    if (!locationSupported()) return reject(new Error(window.isSecureContext ? "the browser offers no location"
+      : "the browser offers the location only over https or on localhost"));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, timestamp: p.timestamp }),
+      (e) => reject(new Error(e.code === 1 ? "permission denied in the browser" : e.code === 3 ? "timed out" : "position unavailable")),
+      { maximumAge: 5 * 60 * 1000, timeout: 10000 });
+  });
+}
+function initLocation() {
+  if (!locationSupported()) {
+    $("shareLocation").checked = false;
+    $("shareLocation").disabled = true;
+    showLocationHint(window.isSecureContext ? "This browser offers no location."
+      : "Location is only available over https or on localhost.");
+  }
+}
+$("shareLocation").addEventListener("change", async () => {
+  if (!$("shareLocation").checked) return showLocationHint("");
+  showLocationHint("Asking the browser for the location…");
+  try {
+    const loc = await getLocation();
+    showLocationHint(`Location available (±${Math.round(loc.accuracy)} m); sent with each request, offered to the model as get_location.`);
+  } catch (e) {
+    $("shareLocation").checked = false;
+    saveForm();
+    showLocationHint("No location: " + e.message, true);
+  }
+});
+
+// the form's settings as /run fields (also used for the "assembled system prompt" dialog)
+function settingsBody() {
+  const body = {};
+  if ($("model").value) body.model = $("model").value;
+  if ($("temperature").value !== "") body.temperature = Number($("temperature").value);
+  if ($("systemprompt").value.trim()) body.systemprompt = $("systemprompt").value;
+  const names = toolNameList();
+  body.tools = $("tools").checked ? (names.length ? names : true) : false;
+  if ($("tools").checked) {
+    const skillNames = $("skillNames").value.split(",").map((s) => s.trim()).filter(Boolean);
+    body.skills = $("skills").checked ? (skillNames.length ? skillNames : true) : false;
+  }
+  if ($("rounds").value) body.max_tool_rounds = Number($("rounds").value);
+  if ($("mcpKey").value.trim()) body.mcp_key = $("mcpKey").value.trim();
+  if ($("timeout").value) body.timeout = Number($("timeout").value);
+  if ($("tools").checked) body.file_mode = $("fileMode").value;
+  return body;
+}
+
+// "assembled system prompt" icon in the "Prompt" header: must not toggle the section
+$("showSystem").addEventListener("keydown", (e) => e.stopPropagation());
+$("showSystem").addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const dlg = $("systemDlg"), text = $("systemText"), meta = $("systemMeta");
+  text.textContent = "Loading…";
+  meta.textContent = "";
+  meta.classList.remove("err");
+  if (!dlg.open) dlg.showModal();
+  try {
+    const body = { json: $("json").checked, think: $("think").checked, rich_output: true, ...settingsBody() };
+    const { res, data } = await call("POST", "/system-prompt", body);
+    if (!res.ok) {
+      text.textContent = "";
+      meta.textContent = data.error || `HTTP ${res.status}`;
+      meta.classList.add("err");
+      return;
+    }
+    text.textContent = data.system_prompt;
+    const parts = [`${data.system_prompt.length} characters`, data.tools ? "tools on" : "tools off"];
+    if (data.skills) parts.push(data.skills.length ? `skills: ${data.skills.join(", ")}` : "no skills offered");
+    meta.textContent = parts.join(" · ") + ((data.skill_warnings || []).length ? "\n⚠ " + data.skill_warnings.join("\n⚠ ") : "");
+  } catch (err) {
+    text.textContent = "";
+    meta.textContent = String(err);
+    meta.classList.add("err");
+  }
+});
+$("systemCopy").addEventListener("click", () => navigator.clipboard.writeText($("systemText").textContent));
+$("systemClose").addEventListener("click", () => $("systemDlg").close());
+
+// promptOverride: sent instead of the prompt field (which is left as it is); continueFrom: the turn being
+// continued – without a session it is sent as history so the model knows what it was doing.
+// original: for retry/proceed, the prompt as first sent (so repeated proceeds do not pile up notes)
+// attachments: already uploaded files to send again (retry/proceed); otherwise the files attached in the form
+async function send(promptOverride, continueFrom, original, attachments) {
+  const prompt = (promptOverride ?? $("prompt").value).trim();
+  if (!prompt) return setStatus("Enter a prompt first.", true);
+  attachments = attachments || [];
+  // file mode "session": the conversation's session (kept session) or, for Retry/Proceed without one, the session
+  // of the answer being repeated; a new one is created by the proxy – or here, when files must be uploaded first
+  const useSession = $("tools").checked && $("fileMode").value === "session";
+  let runSession = !useSession ? null : $("keepSession").checked ? fileSession
+    : promptOverride !== undefined && lastSingle && lastSingle.sessionId ? { id: lastSingle.sessionId } : null;
+  if (promptOverride === undefined && pendingFiles.length) {
+    const why = uploadBlocker();
+    if (why) return setStatus("Cannot upload the attached files: " + why, true);
+    $("send").disabled = true;
+    try {
+      if (useSession && !runSession) {
+        setStatus("Creating the session…");
+        const c = await sessionCall("POST", "/sessions", { title: prompt.replace(/\s+/g, " ").slice(0, 80),
+          ...($("sessionTtl").value ? { ttl_days: Number($("sessionTtl").value) } : {}) });
+        runSession = { id: c.id, expires_at: c.expires_at, title: c.title };
+        if ($("keepSession").checked) setFileSession(runSession);
+      }
+      attachments = await uploadPending(runSession && runSession.id);
+    }
+    catch (e) { return setStatus("Upload failed – nothing sent: " + e.message, true); }
+    finally { $("send").disabled = false; }
+    pendingFiles = [];        // uploaded: they belong to this turn now (retry sends them again)
+    updateAttach();
+  }
+  const session = $("keepSession").checked, view = $("liveView").value, live = view !== "off";
+  const body = { prompt, json: $("json").checked, think: $("think").checked, rich_output: true };
+  if (attachments.length) body.attachments = attachments;
+  if (live) body.stream = true;
+  if ($("tools").checked && $("shareLocation").checked) {
+    try { body.location = await getLocation(); }
+    catch (e) { showLocationHint("Sent without location: " + e.message, true); }
+  }
+  if (session && turns.length) body.history = buildHistory();
+  else if (!session && continueFrom && continueFrom.data && !continueFrom.data.error) {
+    body.history = [{ role: "user", content: continueFrom.prompt }, { role: "assistant", content: answerText(continueFrom.data) }];
+  }
+  const dropped = session ? turns.length - (body.history ? body.history.length / 2 : 0) : 0;
+  Object.assign(body, settingsBody());
+  if (useSession) {
+    if (runSession) body.session_id = runSession.id;
+    else if ($("sessionTtl").value) body.session_ttl_days = Number($("sessionTtl").value);
+  }
+  const effTimeout = body.timeout ? Math.max(timeoutCfg.min, Math.min(timeoutCfg.max, Math.trunc(body.timeout))) : timeoutCfg.def;
+
+  const cur = { prompt, attachments: attachments.length ? attachments : undefined, steps: [], live: true,
+    sessionId: runSession ? runSession.id : undefined,
+    view: view === "thinking" ? "thinking" : undefined };
+  liveCur = cur;
+  const started = Date.now();
+  let lastOutput = Date.now();
+  const tick = () => {
+    const n = cur.steps.filter((s) => s.type === "call").length, k = cur.steps.filter((s) => s.type === "tool_call").length;
+    setStatus(`Running… ${fmtDuration(Date.now() - started, false)} (timeout ${fmtDuration(effTimeout * 1000, false)})`
+      + (n && view !== "thinking" ? ` – model call ${n}, ${k} tool ${k === 1 ? "call" : "calls"}` : "")
+      + (live && Date.now() - lastOutput > 20000 ? ` – no output for ${fmtDuration(Date.now() - lastOutput, false)} `
+        + "(the model may be writing a long tool call)" : ""));
+  };
+  let raf = 0;
+  const onEvent = (ev) => {
+    if (ev.type === "ping") return;   // keep-alive from the proxy
+    lastOutput = Date.now();
+    if (ev.type === "start" && ev.session) cur.sessionId = ev.session.id;   // a new session: known from here on
+    applyEvent(cur.steps, ev);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLive(cur); tick(); });
+  };
+  tick();
+  const timer = setInterval(tick, 250);
+  renderSummary(null);
+  const dotTimer = setInterval(() => document.querySelectorAll("#answer .dots").forEach((d) => { d.textContent = dots(); }), 400);
+  abort = new AbortController();
+  $("send").disabled = true;
+  $("stop").disabled = false;
+  renderView(cur);
+  // a finished request: shown and kept (session: only if successful); a failed session turn is shown, not kept
+  const finish = (data, ok) => {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    // the steps section keeps the state it has now (collapsed automatically or set by the user)
+    const det = document.querySelector("#liveTurn details.steps");
+    const stepsOpen = det ? det.open : cur.autoClosed ? false : undefined;
+    liveCur = null;
+    Object.assign(cur, { live: false, data, stepsOpen });
+    const hasSteps = cur.steps.length > 0;
+    clearWsImages();      // the run may have changed files: previews are loaded again
+    const sinfo = (data.information || data._information || {}).session;
+    if (sinfo && session) setFileSession({ id: sinfo.id, expires_at: sinfo.expires_at, title: (fileSession && fileSession.id === sinfo.id && fileSession.title) || prompt.slice(0, 80) });
+    if (data.code === "session_not_found" && session) {
+      setFileSession(null);
+      data = { ...data, error: data.error + " – the session has expired or was deleted; press “New session” to start a new one" };
+    }
+    const kept = { prompt, sessionId: sinfo ? sinfo.id : cur.sessionId, attachments: cur.attachments, data: slim(data, hasSteps), steps: hasSteps ? cur.steps : undefined,
+      view: cur.view, original: original || prompt, continueFrom, stepsOpen, at: started, raw: data,
+      settings: { model: body.model, temperature: body.temperature, think: body.think, json: body.json, tools: body.tools,
+        skills: body.skills, systemprompt: body.systemprompt, location: !!body.location } };
+    lostTurn = LOST_CODES.includes(data.code) ? kept : null;
+    if (!session) { lastSingle = kept; store.set("lastAnswer", kept); renderView(); }
+    else if (ok) {
+      turns.push(kept);
+      saveTurns();
+      if (promptOverride === undefined) { $("prompt").value = ""; saveForm(); }
+      renderView();
+    } else renderView(cur);
+    // the archive shows the new or changed session (only when that section is open)
+    if (sinfo && !$("form").querySelector('fieldset[data-section="archive"]').classList.contains("collapsed")) loadArchive();
+  };
+  try {
+    let r;
+    if (live) r = await runStream(body, abort.signal, onEvent);
+    else {
+      const { res, data, ms } = await call("POST", "/run", body, abort.signal);
+      r = { ok: res.ok, status: res.status, data, ms };
+    }
+    showRaw(r.data);
+    finish(r.data, r.ok);
+    setStatus(`HTTP ${r.status} in ${fmtDuration(r.ms)}` + (dropped > 0 ? ` – ${dropped} oldest exchanges not sent (size limit)` : ""), !r.ok);
+  } catch (e) {
+    const stopped = e.name === "AbortError";
+    // fetch reports a broken connection as TypeError ("Load failed", "Failed to fetch", "NetworkError …")
+    finish({ error: stopped ? "Stopped." : String(e), code: stopped ? "stopped" : e instanceof TypeError ? "connection_lost" : undefined }, false);
+    setStatus(stopped ? `Stopped after ${fmtDuration(Date.now() - started)}.` : String(e), true);
+  } finally {
+    clearInterval(timer);
+    clearInterval(dotTimer);
+    abort = null;
+    $("send").disabled = false;
+    $("stop").disabled = true;
+  }
+}
+restoreForm();
+applyTestSession();
+if (testSession && testSession.exp * 1000 > Date.now()) {
+  const expiryTimer = setInterval(() => {
+    if (testSession.exp * 1000 < Date.now()) { clearInterval(expiryTimer); applyTestSession(); }
+  }, 30000);
+}
+document.querySelectorAll("#form fieldset[data-section]").forEach((fs) => setSection(fs, collapsedSections.has(fs.dataset.section)));
+showTimeoutInfo();
+loadTimeoutInfo();
+showRaw(store.get("lastRaw", null), store.get("lastRawAt", null));
+renderView();
+if ($("key").value) loadModels().catch(() => {});
+loadMcpTools();
+updateFileModeInfo();
+initLocation();
+</script>
+</body>
+</html>
