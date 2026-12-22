@@ -2,6 +2,14 @@
 
 Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
 
+## v0.2.7 — 2026-12-22
+
+- “Proxy not reachable” banner redesigned: big ⚠ on the left, cause on its own line, text and buttons centered, framed with some margin
+- Model menu: when Ollama is off, a short “Start” button sits next to the error message
+- The keepalive countdown appears again after a reload or service restart, without sending a new message
+- Kanban Ollama prompt: mail and calendar count as content; a greeting names every area the offered tools cover
+- Burger menu version smaller and aligned with the settings label
+
 ## v0.2.6 — 2026-12-21
 
 - Ollama power switch (webhooks): when Ollama is off, the chat error offers a “Switch on” button and the model menu “Start Ollama”; the switch is never turned on automatically
