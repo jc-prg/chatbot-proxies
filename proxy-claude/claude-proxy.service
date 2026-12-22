@@ -1,12 +1,13 @@
 [Unit]
-Description=Claude Proxy — HTTP bridge for Docker → claude CLI
+Description=Claude socket proxy (chatbot) — HTTP on a Unix socket for Docker → claude CLI
 After=network.target
 
 [Service]
 Type=simple
 WorkingDirectory=%h
-EnvironmentFile=%h/.config/claude-proxy/env
-ExecStart=/run/current-system/sw/bin/python3 %h/.config/claude-proxy/proxy.py
+# Settings: the repo's .env (section CLAUDE_SOCKET_*); install.sh fills in its path.
+EnvironmentFile=@REPO_ENV@
+ExecStart=/run/current-system/sw/bin/python3 %h/.config/claude-proxy/socket_proxy.py
 Restart=on-failure
 RestartSec=5
 

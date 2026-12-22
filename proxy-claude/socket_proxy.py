@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Claude-Proxy: Host-seitiger HTTP-Server, der claude --print aufruft.
-Läuft als systemd --user Service auf dem Host.
-Kommunikation via Unix-Socket (umgeht Docker/NixOS-Firewall).
+Claude socket proxy (chatbot): host-side HTTP server on a Unix socket that runs claude --print.
+Runs as systemd --user service on the host; the socket gets around the Docker / NixOS firewall.
 
-Nutzt Claude's eingebautes Session-Management via --resume <session_id>.
+Uses Claude's own session management via --resume <session_id>. Settings: the CLAUDE_SOCKET_* section of the
+repo's .env (names before the merge, e.g. CLAUDE_WORKDIR, still work as fallback).
 """
 
 from __future__ import annotations
@@ -15,40 +15,47 @@ import os
 import shlex
 import socketserver
 import subprocess
+import sys
 import tempfile
-import threading
-import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
 
-SOCKET_PATH   = os.environ.get("CLAUDE_PROXY_SOCKET", "/tmp/claude-proxy.sock")
-CLAUDE_BIN    = os.environ.get("CLAUDE_BIN", "/run/current-system/sw/bin/claude")
-WORKDIR       = os.environ.get("CLAUDE_WORKDIR", "/mnt/Daten/Daten/Christoph/Karriere/Lebenslauf")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import claude_cli  # noqa: E402
+from claude_cli import env  # noqa: E402
+
+SOCKET_PATH   = env("CLAUDE_SOCKET_PATH", "CLAUDE_PROXY_SOCKET", default="/tmp/claude-proxy.sock")
+SOCKET_MODE   = env("CLAUDE_SOCKET_MODE", "CLAUDE_PROXY_SOCKET_MODE", default="600")
+CLAUDE_BIN    = env("CLAUDE_BIN", default="/run/current-system/sw/bin/claude")
+WORKDIR       = os.path.expanduser(env("CLAUDE_SOCKET_WORKDIR", "CLAUDE_WORKDIR",
+                                       default="/mnt/Daten/Daten/Christoph/Karriere/Lebenslauf"))
 # Standard-Timeout; der Chatbot schickt seinen Wert (Einstellungen der CV-App) je /run mit
-TIMEOUT       = int(os.environ.get("CLAUDE_TIMEOUT", "180"))
+TIMEOUT       = claude_cli.env_int("CLAUDE_SOCKET_TIMEOUT", "CLAUDE_TIMEOUT", default=180)
 TIMEOUT_LIMIT = (30, 900)
-DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-6")
+DEFAULT_MODEL = env("CLAUDE_SOCKET_MODEL", "CLAUDE_MODEL", default="claude-sonnet-4-6")
 # Zusätzliche CLI-Optionen, z.B. um den Grundkontext je Anfrage zu verkleinern:
 # --strict-mcp-config --tools Bash,Read,Write,Edit,Skill --setting-sources project,local
-EXTRA_ARGS    = shlex.split(os.environ.get("CLAUDE_EXTRA_ARGS", ""))
+EXTRA_ARGS    = shlex.split(env("CLAUDE_SOCKET_EXTRA_ARGS", "CLAUDE_EXTRA_ARGS"))
 # Ordner der CV-App auf dem Host (z.B. /projects/prod/cvapp): api_client.py liest die Schlüssel
-# (CV_APP_API_KEY/API_KEY, KANBAN_API_KEY) aus <CV_APP_DIR>/.env. Claude erbt die Variable.
-CV_APP_DIR    = os.environ.get("CV_APP_DIR", "").rstrip("/")
+# (CV_APP_API_KEY/API_KEY, KANBAN_API_KEY) aus <CV_APP_DIR>/.env. Claude bekommt ihn als CV_APP_DIR.
+CV_APP_DIR    = env("CLAUDE_SOCKET_CV_APP_DIR", "CV_APP_DIR").rstrip("/")
 # Leeres Arbeitsverzeichnis für Läufe mit "isolated" (z.B. Kanban-Chatbot: nur MCP-Werkzeuge, kein CLAUDE.md
 # und keine Projekt-Settings aus CLAUDE_WORKDIR). Claude legt seine Sessions je Verzeichnis ab, --resume passt dazu.
-ISOLATED_WORKDIR = os.environ.get("CLAUDE_ISOLATED_WORKDIR") or os.path.join(
+ISOLATED_WORKDIR = os.path.expanduser(env("CLAUDE_SOCKET_ISOLATED_WORKDIR", "CLAUDE_ISOLATED_WORKDIR")) or os.path.join(
     os.path.expanduser("~"), ".local", "state", "claude-proxy", "isolated")
 CV_APP_ENV    = os.path.join(CV_APP_DIR, ".env") if CV_APP_DIR else ""
 
-# systemd --user startet mit minimalem PATH (NixOS: nur systemd/bin). Claudes Shell braucht aber
-# python3 (api_client.py) und Standardwerkzeuge: Verzeichnis von CLAUDE_BIN und CLAUDE_EXTRA_PATH voranstellen.
-CLAUDE_ENV = dict(os.environ)
-CLAUDE_ENV["PATH"] = os.pathsep.join(p for p in (
-    os.environ.get("CLAUDE_EXTRA_PATH", ""),
-    os.path.dirname(CLAUDE_BIN),
-    os.environ.get("PATH", ""),
-) if p)
+# Claude (mit Bash) bekommt nur eine reduzierte Umgebung: die gemeinsame .env enthält die Schlüssel aller Teile
+# (MCP-Admin-Token, Ollama-/n8n-Proxy-Keys …). systemd --user startet mit minimalem PATH (NixOS: nur systemd/bin);
+# Claudes Shell braucht python3 (api_client.py) und Standardwerkzeuge: CLAUDE_SOCKET_EXTRA_PATH und das
+# Verzeichnis von CLAUDE_BIN vorangestellt. Weitere Variablen: CLAUDE_SOCKET_ENV_PASSTHROUGH (Namen, kommagetrennt).
+CLAUDE_ENV = claude_cli.claude_env(
+    CLAUDE_BIN,
+    extra_path=env("CLAUDE_SOCKET_EXTRA_PATH", "CLAUDE_EXTRA_PATH"),
+    passthrough=("TERM", "SSH_AUTH_SOCK", *claude_cli.env_list("CLAUDE_SOCKET_ENV_PASSTHROUGH")),
+    set_vars={"CV_APP_DIR": CV_APP_DIR},
+)
 
 FEATURES = ["mcp_config", "tools", "isolated"]
 
@@ -155,17 +162,11 @@ def run_claude(prompt: str, claude_session_id: str | None, system_prompt: str | 
             except OSError:
                 pass
 
-    if result.returncode != 0:
-        log.error("claude exited with code %d: %s", result.returncode, result.stderr)
-        raise RuntimeError(f"claude error (code {result.returncode}): {result.stderr.strip()}")
-
     try:
-        data = json.loads(result.stdout.strip())
-    except json.JSONDecodeError as e:
-        raise RuntimeError(f"claude output not valid JSON: {e}\nOutput: {result.stdout[:500]}")
-
-    if data.get("is_error"):
-        raise RuntimeError(f"claude returned error: {data.get('result', 'unknown')}")
+        data = claude_cli.parse_result(result)   # CliError is a RuntimeError → 500 in the handler
+    except claude_cli.CliError as e:
+        log.error("%s", e)
+        raise
 
     return {
         "response": data.get("result", "").strip(),
@@ -175,57 +176,8 @@ def run_claude(prompt: str, claude_session_id: str | None, system_prompt: str | 
     }
 
 
-# --- Diagnose: läuft die Claude-CLI und ist sie angemeldet? (ohne Tokenverbrauch) ---
-_claude_check_cache = {"ts": 0.0, "result": None}
-_claude_check_lock = threading.Lock()
-CLAUDE_CHECK_TTL = 60
-
-
-def _check_claude() -> dict:
-    """Prüft CLAUDE_BIN, CLAUDE_WORKDIR, `claude --version` und `claude auth status`.
-    Ergebnis: {ok, error (Code), detail, version, logged_in, auth_method, login_expires_at}."""
-    res = {"ok": False, "bin": CLAUDE_BIN, "workdir": WORKDIR}
-    if not (os.path.isfile(CLAUDE_BIN) and os.access(CLAUDE_BIN, os.X_OK)):
-        return {**res, "error": "bin_not_found", "detail": f"Programm nicht gefunden oder nicht ausführbar: {CLAUDE_BIN}"}
-    if not os.path.isdir(WORKDIR):
-        return {**res, "error": "workdir_missing", "detail": f"Arbeitsverzeichnis fehlt: {WORKDIR}"}
-    try:
-        v = subprocess.run([CLAUDE_BIN, "--version"], cwd=WORKDIR, env=CLAUDE_ENV,
-                           capture_output=True, text=True, timeout=20)
-    except subprocess.TimeoutExpired:
-        return {**res, "error": "timeout", "detail": "claude --version antwortet nicht (Timeout 20 s)"}
-    except OSError as e:
-        return {**res, "error": "bin_error", "detail": f"claude lässt sich nicht starten: {e}"}
-    if v.returncode != 0:
-        return {**res, "error": "bin_error", "detail": f"claude --version: Code {v.returncode}: {(v.stderr or v.stdout).strip()[:300]}"}
-    res["version"] = v.stdout.strip()
-    try:
-        a = subprocess.run([CLAUDE_BIN, "auth", "status"], cwd=WORKDIR, env=CLAUDE_ENV,
-                           capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
-        return {**res, "error": "timeout", "detail": "claude auth status antwortet nicht (Timeout 30 s)"}
-    try:
-        info = json.loads(a.stdout.strip() or "{}")
-    except json.JSONDecodeError:
-        info = None
-    if not isinstance(info, dict):
-        # Ältere CLI ohne `auth status`: Login lässt sich nicht prüfen, Programm läuft aber
-        return {**res, "ok": True, "logged_in": None,
-                "detail": "Anmeldestatus nicht prüfbar (claude auth status nicht verfügbar)"}
-    # Nur unkritische Felder weitergeben (keine E-Mail/Organisation)
-    res.update(logged_in=bool(info.get("loggedIn")), auth_method=info.get("authMethod"),
-               login_expires_at=info.get("loginExpiresAt"))
-    if not res["logged_in"]:
-        return {**res, "error": "not_logged_in", "detail": "Claude ist auf dem Host nicht angemeldet"}
-    return {**res, "ok": True}
-
-
-def check_claude(fresh: bool = False) -> dict:
-    with _claude_check_lock:
-        now = time.time()
-        if fresh or not _claude_check_cache["result"] or now - _claude_check_cache["ts"] > CLAUDE_CHECK_TTL:
-            _claude_check_cache.update(ts=now, result=_check_claude())
-        return {**_claude_check_cache["result"], "checked_at": _claude_check_cache["ts"]}
+# --- Diagnose: läuft die Claude-CLI und ist sie angemeldet? (ohne Tokenverbrauch, 60 s gecacht) ---
+check_claude = claude_cli.ClaudeCheck(CLAUDE_BIN, WORKDIR, CLAUDE_ENV).get
 
 
 # --- Arbeitsverzeichnis einrichten (vom Chatbot beim Start angestoßen) ---
@@ -430,7 +382,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     import getpass
-    import sys
 
     sock_dir = os.path.dirname(SOCKET_PATH) or "."
     user = getpass.getuser()
@@ -467,8 +418,8 @@ if __name__ == "__main__":
     server = UnixSocketHttpServer(SOCKET_PATH, Handler)
     # Only the owner (and root, e.g. the chatbot container of a rootful Docker) may connect: whoever can
     # write to the socket runs Claude with --dangerously-skip-permissions (E6, 2026-12-07; was 0666).
-    # Rootless Docker / userns-remap: set CLAUDE_PROXY_SOCKET_MODE=660 and a shared group.
-    os.chmod(SOCKET_PATH, int(os.environ.get("CLAUDE_PROXY_SOCKET_MODE") or "600", 8))
+    # Rootless Docker / userns-remap: set CLAUDE_SOCKET_MODE=660 and a shared group.
+    os.chmod(SOCKET_PATH, int(SOCKET_MODE, 8))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

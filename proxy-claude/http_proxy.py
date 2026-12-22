@@ -6,6 +6,9 @@ Läuft als systemd --user Service auf dem Host; n8n ruft ihn per HTTP-Request-No
 POST /run   {"model": "...", "systemprompt": "...", "prompt": "..."}  (Header X-API-Key)
             → JSON der Antwort (falls Claude JSON liefert, ggf. repariert) oder {"answer": "..."}
 GET  /health
+
+Settings: the CLAUDE_N8N_* section of the repo's .env (names before the merge, e.g. PROXY_API_KEY, still work as
+fallback).
 """
 
 from __future__ import annotations
@@ -18,53 +21,55 @@ import os
 import re
 import socketserver
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-HOST           = os.environ.get("PROXY_HOST", "0.0.0.0")
-PORT           = int(os.environ.get("PROXY_PORT", "8098"))
-API_KEY        = os.environ.get("PROXY_API_KEY", "")
-CLAUDE_BIN     = os.environ.get("CLAUDE_BIN", "/run/current-system/sw/bin/claude")
-WORKDIR        = os.path.expanduser(os.environ.get("CLAUDE_WORKDIR", "~/.local/share/n8n-claude-proxy/work"))
-DEFAULT_MODEL  = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
-ALLOWED_MODELS = [m.strip() for m in os.environ.get("ALLOWED_MODELS", "").split(",") if m.strip()]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import claude_cli  # noqa: E402
+from claude_cli import env, env_int, env_list  # noqa: E402
+
+HOST           = env("CLAUDE_N8N_HOST", "PROXY_HOST", default="0.0.0.0")
+PORT           = env_int("CLAUDE_N8N_PORT", "PROXY_PORT", default=8098)
+API_KEY        = env("CLAUDE_N8N_API_KEY", "PROXY_API_KEY")
+CLAUDE_BIN     = env("CLAUDE_BIN", default="/run/current-system/sw/bin/claude")
+WORKDIR        = os.path.expanduser(env("CLAUDE_N8N_WORKDIR", "CLAUDE_WORKDIR",
+                                        default="~/.local/share/n8n-claude-proxy/work"))
+DEFAULT_MODEL  = env("CLAUDE_N8N_MODEL", "CLAUDE_MODEL", default="claude-sonnet-5-5")
+ALLOWED_MODELS = env_list("CLAUDE_N8N_ALLOWED_MODELS", "ALLOWED_MODELS")
 # Modelle für GET /models (Dropdown im Test-Client). Die CLI kann sie nicht auflisten, daher konfiguriert.
 # Ist ALLOWED_MODELS gesetzt, gilt stattdessen diese Liste.
-MODELS         = [m.strip() for m in os.environ.get(
-    "MODELS", "claude-sonnet-5-5,claude-opus-5-5,claude-haiku-5-5,claude-fable-5-2,sonnet,opus,haiku"
-).split(",") if m.strip()]
-MODEL_CHECK_TTL = int(os.environ.get("MODEL_CHECK_TTL", str(24 * 3600)))
+MODELS         = env_list("CLAUDE_N8N_MODELS", "MODELS",
+                          default="claude-sonnet-5-5,claude-opus-5-5,claude-haiku-5-5,claude-fable-5-2,sonnet,opus,haiku")
+MODEL_CHECK_TTL = env_int("CLAUDE_N8N_MODEL_CHECK_TTL", "MODEL_CHECK_TTL", default=24 * 3600)
 # Optional: Anthropic-API-Key NUR zum Auslesen der Modellliste (GET /v1/models). Wird nie an claude vererbt –
 # die CLI läuft weiter über den Abo-Login. Ohne Key gilt MODELS.
-MODELS_API_KEY  = os.environ.get("MODELS_API_KEY", "")
-MODELS_API_URL  = os.environ.get("MODELS_API_URL", "https://api.anthropic.com/v1/models")
-ANTHROPIC_VERSION = os.environ.get("ANTHROPIC_VERSION", "2026-10-21")
-MODELS_LIST_TTL = int(os.environ.get("MODELS_LIST_TTL", "3600"))
-TIMEOUT        = int(os.environ.get("CLAUDE_TIMEOUT", "180"))
+MODELS_API_KEY  = env("CLAUDE_N8N_MODELS_API_KEY", "MODELS_API_KEY")
+MODELS_API_URL  = env("CLAUDE_N8N_MODELS_API_URL", "MODELS_API_URL", default="https://api.anthropic.com/v1/models")
+ANTHROPIC_VERSION = env("CLAUDE_N8N_ANTHROPIC_VERSION", "ANTHROPIC_VERSION", default="2026-10-21")
+MODELS_LIST_TTL = env_int("CLAUDE_N8N_MODELS_LIST_TTL", "MODELS_LIST_TTL", default=3600)
+TIMEOUT        = env_int("CLAUDE_N8N_TIMEOUT", "CLAUDE_TIMEOUT", default=180)
 TIMEOUT_LIMIT  = (30, 900)
-MAX_CONCURRENT = int(os.environ.get("MAX_CONCURRENT", "2"))
-MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", str(1024 * 1024)))
+MAX_CONCURRENT = env_int("CLAUDE_N8N_MAX_CONCURRENT", "MAX_CONCURRENT", default=2)
+MAX_BODY_BYTES = env_int("CLAUDE_N8N_MAX_BODY_BYTES", "MAX_BODY_BYTES", default=1024 * 1024)
 _HERE          = os.path.dirname(os.path.abspath(__file__))
-GUARD_PROMPT_FILE = os.path.expanduser(os.environ.get("GUARD_PROMPT_FILE", os.path.join(_HERE, "guard_prompt.md")))
+GUARD_PROMPT_FILE = os.path.expanduser(env("CLAUDE_N8N_GUARD_PROMPT_FILE", "GUARD_PROMPT_FILE",
+                                           default=os.path.join(_HERE, "guard_prompt.md")))
 # Test-Client unter GET / ausliefern (leer = aus)
-CLIENT_FILE    = os.path.expanduser(os.environ.get("CLIENT_FILE", os.path.join(_HERE, "client.html")))
+CLIENT_FILE    = os.path.expanduser(env("CLAUDE_N8N_CLIENT_FILE", "CLIENT_FILE", default=os.path.join(_HERE, "client.html")))
 # Erlaubte Browser-Origins für CORS (kommagetrennt, "*" = alle, leer = kein CORS). Nur nötig, wenn der
 # Test-Client nicht vom Proxy selbst kommt (z.B. file://). n8n braucht kein CORS.
-CORS_ORIGINS   = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+CORS_ORIGINS   = env_list("CLAUDE_N8N_CORS_ORIGINS", "CORS_ORIGINS")
 
 # Werkzeuge, die zusätzlich zu `--tools ""` explizit verboten werden (Absicherung, falls sich Defaults ändern)
 DISALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS",
                     "WebFetch", "WebSearch", "Task", "Agent", "Skill", "TodoWrite", "KillShell", "BashOutput"]
 
 # Reduzierte Umgebung für Claude: nur, was die CLI zum Laufen und für den Login braucht.
-# PROXY_API_KEY und alle übrigen Variablen werden bewusst NICHT vererbt.
-_ENV_PASSTHROUGH = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-                    "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR")
-CLAUDE_ENV = {k: os.environ[k] for k in _ENV_PASSTHROUGH if k in os.environ}
-CLAUDE_ENV["PATH"] = os.pathsep.join(p for p in (os.path.dirname(CLAUDE_BIN), os.environ.get("PATH", "")) if p)
-CLAUDE_ENV["DISABLE_AUTOUPDATER"] = "1"
+# Der API-Key und alle übrigen Variablen der .env werden bewusst NICHT vererbt.
+CLAUDE_ENV = claude_cli.claude_env(CLAUDE_BIN, set_vars={"DISABLE_AUTOUPDATER": "1"})
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("n8n-claude-proxy")
@@ -134,18 +139,11 @@ def run_claude(prompt: str, system_prompt: str, model: str, timeout: int) -> tup
     except OSError as e:
         raise ProxyError(500, "claude_not_startable", f"claude lässt sich nicht starten: {e}")
 
-    data = None
     try:
-        data = json.loads(result.stdout.strip() or "null")
-    except json.JSONDecodeError:
-        pass
-
-    if result.returncode != 0 or not isinstance(data, dict):
-        detail = (data.get("result") if isinstance(data, dict) else None) or result.stderr.strip() or result.stdout[:500]
-        log.error("claude failed (code %d): %s", result.returncode, detail)
-        raise ProxyError(500, "claude_error", f"claude error (code {result.returncode}): {detail}")
-    if data.get("is_error"):
-        raise ProxyError(500, "claude_error", f"claude returned error: {data.get('result', 'unknown')}")
+        data = claude_cli.parse_result(result)
+    except claude_cli.CliError as e:
+        log.error("%s", e)
+        raise ProxyError(500, "claude_error", str(e))
     return str(data.get("result") or "").strip(), data
 
 
@@ -364,7 +362,7 @@ PROBE_SYSTEM = "Antworte so kurz wie möglich."
 _api_models = {"ts": 0.0, "models": None, "error": None, "error_code": None}
 _api_models_lock = threading.Lock()
 
-_KEY_FIX = ("Neuen Key in der Claude Console anlegen, in ~/.config/n8n-claude-proxy/env als MODELS_API_KEY "
+_KEY_FIX = ("Neuen Key in der Claude Console anlegen, in der .env des Repos als CLAUDE_N8N_MODELS_API_KEY "
             "eintragen und `systemctl --user restart n8n-claude-proxy` ausführen.")
 
 
@@ -513,49 +511,9 @@ def models_info(check: bool = False, fresh: bool = False) -> dict:
     return info
 
 
-# --------------------------------------------------------------------------- Diagnose (aus CV-App-Proxy)
+# --------------------------------------------------------------------------- Diagnose (claude_cli, 60 s gecacht)
 
-_claude_check_cache = {"ts": 0.0, "result": None}
-_claude_check_lock = threading.Lock()
-CLAUDE_CHECK_TTL = 60
-
-
-def _check_claude() -> dict:
-    res = {"ok": False}
-    if not (os.path.isfile(CLAUDE_BIN) and os.access(CLAUDE_BIN, os.X_OK)):
-        return {**res, "error": "bin_not_found"}
-    if not os.path.isdir(WORKDIR):
-        return {**res, "error": "workdir_missing"}
-    try:
-        v = subprocess.run([CLAUDE_BIN, "--version"], cwd=WORKDIR, env=CLAUDE_ENV,
-                           capture_output=True, text=True, timeout=20)
-        if v.returncode != 0:
-            return {**res, "error": "bin_error"}
-        res["version"] = v.stdout.strip()
-        a = subprocess.run([CLAUDE_BIN, "auth", "status"], cwd=WORKDIR, env=CLAUDE_ENV,
-                           capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
-        return {**res, "error": "timeout"}
-    except OSError:
-        return {**res, "error": "bin_error"}
-    try:
-        info = json.loads(a.stdout.strip() or "{}")
-    except json.JSONDecodeError:
-        info = None
-    if not isinstance(info, dict):
-        return {**res, "ok": True, "logged_in": None}
-    res["logged_in"] = bool(info.get("loggedIn"))
-    if not res["logged_in"]:
-        return {**res, "error": "not_logged_in"}
-    return {**res, "ok": True}
-
-
-def check_claude(fresh: bool = False) -> dict:
-    with _claude_check_lock:
-        now = time.time()
-        if fresh or not _claude_check_cache["result"] or now - _claude_check_cache["ts"] > CLAUDE_CHECK_TTL:
-            _claude_check_cache.update(ts=now, result=_check_claude())
-        return {**_claude_check_cache["result"], "checked_at": _claude_check_cache["ts"]}
+check_claude = claude_cli.ClaudeCheck(CLAUDE_BIN, WORKDIR, CLAUDE_ENV).get
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -671,12 +629,11 @@ class ThreadingHttpServer(socketserver.ThreadingMixIn, HTTPServer):
 
 
 def main():
-    import sys
     if not API_KEY:
-        log.error("PROXY_API_KEY ist nicht gesetzt – Start abgebrochen (siehe ~/.config/n8n-claude-proxy/env)")
+        log.error("CLAUDE_N8N_API_KEY ist nicht gesetzt – Start abgebrochen (siehe .env im Repo, proxy-claude/install.sh n8n)")
         sys.exit(1)
     if len(API_KEY) < 16:
-        log.warning("PROXY_API_KEY ist sehr kurz (%d Zeichen)", len(API_KEY))
+        log.warning("CLAUDE_N8N_API_KEY ist sehr kurz (%d Zeichen)", len(API_KEY))
     os.makedirs(WORKDIR, exist_ok=True)
     try:
         load_guard_prompt()

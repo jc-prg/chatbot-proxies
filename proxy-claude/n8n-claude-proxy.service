@@ -1,12 +1,13 @@
 [Unit]
-Description=n8n-Claude-Proxy — HTTP bridge (API key) for n8n → claude CLI without system access
+Description=n8n Claude proxy — HTTP bridge (API key) for n8n → claude CLI without system access
 After=network.target
 
 [Service]
 Type=simple
 WorkingDirectory=%h
-EnvironmentFile=%h/.config/n8n-claude-proxy/env
-ExecStart=/run/current-system/sw/bin/python3 %h/.config/n8n-claude-proxy/proxy.py
+# Settings: the repo's .env (section CLAUDE_N8N_*); install.sh fills in its path.
+EnvironmentFile=@REPO_ENV@
+ExecStart=/run/current-system/sw/bin/python3 %h/.config/n8n-claude-proxy/http_proxy.py
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
