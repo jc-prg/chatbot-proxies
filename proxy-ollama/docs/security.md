@@ -1,17 +1,17 @@
 # Security model
 
 - **Authentication**: MCP requests need an access key (hash lookup, constant-time compare); admin API needs
-  `ADMIN_TOKEN`; proxy needs `PROXY_API_KEY`. Each HTTP request is checked (stateless MCP), so disabling/rotating
+  `MCP_ADMIN_TOKEN`; proxy needs `OLLAMA_PROXY_API_KEY`. Each HTTP request is checked (stateless MCP), so disabling/rotating
   a key is immediate. Failed authentication is logged (key prefix only).
-- **Test sessions** (admin frontend → proxy test client): HMAC-signed, short-lived tokens (`TEST_SESSION_SECRET`,
-  `TEST_SESSION_TTL`) that act with one key's rights; they also replace the proxy key, but only together with that
+- **Test sessions** (admin frontend → proxy test client): HMAC-signed, short-lived tokens (`MCP_TEST_SESSION_SECRET`,
+  `MCP_TEST_SESSION_TTL`) that act with one key's rights; they also replace the proxy key, but only together with that
   key (the proxy never pairs them with another MCP key). They are bound to the key's current hash, so rotating the
   key revokes them; disabling, expiring or deleting the key does too. Only the admin (admin token) can issue them; the
   token travels in the URL fragment, which browsers do not send to servers.
 - **Path containment** (`server/app/paths.py`): relative paths only; no `..`, `~`, drive letters, NUL; result must
-  equal its `realpath` (no symlinks) unless `FOLLOW_SYMLINKS`, in which case the target must stay inside the key root
+  equal its `realpath` (no symlinks) unless `MCP_FOLLOW_SYMLINKS`, in which case the target must stay inside the key root
   and not be excluded. Keys can be confined to a `subdir`.
-- **Excludes**: `EXCLUDE_NAMES` + per-key `extra_excludes` are matched against every path component, case-insensitive.
+- **Excludes**: `MCP_EXCLUDE_NAMES` + per-key `extra_excludes` are matched against every path component, case-insensitive.
   Excluded entries are hidden and reported as "not found". Note: `delete_dir` refuses directories that contain
   hidden/excluded entries ("not empty").
 - **Session folders** (`<workspace>/sessions`, file mode "session"): the name `sessions` at the workspace root does
@@ -20,18 +20,18 @@
   the header `X-MCP-Session` of the key that created it; ids are random (50 bits) and bound to the key, so guessing
   one does not help another key. `sessions/` and every session folder are created with mode 0700 (`chmod` again at
   start), so other users of the host – e.g. a file share of the workspace running as another user – cannot read
-  them; root and processes running as `RUN_UID` still can. Each session stores its conversation (prompts, answers,
+  them; root and processes running as `MCP_RUN_UID` still can. Each session stores its conversation (prompts, answers,
   names and paths of the tools used) in `transcript.jsonl` next to its files, outside the tool root, until it
   expires (1–30 days); it is readable in the admin frontend and by the key that owns it. It is not part of the
   access log, which still never contains file contents or prompts.
-- **Read-only**: `SERVER_MODE=read_only` or key mode `read_only` → write tools neither listed nor callable.
+- **Read-only**: `MCP_SERVER_MODE=read_only` or key mode `read_only` → write tools neither listed nor callable.
 - **Model rights** (key right `models`): which Ollama models a key may use via the proxy. The MCP server never calls
   a model; the proxy asks the MCP server with the request's key on every `/run` (`GET /models`) and refuses the run
   when it cannot check (an older MCP server without the endpoint leaves the keys unrestricted). Test sessions
   inherit the right.
 - **Writes** are atomic (temp file + rename in the target directory); size limits apply before writing.
 - **Web (SSRF)**: http/https only, no credentials in URLs, per-key host allow/deny lists, all resolved addresses
-  must be public unless `ALLOW_PRIVATE_URLS=true`; redirects are followed manually (max 5) and each hop is checked
+  must be public unless `MCP_ALLOW_PRIVATE_URLS=true`; redirects are followed manually (max 5) and each hop is checked
   again; byte limits while streaming; timeout.
   Known limitation: the DNS check and the connection resolve separately (DNS rebinding could bypass the private
   address check). Use `url_allow` lists for keys used by untrusted prompts if this matters.
@@ -72,14 +72,14 @@
   returned by the admin API; prefer `${VAR}` references to environment variables. Their tool results are untrusted
   data like any tool output (prompt injection). Their URLs may point to private addresses (admin-defined; not
   subject to the SSRF checks of the web tools).
-- **Containers** run as a non-root user (`RUN_UID`/`RUN_GID`).
+- **Containers** run as a non-root user (`MCP_RUN_UID`/`MCP_RUN_GID`).
 - **Code execution (`run_js`, `run_python`, skill scripts)**: opt-in per key (`run_code`, never part of "all
   tools") and only with a configured runner. Scripts run in the separate `code-runner` container (no database, no
-  secrets except `RUNNER_TOKEN`), each run in its own sandbox built by `runner/sandbox.py`:
+  secrets except `MCP_RUNNER_TOKEN`), each run in its own sandbox built by `runner/sandbox.py`:
   - new mount, PID, IPC and UTS namespaces; the script sees only its own run directory (other runs and the
     workspace mount `/ws` are hidden by empty tmpfs mounts), a fresh `/tmp`, the read-only container file system and
     a `/proc` with only its own processes;
-  - it runs as `RUN_UID`/`RUN_GID` with no capabilities (`no-new-privileges`); Node additionally runs with its
+  - it runs as `MCP_RUN_UID`/`MCP_RUN_GID` with no capabilities (`no-new-privileges`); Node additionally runs with its
     permission model;
   - without a network grant it has its own empty network namespace; with `run_local_network` / `run_internet` it
     shares the container's network and iptables rules on a marker group decide what it may reach (private / public
@@ -87,7 +87,7 @@
     local services in the container;
   - with `run_workspace` the key root is bind-mounted at `/workspace` (read-only unless the key is in `read_write`
     mode), with excluded names masked by empty mounts. Such writes bypass the MCP tools: no per-file access log, no
-    `MAX_WRITE_BYTES`, no atomic writes. Excluded files created *after* the run started are not masked.
+    `MCP_MAX_WRITE_BYTES`, no atomic writes. Excluded files created *after* the run started are not masked.
   - the timeout kills the whole sandbox (the PID namespace dies with its first process).
 
   To build sandboxes and rules, the runner process runs as root in its container with `SYS_ADMIN`, `NET_ADMIN`,

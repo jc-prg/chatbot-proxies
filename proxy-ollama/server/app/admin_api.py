@@ -158,7 +158,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
             return {"configured": True, "ok": False, "url": settings.proxy_url,
                     "message": f"not reachable ({type(e).__name__})"}
         if resp.status_code != 200:
-            msg = "the proxy rejected PROXY_API_KEY" if resp.status_code == 401 else f"HTTP {resp.status_code}"
+            msg = "the proxy rejected OLLAMA_PROXY_API_KEY" if resp.status_code == 401 else f"HTTP {resp.status_code}"
             return {"configured": True, "ok": False, "url": settings.proxy_url, "message": msg}
         try:
             return {"configured": True, "ok": True, "url": settings.proxy_url, **resp.json()}
@@ -172,7 +172,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         if not model:
             raise ApiError(400, "model is required")
         if not settings.proxy_url or not settings.proxy_api_key:
-            raise ApiError(400, "the proxy is not configured (PROXY_URL / PROXY_API_KEY)")
+            raise ApiError(400, "the proxy is not configured (MCP_OLLAMA_PROXY_URL / OLLAMA_PROXY_API_KEY)")
         try:
             async with httpx.AsyncClient(timeout=20) as client:
                 resp = await client.put(f"{settings.proxy_url}/image-model", json={"model": model},
@@ -451,7 +451,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                   for m in ollama.get("models") or [] if m.get("name")]
         message = ollama.get("message") or status.get("message")
         if message is None and not status.get("configured"):
-            message = "the proxy is not configured (PROXY_URL)"
+            message = "the proxy is not configured (MCP_OLLAMA_PROXY_URL)"
         return JSONResponse({"ok": bool(ollama.get("ok")),
                              "default_model": (status.get("proxy") or {}).get("default_model"),
                              "models": models, "message": message})

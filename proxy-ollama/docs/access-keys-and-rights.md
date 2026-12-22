@@ -5,7 +5,7 @@ the secret is shown once on creation or rotation.
 
 Create keys in the admin frontend, via the admin API, or on the command line:
 ```bash
-./scripts/create-key.sh <name> [read_only|read_write] [subdir]
+proxy-ollama/scripts/create-key.sh <name> [read_only|read_write] [subdir]
 docker compose exec mcp-server python -m app.cli list-keys
 ```
 
@@ -21,10 +21,10 @@ docker compose exec mcp-server python -m app.cli list-keys
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mode` | `read_only` | `read_only` or `read_write`. Effective mode = stricter of key mode and `SERVER_MODE` |
+| `mode` | `read_only` | `read_only` or `read_write`. Effective mode = stricter of key mode and `MCP_SERVER_MODE` |
 | `subdir` | `""` | Key root inside the workspace; must exist and not be excluded, and must not lie in `sessions` (the session folders). The key cannot see anything outside it |
 | `tools` | `null` | `null` = all tools (also future ones), or a list of tool names. Write tools additionally need write mode |
-| `extra_excludes` | `[]` | Additional excluded names on top of `EXCLUDE_NAMES` |
+| `extra_excludes` | `[]` | Additional excluded names on top of `MCP_EXCLUDE_NAMES` |
 | `url_allow` | `[]` | Host patterns (`example.com`, `*.example.org`) the web tools may access; empty = all public hosts |
 | `url_deny` | `[]` | Host patterns that are always refused (checked first) |
 | `max_read_bytes`, `max_write_bytes`, `max_download_bytes` | `null` | Lower per-key limits; the server limit always applies |
@@ -34,7 +34,7 @@ docker compose exec mcp-server python -m app.cli list-keys
 | `run_internet` | `false` | Scripts may reach public addresses |
 | `skills` | `false` | Skills (see [mcp-tools.md](mcp-tools.md#skills)): `false` = off, `true` = all skills found for the key (also future ones), or a list of skill names. Never implied by `tools: null` |
 | `file_modes` | `["directory"]` | Where the file tools work: `directory` (the key root) and/or `session` (an own folder per session, chosen per request with the header `X-MCP-Session`; see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)). At least one |
-| `session_ttl_days` | `null` | Lifetime of the key's new sessions in days (1–30); `null` = `SESSION_TTL_DAYS` of the server. A request may still choose its own (`session_ttl_days` of `/run`, `ttl_days` of `POST /sessions`), and the expiry of a single session can be changed later |
+| `session_ttl_days` | `null` | Lifetime of the key's new sessions in days (1–30); `null` = `MCP_SESSION_TTL_DAYS` of the server. A request may still choose its own (`session_ttl_days` of `/run`, `ttl_days` of `POST /sessions`), and the expiry of a single session can be changed later |
 | `mcp_servers` | `[]` | Names of other MCP servers (see [mcp-tools.md](mcp-tools.md#other-mcp-servers)) whose tools the key may use. Never implied by `tools: null`; `mode`, `tools`, `subdir` and the limits do **not** apply to them – the server's stored credentials decide what is allowed |
 | `models` | `null` | Ollama models the key may use **via the proxy** (n8n, test client): `null` = all models, or a list of model names (an empty list = none). The proxy enforces it before a model call – the MCP server itself never calls a model – and asks the MCP server with the key on every `/run`, so changes take effect right away; a run is refused when the MCP server cannot be reached. Test sessions inherit the right |
 
@@ -44,7 +44,7 @@ Plus the tools of every enabled server in `mcp_servers`. Rights changes take eff
 
 ## Admin API
 
-All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
+All endpoints need `Authorization: Bearer <MCP_ADMIN_TOKEN>`.
 
 | Method & path | Purpose |
 |---|---|
@@ -55,7 +55,7 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 | `GET /api/keys/{id}` | One key |
 | `PATCH /api/keys/{id}` | Any of the fields above; `rights` is merged with the current rights |
 | `POST /api/keys/{id}/rotate` | New secret (old one stops working; also ends its test sessions) → `{key, secret}` |
-| `POST /api/keys/{id}/test-session` | Test session for the proxy's test client → `{token, expires_at, key: {id, name}, proxy_url, proxy_port}`; 409 if the key is disabled/expired or `TEST_SESSION_SECRET` is not set. The token (`mcpt_<payload>.<HMAC>`, signed with `TEST_SESSION_SECRET`, payload: key id, expiry, fingerprint of the key's hash) is accepted by the MCP server as access key with that key's rights (log entries carry the key prefix plus "(test session)") and by the proxy instead of `PROXY_API_KEY`. Rotating, disabling, expiring or deleting the key ends it |
+| `POST /api/keys/{id}/test-session` | Test session for the proxy's test client → `{token, expires_at, key: {id, name}, proxy_url, proxy_port}`; 409 if the key is disabled/expired or `MCP_TEST_SESSION_SECRET` is not set. The token (`mcpt_<payload>.<HMAC>`, signed with `MCP_TEST_SESSION_SECRET`, payload: key id, expiry, fingerprint of the key's hash) is accepted by the MCP server as access key with that key's rights (log entries carry the key prefix plus "(test session)") and by the proxy instead of `OLLAMA_PROXY_API_KEY`. Rotating, disabling, expiring or deleting the key ends it |
 | `DELETE /api/keys/{id}` | Delete (log entries are kept) |
 | `GET /api/logs` | Filters: `key_id` (or `none` = unauthenticated), `status` (`ok`/`denied`/`error`/`failed`), `tool`, `session_id`, `since`, `limit` (≤500), `offset`; entries carry `session_id` |
 | `GET /api/sessions` | All sessions (also of deleted keys, `key_deleted: true`) until they expire; filters `key_id`, `q` (title or id) → `{sessions: [...], ttl_days, ttl_range}` |

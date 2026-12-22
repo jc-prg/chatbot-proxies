@@ -1,52 +1,52 @@
-# Everything on one host. To run the proxy on another host than the MCP server, use docker-compose.mcp.yml
-# (mcp-server + code-runner) and docker-compose.proxy.yml instead; both take their services from this file and
-# read the same .env (see docs/configuration.md, "Proxy on another host").
+# Everything on one host. To run the proxy on another host than the MCP server, use docker-compose-proxy-ollama-mcp.yml
+# (mcp-server + code-runner) and docker-compose-proxy-ollama-proxy.yml instead; both take their services from this file and
+# read the same .env (see proxy-ollama/docs/configuration.md, "Proxy on another host").
 name: mcp-workspace
 
 services:
   mcp-server:
-    build: ./server
-    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    build: ./proxy-ollama/server
+    user: "${MCP_RUN_UID:-1000}:${MCP_RUN_GID:-1000}"
     environment:
       WORKSPACE_PATH: /workspace
       DB_PATH: /data/mcp.sqlite3
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
-      SERVER_MODE: ${SERVER_MODE:-read_write}
-      EXCLUDE_NAMES: ${EXCLUDE_NAMES:-.env,.env.*,.git,.claude,.skills,.ssh,.DS_Store}
-      FOLLOW_SYMLINKS: ${FOLLOW_SYMLINKS:-false}
-      MAX_READ_BYTES: ${MAX_READ_BYTES:-1000000}
-      MAX_WRITE_BYTES: ${MAX_WRITE_BYTES:-5000000}
-      MAX_DOWNLOAD_BYTES: ${MAX_DOWNLOAD_BYTES:-50000000}
-      MAX_LIST_ENTRIES: ${MAX_LIST_ENTRIES:-1000}
-      FETCH_TIMEOUT: ${FETCH_TIMEOUT:-30}
-      ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
-      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-90}
+      ADMIN_TOKEN: ${MCP_ADMIN_TOKEN:?set MCP_ADMIN_TOKEN in .env}
+      SERVER_MODE: ${MCP_SERVER_MODE:-read_write}
+      EXCLUDE_NAMES: ${MCP_EXCLUDE_NAMES:-.env,.env.*,.git,.claude,.skills,.ssh,.DS_Store}
+      FOLLOW_SYMLINKS: ${MCP_FOLLOW_SYMLINKS:-false}
+      MAX_READ_BYTES: ${MCP_MAX_READ_BYTES:-1000000}
+      MAX_WRITE_BYTES: ${MCP_MAX_WRITE_BYTES:-5000000}
+      MAX_DOWNLOAD_BYTES: ${MCP_MAX_DOWNLOAD_BYTES:-50000000}
+      MAX_LIST_ENTRIES: ${MCP_MAX_LIST_ENTRIES:-1000}
+      FETCH_TIMEOUT: ${MCP_FETCH_TIMEOUT:-30}
+      ALLOW_PRIVATE_URLS: ${MCP_ALLOW_PRIVATE_URLS:-false}
+      LOG_RETENTION_DAYS: ${MCP_LOG_RETENTION_DAYS:-90}
       RUNNER_URL: http://code-runner:8790
-      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RUNNER_TOKEN: ${MCP_RUNNER_TOKEN:-}
       RUNS_DIR: /data/runs
-      RUN_TIMEOUT: ${RUN_TIMEOUT:-30}
-      RUN_MAX_TIMEOUT: ${RUN_MAX_TIMEOUT:-120}
-      RUN_MAX_FILES: ${RUN_MAX_FILES:-5000}
-      RUN_MAX_BYTES: ${RUN_MAX_BYTES:-100000000}
-      UPSTREAM_TOOLS_TTL: ${UPSTREAM_TOOLS_TTL:-300}
+      RUN_TIMEOUT: ${MCP_RUN_TIMEOUT:-30}
+      RUN_MAX_TIMEOUT: ${MCP_RUN_MAX_TIMEOUT:-120}
+      RUN_MAX_FILES: ${MCP_RUN_MAX_FILES:-5000}
+      RUN_MAX_BYTES: ${MCP_RUN_MAX_BYTES:-100000000}
+      UPSTREAM_TOOLS_TTL: ${MCP_UPSTREAM_TOOLS_TTL:-300}
       # test sessions: "Test client" in the admin frontend opens the proxy's test client with a key's rights
-      TEST_SESSION_SECRET: ${TEST_SESSION_SECRET:-}
-      TEST_SESSION_TTL: ${TEST_SESSION_TTL:-28800}
+      TEST_SESSION_SECRET: ${MCP_TEST_SESSION_SECRET:-}
+      TEST_SESSION_TTL: ${MCP_TEST_SESSION_TTL:-28800}
       # session directories (file mode "session"): default lifetime in days (1–30), transcript size limit
-      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
-      SESSION_TRANSCRIPT_MAX_BYTES: ${SESSION_TRANSCRIPT_MAX_BYTES:-5000000}
-      PROXY_PUBLIC_URL: ${PROXY_PUBLIC_URL:-}
-      PROXY_PUBLISHED_PORT: ${PROXY_PUBLISHED_PORT:-8098}
+      SESSION_TTL_DAYS: ${MCP_SESSION_TTL_DAYS:-7}
+      SESSION_TRANSCRIPT_MAX_BYTES: ${MCP_SESSION_TRANSCRIPT_MAX_BYTES:-5000000}
+      PROXY_PUBLIC_URL: ${OLLAMA_PROXY_PUBLIC_URL:-}
+      PROXY_PUBLISHED_PORT: ${OLLAMA_PROXY_PUBLISHED_PORT:-8098}
       # admin overview: the proxy's /status (Ollama versions and models), authenticated with the proxy key
-      PROXY_URL: ${PROXY_URL:-http://proxy:8098}
-      PROXY_API_KEY: ${PROXY_API_KEY:-}
+      PROXY_URL: ${MCP_OLLAMA_PROXY_URL:-http://proxy:8098}
+      PROXY_API_KEY: ${OLLAMA_PROXY_API_KEY:-}
     volumes:
-      - ${WORKSPACE_DIR:-./workspace}:/workspace
-      - ./data:/data
+      - ${MCP_WORKSPACE_DIR:-./proxy-ollama/workspace}:/workspace
+      - ${MCP_DATA_DIR:-./proxy-ollama/data}:/data
     networks: [default, runner]
     ports:
       - "${MCP_BIND:-127.0.0.1}:${MCP_PUBLISHED_PORT:-8765}:8765"
-      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PUBLISHED_PORT:-8766}:8766"
+      - "${MCP_ADMIN_BIND:-127.0.0.1}:${MCP_ADMIN_PUBLISHED_PORT:-8766}:8766"
     restart: unless-stopped
 
   # Code runner for run_js, run_python and run_skill_script. Every run gets its own sandbox (namespaces, an
@@ -54,24 +54,24 @@ services:
   # (/ws is the workspace) and to the local network / internet (enforced with iptables in this container). The
   # capabilities below are needed to build the sandboxes and rules; scripts never get them.
   code-runner:
-    build: ./runner
+    build: ./proxy-ollama/runner
     environment:
-      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RUNNER_TOKEN: ${MCP_RUNNER_TOKEN:-}
       RUNS_DIR: /runs
       WS_DIR: /ws
-      RUN_MAX_TIMEOUT: ${RUN_MAX_TIMEOUT:-120}
-      RUN_MAX_CONCURRENT: ${RUN_MAX_CONCURRENT:-2}
-      RUN_MAX_MEMORY_MB: ${RUN_MAX_MEMORY_MB:-256}
-      RUN_PY_MAX_MEMORY_MB: ${RUN_PY_MAX_MEMORY_MB:-768}
-      RUN_TMP_MB: ${RUN_TMP_MB:-128}
+      RUN_MAX_TIMEOUT: ${MCP_RUN_MAX_TIMEOUT:-120}
+      RUN_MAX_CONCURRENT: ${MCP_RUN_MAX_CONCURRENT:-2}
+      RUN_MAX_MEMORY_MB: ${MCP_RUN_MAX_MEMORY_MB:-256}
+      RUN_PY_MAX_MEMORY_MB: ${MCP_RUN_PY_MAX_MEMORY_MB:-768}
+      RUN_TMP_MB: ${MCP_RUN_TMP_MB:-128}
       RUN_THREADS: 2     # = cpus below; thread pools of numpy & co.
-      SCRIPT_UID: ${RUN_UID:-1000}
-      SCRIPT_GID: ${RUN_GID:-1000}
+      SCRIPT_UID: ${MCP_RUN_UID:-1000}
+      SCRIPT_GID: ${MCP_RUN_GID:-1000}
       # the stack's published ports: never reachable for scripts, even with the local network grant
-      RUNNER_BLOCK_PORTS: ${MCP_PUBLISHED_PORT:-8765},${ADMIN_PUBLISHED_PORT:-8766},${PROXY_PUBLISHED_PORT:-8098}
+      RUNNER_BLOCK_PORTS: ${MCP_PUBLISHED_PORT:-8765},${MCP_ADMIN_PUBLISHED_PORT:-8766},${OLLAMA_PROXY_PUBLISHED_PORT:-8098}
     volumes:
-      - ./data/runs:/runs
-      - ${WORKSPACE_DIR:-./workspace}:/ws
+      - ${MCP_DATA_DIR:-./proxy-ollama/data}/runs:/runs
+      - ${MCP_WORKSPACE_DIR:-./proxy-ollama/workspace}:/ws
     networks: [runner, runner-egress]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -88,46 +88,46 @@ services:
     restart: unless-stopped
 
   proxy:
-    build: ./proxy
-    user: "${RUN_UID:-1000}:${RUN_GID:-1000}"
+    build: ./proxy-ollama/proxy
+    user: "${MCP_RUN_UID:-1000}:${MCP_RUN_GID:-1000}"
     environment:
-      PROXY_API_KEY: ${PROXY_API_KEY:?set PROXY_API_KEY in .env}
+      PROXY_API_KEY: ${OLLAMA_PROXY_API_KEY:?set OLLAMA_PROXY_API_KEY in .env}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen4:35b-a3b}
-      ALLOWED_MODELS: ${ALLOWED_MODELS:-}
+      ALLOWED_MODELS: ${OLLAMA_ALLOWED_MODELS:-}
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-}
       OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-300}
-      MODEL_CHECK_TTL: ${MODEL_CHECK_TTL:-86400}
-      MODELS_LIST_TTL: ${MODELS_LIST_TTL:-60}
-      MAX_CONCURRENT: ${MAX_CONCURRENT:-1}
-      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
-      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      MODEL_CHECK_TTL: ${OLLAMA_MODEL_CHECK_TTL:-86400}
+      MODELS_LIST_TTL: ${OLLAMA_MODELS_LIST_TTL:-60}
+      MAX_CONCURRENT: ${OLLAMA_MAX_CONCURRENT:-1}
+      MAX_BODY_BYTES: ${OLLAMA_PROXY_MAX_BODY_BYTES:-1048576}
+      CORS_ORIGINS: ${OLLAMA_PROXY_CORS_ORIGINS:-}
       MCP_URL: ${MCP_URL:-http://mcp-server:8765/mcp}
       MCP_ACCESS_KEY: ${MCP_ACCESS_KEY:-}
-      TOOLS_DEFAULT: ${TOOLS_DEFAULT:-false}
-      MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-8}
-      MAX_TOOL_RESULT_CHARS: ${MAX_TOOL_RESULT_CHARS:-100000}
+      TOOLS_DEFAULT: ${OLLAMA_TOOLS_DEFAULT:-false}
+      MAX_TOOL_ROUNDS: ${OLLAMA_MAX_TOOL_ROUNDS:-8}
+      MAX_TOOL_RESULT_CHARS: ${OLLAMA_MAX_TOOL_RESULT_CHARS:-100000}
       MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
-      MARK_UNFINISHED: ${MARK_UNFINISHED:-true}
-      PROXY_FILE_MAX_BYTES: ${PROXY_FILE_MAX_BYTES:-20000000}
-      PROXY_UPLOAD_MAX_BYTES: ${PROXY_UPLOAD_MAX_BYTES:-5000000}
-      PROXY_IMAGE_MAX_BYTES: ${PROXY_IMAGE_MAX_BYTES:-10000000}
-      PROXY_MAX_IMAGES: ${PROXY_MAX_IMAGES:-4}
-      TEST_SESSION_SECRET: ${TEST_SESSION_SECRET:-}
-      IMAGE_OLLAMA_URL: ${IMAGE_OLLAMA_URL:-}
-      IMAGE_MODEL: ${IMAGE_MODEL:-x/z-image-turbo}
-      IMAGE_TIMEOUT: ${IMAGE_TIMEOUT:-300}
-      PROMPT_TIMEZONE: ${PROMPT_TIMEZONE:-UTC}
+      MARK_UNFINISHED: ${OLLAMA_MARK_UNFINISHED:-true}
+      PROXY_FILE_MAX_BYTES: ${OLLAMA_PROXY_FILE_MAX_BYTES:-20000000}
+      PROXY_UPLOAD_MAX_BYTES: ${OLLAMA_PROXY_UPLOAD_MAX_BYTES:-5000000}
+      PROXY_IMAGE_MAX_BYTES: ${OLLAMA_PROXY_IMAGE_MAX_BYTES:-10000000}
+      PROXY_MAX_IMAGES: ${OLLAMA_PROXY_MAX_IMAGES:-4}
+      TEST_SESSION_SECRET: ${MCP_TEST_SESSION_SECRET:-}
+      IMAGE_OLLAMA_URL: ${OLLAMA_IMAGE_URL:-}
+      IMAGE_MODEL: ${OLLAMA_IMAGE_MODEL:-x/z-image-turbo}
+      IMAGE_TIMEOUT: ${OLLAMA_IMAGE_TIMEOUT:-300}
+      PROMPT_TIMEZONE: ${OLLAMA_PROMPT_TIMEZONE:-UTC}
     # optional: mount your own prompts
-    #   - ./prompts/guard_prompt.md:/srv/guard_prompt.md:ro
-    #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro
-    #   - ./prompts/skills_prompt.md:/srv/skills_prompt.md:ro
-    #   - ./prompts/rich_output_prompt.md:/srv/rich_output_prompt.md:ro
+    #   - ./proxy-ollama/prompts/guard_prompt.md:/srv/guard_prompt.md:ro
+    #   - ./proxy-ollama/prompts/tools_prompt.md:/srv/tools_prompt.md:ro
+    #   - ./proxy-ollama/prompts/skills_prompt.md:/srv/skills_prompt.md:ro
+    #   - ./proxy-ollama/prompts/rich_output_prompt.md:/srv/rich_output_prompt.md:ro
     volumes:
-      - ${PROXY_DATA_DIR:-./data/proxy}:/data   # the image model chosen in the admin frontend
+      - ${OLLAMA_PROXY_DATA_DIR:-./proxy-ollama/data/proxy}:/data   # the image model chosen in the admin frontend
     ports:
-      - "${PROXY_BIND:-0.0.0.0}:${PROXY_PUBLISHED_PORT:-8098}:8098"
+      - "${OLLAMA_PROXY_BIND:-0.0.0.0}:${OLLAMA_PROXY_PUBLISHED_PORT:-8098}:8098"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

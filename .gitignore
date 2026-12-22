@@ -1,3 +1,11 @@
+# the configuration of all parts – holds every key (template: .env.example)
+.env
+.env.tmp
 __pycache__/
-.pytest_cache/
 *.pyc
+.pytest_cache/
+.venv/
+.DS_Store
+# proxy-ollama runtime data (also in proxy-ollama/.gitignore)
+proxy-ollama/data/
+proxy-ollama/workspace/

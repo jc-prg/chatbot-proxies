@@ -1,25 +1,25 @@
 # Proxy (n8n → Ollama with MCP tools)
 
-Re-implementation of `../proxy` (same API, so an n8n workflow can switch by changing URL and key) that can let
+Re-implementation of the n8n Claude proxy (`proxy-claude/http_proxy.py`) (same API, so an n8n workflow can switch by changing URL and key) that can let
 the model use the MCP tools. Without `tools` it behaves like the original: one `/api/chat` call, no `tools`.
 
 ## API
 
-`POST /run`, header `X-API-Key: <PROXY_API_KEY>` (or `Authorization: Bearer`).
+`POST /run`, header `X-API-Key: <OLLAMA_PROXY_API_KEY>` (or `Authorization: Bearer`).
 
 | Field | Required | Meaning |
 |---|---|---|
 | `prompt` | yes | User prompt |
 | `systemprompt` | no | Workflow system prompt (subordinate to the guard prompt) |
-| `model` | no | Ollama model, else `OLLAMA_MODEL`; restricted by `ALLOWED_MODELS` and the MCP key's `models` right (see "Model rights" below) |
+| `model` | no | Ollama model, else `OLLAMA_MODEL`; restricted by `OLLAMA_ALLOWED_MODELS` and the MCP key's `models` right (see "Model rights" below) |
 | `think` | no | Thinking mode; text in `information.thinking` (of all model calls, separated by `---`) |
 | `json` | no | Force JSON output |
 | `temperature` | no | 0–2 |
 | `timeout` | no | Seconds, clamped 30–900; covers the **whole** request incl. all tool rounds |
-| `tools` | no | `true` = all tools the MCP key allows, a list of tool names, or `false` (default `TOOLS_DEFAULT`) |
+| `tools` | no | `true` = all tools the MCP key allows, a list of tool names, or `false` (default `OLLAMA_TOOLS_DEFAULT`) |
 | `mcp_key` | no | MCP access key for this request (else `MCP_ACCESS_KEY`) – lets workflows use keys with different rights |
-| `max_tool_rounds` | no | Lower the round limit (`MAX_TOOL_ROUNDS` is the maximum) |
-| `mark_unfinished` | no | Ask the model to report an unfinished request (default `MARK_UNFINISHED`, `true`) |
+| `max_tool_rounds` | no | Lower the round limit (`OLLAMA_MAX_TOOL_ROUNDS` is the maximum) |
+| `mark_unfinished` | no | Ask the model to report an unfinished request (default `OLLAMA_MARK_UNFINISHED`, `true`) |
 | `stream` | no | `true` = report the steps while running (NDJSON, see below); default `false` |
 | `skills` | no | Only with tools: `true` (default) = all skills the MCP key permits, `false` = no skills, or a list of skill names (see "Skills" below) |
 | `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files and images as `[name](workspace:path)` links; the user sees only the answer, so lists, trees and images belong in it) – the model is asked to link relevant images and files actively. Default `false` (n8n output unchanged) |
@@ -27,11 +27,11 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `location` | no | Only used with tools: the user's position, e.g. from the browser's geolocation: `{"latitude", "longitude", "accuracy"?, "timestamp"?}` (degrees; accuracy in metres; timestamp in ms since the epoch). Not put into the prompt: the model gets it only by calling the proxy tool `get_location` (see "Location" below). Invalid values: 400 `invalid_location` |
 | `file_mode` | no | Where the file tools work: `"directory"` (the MCP key's root) or `"session"` (an own folder per session on the MCP server, see "Session folders" below). Default: `directory` if the key permits it, else `session` (asked from the MCP server with tools only; without tools nothing is asked) |
 | `session_id` | no | Continue a session (implies `file_mode` `session`; with `file_mode` `directory` → 400). Without it, `file_mode` `session` creates a new session |
-| `session_ttl_days` | no | Lifetime of a new session, 1–30 days (default: the MCP key's `session_ttl_days`, else `SESSION_TTL_DAYS` of the MCP server, 7) |
+| `session_ttl_days` | no | Lifetime of a new session, 1–30 days (default: the MCP key's `session_ttl_days`, else `MCP_SESSION_TTL_DAYS` of the MCP server, 7) |
 | `session_title` | no | Title of a new session in the archive (default: the first 80 characters of the prompt) |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
 
-Response (always JSON), as in `../proxy`: a JSON object from the model (repaired if needed), `{"data": [...]}` for
+Response (always JSON), as in the n8n Claude proxy: a JSON object from the model (repaired if needed), `{"data": [...]}` for
 arrays, otherwise `{"answer": "..."}`; errors `{"error", "code"}`. `information` (or `_information`) contains
 timings and tokens **summed over all Ollama calls**, plus `ollama_calls` and, with tools,
 `tool_rounds` and `tool_calls: [{name, args, ok, duration_ms, error?}]`.
@@ -43,7 +43,7 @@ line to the tool rules telling the model so. After the run – also after a fail
 turn to the session's transcript (prompt as typed, answer without `information`, model, duration, attachments,
 names and `path` arguments of the tool calls, unfinished-request note, or the error). `information.session` is
 `{id, created, expires_at}` (plus `transcript_error` if the turn could not be stored, e.g. over
-`SESSION_TRANSCRIPT_MAX_BYTES`); the stream's `start` event carries `session` as well. The proxy stays stateless:
+`MCP_SESSION_TRANSCRIPT_MAX_BYTES`); the stream's `start` event carries `session` as well. The proxy stays stateless:
 `history` is still sent by the client. The model only sees the session folder; earlier sessions are not visible.
 
 Unfinished requests: with `mark_unfinished` (default on) the system prompt contains `unfinished_prompt.md`: if the
@@ -100,9 +100,9 @@ in the MCP access log:
 | Endpoint | Meaning |
 |---|---|
 | `GET /mcp/tools` | `{"tools": [...], "file_modes", "session_ttl_days", "session_ttl_range"}` – the tools and file modes of the MCP key (the client offers uploads only with `write_file`) |
-| `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
+| `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `OLLAMA_PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
 | `GET\|POST /sessions` (`GET ?q=text` searches titles and conversations), `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
-| `POST /upload?name=<file name>` | Raw body (≤ `PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
+| `POST /upload?name=<file name>` | Raw body (≤ `OLLAMA_PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
 
 `POST /system-prompt` (proxy key or test session, like `/run`): the same body as `/run`, `prompt` optional →
 `{"system_prompt", "tools", "skills"?, "skill_warnings"?}` – the system prompt `/run` would send with these settings
@@ -110,12 +110,12 @@ in the MCP access log:
 the model; with `tools` the MCP server is asked for the key's skills. Same validation errors as `/run`.
 
 `GET /status` (proxy key only, not test sessions): both Ollama servers in detail for the admin overview –
-`ollama` and `image_ollama` (`{"configured": false}` without `IMAGE_OLLAMA_URL`) each with `url`, `ok`, `version`,
+`ollama` and `image_ollama` (`{"configured": false}` without `OLLAMA_IMAGE_URL`) each with `url`, `ok`, `version`,
 `models` (name, size, family, parameter size, quantization, capabilities, `loaded` with `size_vram`/`expires_at`)
 or `error`/`message`; plus `default_model_installed` / `model_installed` and `proxy` (default model, busy, MCP URL).
 
-`PUT /image-model` (proxy key only; `{"model"}` – must be installed on the image Ollama; used by the admin frontend, answer `{"model", "persisted"}`) switches the image model. Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
-connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images; with a MCP key known – test session, `X-MCP-Key` or `MCP_ACCESS_KEY` – each model also carries `allowed: true/false` = the model may run with that key, from `ALLOWED_MODELS` and the key's `models` right, see "Model rights"; the marking is best effort: without a reachable MCP server it stays out), `GET /models/check?model=`,
+`PUT /image-model` (proxy key only; `{"model"}` – must be installed on the image Ollama; used by the admin frontend, answer `{"model", "persisted"}`) switches the image model. Other endpoints as in the n8n Claude proxy: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
+connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images; with a MCP key known – test session, `X-MCP-Key` or `MCP_ACCESS_KEY` – each model also carries `allowed: true/false` = the model may run with that key, from `OLLAMA_ALLOWED_MODELS` and the key's `models` right, see "Model rights"; the marking is best effort: without a reachable MCP server it stays out), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): "Live view" (in Tools & limits) is "Steps" (default), "Thinking
 only" or "Off" (no `stream`). "Thinking only" streams like "Steps" but shows only the thinking sections (and the
 answer while it is written), without call details: the section is titled "Thinking", each thinking "Step n" (n = its model call, so steps without
@@ -183,8 +183,8 @@ Test sessions: opened from the admin frontend ("Test client" of a key, see
 [admin-frontend.md](admin-frontend.md)), the page takes the token from the URL fragment and uses it as proxy key; the
 key fields (proxy API key, MCP access key) are hidden and a box names the key and the expiry ("End test session"
 clears the tab's stored state and shows the fields again).
-The proxy accepts a valid test session token (signature with `TEST_SESSION_SECRET`, not expired) instead of
-`PROXY_API_KEY` on all endpoints and then always uses the token itself as MCP key – `mcp_key`, `X-MCP-Key` and
+The proxy accepts a valid test session token (signature with `MCP_TEST_SESSION_SECRET`, not expired) instead of
+`OLLAMA_PROXY_API_KEY` on all endpoints and then always uses the token itself as MCP key – `mcp_key`, `X-MCP-Key` and
 `MCP_ACCESS_KEY` are ignored; the MCP server checks the token again and applies the rights of its key. `GET /health`
 reports `test_session: true/false`.
 A pulse icon at the right of the "Connection" header runs the deep health check (`GET /health?deep=1`, without
@@ -193,7 +193,7 @@ response). A document icon at the right of the "Prompt" header opens a dialog wi
 (`POST /system-prompt` with the form's current settings; character count, tools on/off, offered skills and skill
 warnings below it; *Copy*, *Close*). An (i) icon next to each key field explains on mouse-over where the key comes from
 and what it is for. Below "Max tool rounds" and "Timeout" the server default and the allowed range are shown (taken
-from `/health`; requests cannot exceed the proxy's `MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
+from `/health`; requests cannot exceed the proxy's `OLLAMA_MAX_TOOL_ROUNDS`). The raw response is shown as a JSON tree: objects and arrays collapse and expand
 (levels below the second start collapsed); every line is cut to the column width with "…" (no horizontal
 scrolling), and a click on a string shows it in full, wrapped. Its header shows "Last update: HH:MM:SS" (the time the
 shown response arrived, kept across reloads).
@@ -219,7 +219,7 @@ in memory) and their protocol shows the answer and key figures instead.
 The key's `models` right (see [access-keys-and-rights.md](access-keys-and-rights.md)) decides which Ollama models are
 available to requests that run with this key. Before every `/run` – also in stream mode and without tools – the proxy
 asks the MCP server with the request's MCP key (`GET /models` on the MCP port) and the requested model, or `OLLAMA_MODEL`
-when the request names none, must be in its list; otherwise 400 `model_not_allowed`. The global `ALLOWED_MODELS` applies
+when the request names none, must be in its list; otherwise 400 `model_not_allowed`. The global `OLLAMA_ALLOWED_MODELS` applies
 as well (the model has to satisfy both; a model outside it is refused as before, without asking the MCP server). Test
 session tokens inherit the key's right.
 
@@ -231,7 +231,7 @@ disabled in the dropdown.
 
 ## Tool loop
 
-1. System prompt = guard (`guard_prompt.md`) + current date (weekday, ISO date, `PROMPT_TIMEZONE`) + tool rules (`tools_prompt.md`, only with tools: check the
+1. System prompt = guard (`guard_prompt.md`) + current date (weekday, ISO date, `OLLAMA_PROMPT_TIMEZONE`) + tool rules (`tools_prompt.md`, only with tools: check the
    available tools – and research on the web if a web tool is available – before answering; never invent results) + skill rules and
    index (`skills_prompt.md`, only with active skills) + chat output rules (`rich_output_prompt.md`, only with
    `rich_output`) + completion report
@@ -240,7 +240,7 @@ disabled in the dropdown.
 2. Open an MCP session with the access key, list the permitted tools, convert them to Ollama function tools.
 3. Call `/api/chat` with `tools`. If the reply contains `tool_calls`, run each via MCP and append
    `{"role": "tool", "tool_name", "content"}`; a result that is pure JSON is written compactly (no indentation),
-   then cut to `MAX_TOOL_RESULT_CHARS` with a note giving the full length (`information.tool_calls[]` and the
+   then cut to `OLLAMA_MAX_TOOL_RESULT_CHARS` with a note giving the full length (`information.tool_calls[]` and the
    `tool_result` event then have `truncated: true` and the full length; the test client marks such a step); repeat.
 4. After `max_tool_rounds` rounds, one last call **without** tools and with a "budget used up" note.
 5. With `json: true`: tool rounds run without Ollama's JSON mode; if the final text is not JSON, one more call in
@@ -273,7 +273,7 @@ Claude Code, the model sees only the descriptions and loads a skill with `load_s
 
 Whether a model can read images comes from Ollama's model capabilities (`vision`, from `/api/tags`, else
 `/api/show`; e.g. `qwen4`, `gemma4`). Images are always read through the MCP tool `read_file` (base64, in chunks),
-must be PNG, JPEG or WebP by their content, at most `PROXY_IMAGE_MAX_BYTES` each and `PROXY_MAX_IMAGES` per request.
+must be PNG, JPEG or WebP by their content, at most `OLLAMA_PROXY_IMAGE_MAX_BYTES` each and `OLLAMA_PROXY_MAX_IMAGES` per request.
 `information.images = {attached, viewed}` lists the paths.
 
 - **Image attachments**: an attachment with an image extension is read and sent with the prompt as Ollama
@@ -284,9 +284,9 @@ must be PNG, JPEG or WebP by their content, at most `PROXY_IMAGE_MAX_BYTES` each
   event says why it is missing). The tool result tells the model that the image follows; after the round's tool
   results the proxy adds one user message with the round's images (Ollama takes images in messages, not in tool
   results). Errors (not found, no image, limit reached) are passed to the model as tool results.
-- **`generate_image`** – a tool of the proxy: offered with tools when `IMAGE_OLLAMA_URL` is set and the MCP key may
+- **`generate_image`** – a tool of the proxy: offered with tools when `OLLAMA_IMAGE_URL` is set and the MCP key may
   use `write_file` (with a `tools` list only if listed; otherwise a `note` says why). It asks the image Ollama
-  (`IMAGE_MODEL`, `POST /api/generate`) for a PNG and saves it with `write_file` (never overwrites), so the key's
+  (`OLLAMA_IMAGE_MODEL`, `POST /api/generate`) for a PNG and saves it with `write_file` (never overwrites), so the key's
   rights, write limit and access log apply; the path is reported in `information.images.generated`, and `information.image_generation` has `model`, `images`
   (saved), `failed`, `duration_ms` (all calls), `bytes` and `sizes` – the test client shows it as last line of the
   summary ("-> images: 1 × 768x512 (358 KB) in 13.9 s with x/z-image-turbo"). Details,

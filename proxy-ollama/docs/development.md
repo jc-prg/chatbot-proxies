@@ -2,8 +2,8 @@
 
 ```bash
 # tests (code mounted into the containers; no local Python needed)
-docker compose run --rm --no-deps -v "$PWD/server:/srv" mcp-server python -m pytest -q -p no:cacheprovider
-docker compose run --rm --no-deps -v "$PWD/proxy:/srv" proxy python -m pytest -q -p no:cacheprovider
+docker compose run --rm --no-deps -v "$PWD/proxy-ollama/server:/srv" mcp-server python -m pytest -q -p no:cacheprovider
+docker compose run --rm --no-deps -v "$PWD/proxy-ollama/proxy:/srv" proxy python -m pytest -q -p no:cacheprovider
 
 docker compose up -d --build          # rebuild after code changes
 docker compose logs -f mcp-server     # access log as JSON lines
@@ -27,7 +27,7 @@ the tool loop, round cap, JSON mode with tools, key override, busy (429).
 ## Versioning
 
 [Semantic versioning](https://semver.org/); the current version is in `/VERSION` (start: `0.1.0`). The server and
-proxy images are built from their own subfolders, so `scripts/set-version.sh [X.Y.Z]` copies it to
+proxy images are built from their own subfolders, so `proxy-ollama/scripts/set-version.sh [X.Y.Z]` copies it to
 `server/app/VERSION` and `proxy/app/VERSION` (read by `app.__version__`). Release: run the script with the new
 version, commit, `git tag vX.Y.Z`, rebuild. The version is reported by `GET /health` of the MCP server, admin
 frontend and proxy (`version`) and as `serverInfo.version` of the MCP server.

@@ -1,4 +1,4 @@
-"""JSON detection and repair of model output (ported from ../proxy/proxy.py) and the response format."""
+"""JSON detection and repair of model output (ported from proxy-claude/http_proxy.py) and the response format."""
 
 from __future__ import annotations
 

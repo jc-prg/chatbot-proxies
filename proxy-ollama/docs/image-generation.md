@@ -12,8 +12,8 @@ offers the model the tool `generate_image`, which saves the image to the workspa
 | Problem | The main Ollama refuses image models: "image generation models are not currently supported" (API and CLI) |
 | Second Ollama | 0.32.5 from the GitHub release `ollama-darwin.tgz` (SHA-256 checked), `~/ollama-imagegen/0.32.5`, `127.0.0.1:11435`, models in `~/.ollama/models-imagegen` |
 | Test | 1024×1024 PNG in 27 s via CLI; 768×512 in about 10 s via `POST /api/generate` |
-| Proxy tool | `generate_image` active (`IMAGE_OLLAMA_URL=http://host.docker.internal:11435`); tested end-to-end: chat model → 768×512 PNG in 14 s → `workspace/images/leuchtturm.png` via `write_file` |
-| Start | `scripts/ollama-imagegen.sh autostart on` installs a launchd agent (`~/Library/LaunchAgents/de.local.ollama-imagegen.plist`): the second server starts at every login, like the main Ollama, and is restarted if it dies. Without it: manual `start` |
+| Proxy tool | `generate_image` active (`OLLAMA_IMAGE_URL=http://host.docker.internal:11435`); tested end-to-end: chat model → 768×512 PNG in 14 s → `workspace/images/leuchtturm.png` via `write_file` |
+| Start | `proxy-ollama/scripts/ollama-imagegen.sh autostart on` installs a launchd agent (`~/Library/LaunchAgents/de.local.ollama-imagegen.plist`): the second server starts at every login, like the main Ollama, and is restarted if it dies. Without it: manual `start` |
 
 Why not Docker: image generation runs on Apple's MLX on the Metal GPU and is built for macOS only; containers on a
 Mac run Linux in a VM without Metal access.
@@ -21,33 +21,33 @@ Mac run Linux in a VM without Metal access.
 ## Steps taken
 
 1. `ollama pull x/z-image-turbo` with the main Ollama (12.8 GB in `~/.ollama/models`).
-2. `scripts/ollama-imagegen.sh install 0.32.5` – downloads `ollama-darwin.tgz` of v0.32.5 from
+2. `proxy-ollama/scripts/ollama-imagegen.sh install 0.32.5` – downloads `ollama-darwin.tgz` of v0.32.5 from
    github.com/ollama/ollama/releases, checks its SHA-256 against the release's `sha256sum.txt`, unpacks it to
    `~/ollama-imagegen/0.32.5` (464 MB) and points `~/ollama-imagegen/current` at it. The installed Ollama app and
    `/usr/local/bin/ollama` are not touched.
-3. `scripts/ollama-imagegen.sh link-model` – clones the manifest and the 2222 blobs of `x/z-image-turbo` from
+3. `proxy-ollama/scripts/ollama-imagegen.sh link-model` – clones the manifest and the 2222 blobs of `x/z-image-turbo` from
    `~/.ollama/models` into `~/.ollama/models-imagegen` with `cp -c` (APFS clones: no extra disk space; the files
    are independent copies, deleting one side does not affect the other). The second server sees only this model,
    so its start-up cleanup can never remove blobs of the main installation.
-4. `scripts/ollama-imagegen.sh start` – `ollama serve` with `OLLAMA_HOST=127.0.0.1:11435` and
+4. `proxy-ollama/scripts/ollama-imagegen.sh start` – `ollama serve` with `OLLAMA_HOST=127.0.0.1:11435` and
    `OLLAMA_MODELS=~/.ollama/models-imagegen`, in the background (pid in `~/ollama-imagegen/ollama.pid`, log
    `~/Library/Logs/ollama-imagegen.log`).
-5. `scripts/ollama-imagegen.sh test` – a test PNG in `~/ollama-imagegen/test-output`.
-6. Proxy: `IMAGE_OLLAMA_URL=http://host.docker.internal:11435` in `.env` turns on the tool `generate_image`.
+5. `proxy-ollama/scripts/ollama-imagegen.sh test` – a test PNG in `~/ollama-imagegen/test-output`.
+6. Proxy: `OLLAMA_IMAGE_URL=http://host.docker.internal:11435` in `.env` turns on the tool `generate_image`.
 
 ## Operation
 
 The admin frontend's **Overview** shows whether the image Ollama runs (version, models) – red if it is not
 reachable or the image model is missing – and whether it starts at login. The latter is the state `autostart on|off`
-left in `data/imagegen-autostart` (the MCP server's container cannot ask launchd); it is not read from launchd.
+left in `proxy-ollama/data/imagegen-autostart` (the MCP server's container cannot ask launchd); it is not read from launchd.
 
 ```bash
-scripts/ollama-imagegen.sh status        # running? version, models
-scripts/ollama-imagegen.sh start | stop | restart | logs
-scripts/ollama-imagegen.sh autostart on | off   # start at every login (launchd agent); start/stop then control the agent
-scripts/ollama-imagegen.sh test "a lighthouse at dusk, photorealistic"
-scripts/ollama-imagegen.sh install <version>   # another version; then restart
-scripts/ollama-imagegen.sh pull <model>        # another image model (e.g. x/flux2-klein) directly into the second server
+proxy-ollama/scripts/ollama-imagegen.sh status        # running? version, models
+proxy-ollama/scripts/ollama-imagegen.sh start | stop | restart | logs
+proxy-ollama/scripts/ollama-imagegen.sh autostart on | off   # start at every login (launchd agent); start/stop then control the agent
+proxy-ollama/scripts/ollama-imagegen.sh test "a lighthouse at dusk, photorealistic"
+proxy-ollama/scripts/ollama-imagegen.sh install <version>   # another version; then restart
+proxy-ollama/scripts/ollama-imagegen.sh pull <model>        # another image model (e.g. x/flux2-klein) directly into the second server
 ```
 
 Settings of the script (environment): `IMAGEGEN_PORT` (11435), `IMAGEGEN_DIR` (`~/ollama-imagegen`),
@@ -64,13 +64,13 @@ the loaded chat model. With `qwen4:35b-a3b` both fit.
 The admin frontend's Overview (card "Ollama – image generation") has a list of the models installed on the image
 Ollama and "Use this model". The MCP server sends the choice to the proxy (`PUT /image-model`, proxy key; the proxy
 checks that the model is installed there). The proxy applies it to the next image and keeps it in
-`data/proxy/image_model` (`IMAGE_MODEL_FILE`, volume `PROXY_DATA_DIR` → `/data`), which wins over `IMAGE_MODEL` after a
-restart; delete the file to go back to `IMAGE_MODEL`. Without a writable `/data` the choice lasts until the restart.
-New models: `scripts/ollama-imagegen.sh pull <model>`.
+`proxy-ollama/data/proxy/image_model` (`IMAGE_MODEL_FILE`, volume `OLLAMA_PROXY_DATA_DIR` → `/data`), which wins over `OLLAMA_IMAGE_MODEL` after a
+restart; delete the file to go back to `OLLAMA_IMAGE_MODEL`. Without a writable `/data` the choice lasts until the restart.
+New models: `proxy-ollama/scripts/ollama-imagegen.sh pull <model>`.
 
 ## Proxy tool `generate_image`
 
-Offered to the model when `IMAGE_OLLAMA_URL` is set, the MCP key has `write_file` and the request uses all tools (or
+Offered to the model when `OLLAMA_IMAGE_URL` is set, the MCP key has `write_file` and the request uses all tools (or
 lists `generate_image`). Arguments: `prompt` (English works best), `path` (workspace path ending in `.png`, must not
 exist yet), optional `width` / `height` (256–1536, multiples of 16, default 1024). The proxy calls the second
 Ollama, writes the PNG with the MCP tool `write_file` (so the key's rights and write limit apply and the write is in
@@ -80,20 +80,20 @@ sizes (shown in the test client's summary).
 
 | Variable (`.env`) | Default | Meaning |
 |---|---|---|
-| `IMAGE_OLLAMA_URL` | – (off) | The second Ollama as seen from the proxy container: `http://host.docker.internal:11435` |
-| `IMAGE_MODEL` | `x/z-image-turbo` | Image model on that server – the default; the admin choice below overrides it |
-| `IMAGE_TIMEOUT` | 300 | Seconds for one image (the request's own timeout still applies) |
+| `OLLAMA_IMAGE_URL` | – (off) | The second Ollama as seen from the proxy container: `http://host.docker.internal:11435` |
+| `OLLAMA_IMAGE_MODEL` | `x/z-image-turbo` | Image model on that server – the default; the admin choice below overrides it |
+| `OLLAMA_IMAGE_TIMEOUT` | 300 | Seconds for one image (the request's own timeout still applies) |
 
 ## Undo everything
 
 In this order (each step is independent of the main Ollama):
 
 ```bash
-# 1. Proxy: turn the tool off – remove IMAGE_OLLAMA_URL from .env (or leave it empty), then
+# 1. Proxy: turn the tool off – remove OLLAMA_IMAGE_URL from .env (or leave it empty), then
 docker compose up -d proxy
 
 # 2. Stop the second server and remove its login agent
-scripts/ollama-imagegen.sh autostart off
+proxy-ollama/scripts/ollama-imagegen.sh autostart off
 
 # 3. Remove the second Ollama, its models (the clones – the main models stay intact), its log and test images
 rm -rf ~/ollama-imagegen ~/.ollama/models-imagegen ~/Library/Logs/ollama-imagegen.log
@@ -102,7 +102,7 @@ rm -rf ~/ollama-imagegen ~/.ollama/models-imagegen ~/Library/Logs/ollama-imagege
 ollama rm x/z-image-turbo
 
 # 5. Optional: remove the script and this document from the repository
-git rm scripts/ollama-imagegen.sh docs/image-generation.md
+git rm proxy-ollama/scripts/ollama-imagegen.sh docs/image-generation.md
 ```
 
 Nothing else was changed on the Mac: no launchd service, no files under `/Applications`, `/usr/local` or

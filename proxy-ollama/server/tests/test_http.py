@@ -285,7 +285,7 @@ def test_admin_overview(settings):
             assert d["proxy"]["ok"] and d["proxy"]["ollama"]["version"] == "0.40.22"
             assert d["proxy"]["image_ollama"]["ok"] is False and seen == ["pk"]
             settings.proxy_api_key = "wrong"
-            assert admin(admin_srv.url, "GET", "/api/overview")[1]["proxy"]["message"] == "the proxy rejected PROXY_API_KEY"
+            assert admin(admin_srv.url, "GET", "/api/overview")[1]["proxy"]["message"] == "the proxy rejected OLLAMA_PROXY_API_KEY"
         settings.proxy_url = "http://127.0.0.1:9"
         with ServerThread(build_admin_app(settings, db)) as admin_srv:
             p = admin(admin_srv.url, "GET", "/api/overview")[1]["proxy"]
@@ -314,7 +314,7 @@ def test_ollama_models_endpoint(settings):
         assert httpx.get(admin_srv.url + "/api/ollama-models").status_code == 401
         status_code, d = admin(admin_srv.url, "GET", "/api/ollama-models")
         assert status_code == 200 and d == {"ok": False, "default_model": None, "models": [],
-                                            "message": "the proxy is not configured (PROXY_URL)"}
+                                            "message": "the proxy is not configured (MCP_OLLAMA_PROXY_URL)"}
     with ServerThread(Starlette(routes=[Route("/status", status)])) as proxy_srv:
         settings.proxy_url, settings.proxy_api_key = proxy_srv.url, "pk"
         with ServerThread(build_admin_app(settings, db)) as admin_srv:
@@ -323,4 +323,4 @@ def test_ollama_models_endpoint(settings):
             assert d["models"][0] == {"name": "m1", "size": 2000, "family": "qwen", "parameter_size": "35B"}
             assert [m["name"] for m in d["models"]] == ["m1", "m2"]
             settings.proxy_api_key = "wrong"
-            assert admin(admin_srv.url, "GET", "/api/ollama-models")[1]["message"] == "the proxy rejected PROXY_API_KEY"
+            assert admin(admin_srv.url, "GET", "/api/ollama-models")[1]["message"] == "the proxy rejected OLLAMA_PROXY_API_KEY"

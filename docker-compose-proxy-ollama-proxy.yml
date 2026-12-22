@@ -1,11 +1,11 @@
 # Host B: the n8n → Ollama proxy alone, talking to the MCP server on host A over MCP_URL.
-#   docker compose -f docker-compose.proxy.yml up -d --build
-# The service comes from docker-compose.yml; all settings are in .env (the same file as on the MCP host). Set there:
+#   docker compose -f docker-compose-proxy-ollama-proxy.yml up -d --build
+# The service comes from docker-compose-proxy-ollama.yml; all settings are in .env (the same file as on the MCP host). Set there:
 #   MCP_URL=http://<host-a>:8765/mcp   (MCP_BIND on host A must make the port reachable)
-#   TEST_SESSION_SECRET                (the same value on both hosts, for the admin frontend's "Test client")
+#   MCP_TEST_SESSION_SECRET                (the same value on both hosts, for the admin frontend's "Test client")
 name: mcp-workspace-proxy
 
 services:
   proxy:
-    extends: { file: docker-compose.yml, service: proxy }
+    extends: { file: docker-compose-proxy-ollama.yml, service: proxy }
     depends_on: !reset {}   # the MCP server runs on another host

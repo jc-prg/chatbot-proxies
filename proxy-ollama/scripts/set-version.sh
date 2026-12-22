@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: scripts/set-version.sh [X.Y.Z]
 # Sets the version in /VERSION and copies it into server/app and proxy/app (the Docker build contexts);
-# without argument it only syncs the copies. Tag a release afterwards: git tag vX.Y.Z
+# without argument it only syncs the copies. Tag a release afterwards: git tag -a proxy-ollama-vX.Y.Z
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ $# -ge 1 ]; then

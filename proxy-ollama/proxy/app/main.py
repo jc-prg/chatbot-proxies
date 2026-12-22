@@ -1,6 +1,6 @@
 """Ollama proxy for n8n with optional MCP tool use.
 
-Same API as ../proxy (POST /run, GET /health, /models, /models/check, GET / test client); new optional /run
+Same API as the n8n Claude proxy (proxy-claude/http_proxy.py: POST /run, GET /health, /models, /models/check, GET / test client); new optional /run
 fields: tools, mcp_key, max_tool_rounds, history, stream, mark_unfinished, skills, rich_output, attachments, location,
 file_mode, session_id, session_ttl_days, session_title (session directories, sessions.py). Always answers
 with JSON (with stream: NDJSON events, the last one carrying the normal JSON answer). For the test client also
@@ -762,7 +762,7 @@ class Runner:
             proxy_defs.append(GENERATE_IMAGE_TOOL)
         elif emit and requested and GENERATE_IMAGE in requested:
             await emit({"type": "note", "text": "generate_image is not offered: "
-                        + ("image generation is not configured (IMAGE_OLLAMA_URL)" if not self.cfg.image_ollama_url
+                        + ("image generation is not configured (OLLAMA_IMAGE_URL)" if not self.cfg.image_ollama_url
                            else "write_file is not permitted for the MCP key")})
 
         # get_location: only if the client sent a location, and (with a tool list) only if listed
@@ -1135,7 +1135,7 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         if not cfg.api_key or not hmac.compare_digest(presented(request).encode(), cfg.api_key.encode()):
             return unauthorized()
         if not cfg.image_ollama_url:
-            return JSONResponse({"error": "IMAGE_OLLAMA_URL is not set", "code": "not_configured"}, status_code=400)
+            return JSONResponse({"error": "OLLAMA_IMAGE_URL is not set", "code": "not_configured"}, status_code=400)
         try:
             model = str((await request.json()).get("model", "")).strip()
         except ValueError:

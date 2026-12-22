@@ -54,7 +54,7 @@ further down is an ordinary folder. `sessions/` and each session folder are crea
 still found in the key root and the workspace root; code tools with `run_workspace` mount the session folder.
 
 A session belongs to the key that created it; other keys get "not found". It expires after 1–30 days (given when
-it is created; default the key's right `session_ttl_days`, else `SESSION_TTL_DAYS`, 7) and is then deleted with its folder and conversation (checked hourly). Errors of the
+it is created; default the key's right `session_ttl_days`, else `MCP_SESSION_TTL_DAYS`, 7) and is then deleted with its folder and conversation (checked hourly). Errors of the
 `X-MCP-Session` header: 403 `session_mode_not_allowed` (the key lacks `session`), 404 `session_not_found`
 (unknown, expired or another key's). A key with only `session` and no header: the file tools are refused.
 
@@ -68,7 +68,7 @@ Session API on the MCP port (same key headers as `/mcp`, JSON):
 | `GET /sessions/{id}` | Metadata plus `transcript` (list of turns) and `files: [{path, size, modified}]`, `truncated`; `?brief=1` = metadata only |
 | `PATCH /sessions/{id}` | `{ttl_days?, title?}` – `ttl_days` sets the expiry to now + 1–30 days |
 | `DELETE /sessions/{id}` | Deletes the session with its folder and conversation |
-| `POST /sessions/{id}/turns` | Appends a turn: `{prompt, answer?, error?, model?, duration_ms?, attachments?, tool_calls?, request_not_finished?, unfinished_reason?}` (unknown fields → 400; over `SESSION_TRANSCRIPT_MAX_BYTES` → 413) |
+| `POST /sessions/{id}/turns` | Appends a turn: `{prompt, answer?, error?, model?, duration_ms?, attachments?, tool_calls?, request_not_finished?, unfinished_reason?}` (unknown fields → 400; over `MCP_SESSION_TRANSCRIPT_MAX_BYTES` → 413) |
 
 Every call is logged (`event` `session`, the method and path in the `tool` column, the session in `session_id`;
 never prompts or answers). Tool calls in a session carry its id in the log as well.
@@ -88,25 +88,25 @@ The MCP port also answers `GET /models` (same key headers, no session involved):
 Runs a script (e.g. tests) with Node.js 24 or Python 3.12 in the `code-runner` container. Python has the standard
 library plus numpy, pandas, pyyaml, regex, python-dateutil and beautifulsoup4 (build arg `PY_PACKAGES` in
 `runner/Dockerfile`); nothing can be installed at run time. The tools are only offered when the runner is configured
-(`RUNNER_TOKEN`) **and** the key has the right `run_code` – "all tools" never includes them.
+(`MCP_RUNNER_TOKEN`) **and** the key has the right `run_code` – "all tools" never includes them.
 
 Every run gets its own sandbox (see [security.md](security.md)): new mount/PID/IPC/UTS namespaces, the user
-`RUN_UID`/`RUN_GID` without capabilities, only its own run directory, a fresh `/tmp` (`RUN_TMP_MB`); Node also runs
+`MCP_RUN_UID`/`MCP_RUN_GID` without capabilities, only its own run directory, a fresh `/tmp` (`MCP_RUN_TMP_MB`); Node also runs
 with its permission model (file access only to the run directory, `/tmp` and – if granted – `/workspace`; no child
-processes). Limits: timeout (default `RUN_TIMEOUT`, max `RUN_MAX_TIMEOUT`; the whole sandbox is killed),
-`RUN_MAX_MEMORY_MB` (Node heap), `RUN_PY_MAX_MEMORY_MB` (Python address space), the container's memory/CPU/process
+processes). Limits: timeout (default `MCP_RUN_TIMEOUT`, max `MCP_RUN_MAX_TIMEOUT`; the whole sandbox is killed),
+`MCP_RUN_MAX_MEMORY_MB` (Node heap), `MCP_RUN_PY_MAX_MEMORY_MB` (Python address space), the container's memory/CPU/process
 limits.
 
 **Default (no grants)**: the visible files under `root` are copied – through the `Resolver`, so excluded names,
 symlinks and paths outside the key root are left out – into a fresh run directory `data/runs/<run id>` (limits
-`RUN_MAX_FILES`, `RUN_MAX_BYTES`); the script runs on that copy (cwd = its directory) in an empty network namespace;
+`MCP_RUN_MAX_FILES`, `MCP_RUN_MAX_BYTES`); the script runs on that copy (cwd = its directory) in an empty network namespace;
 the copy is deleted afterwards, so the workspace is never changed.
 
 **Grants** (key rights, only with `run_code`; they apply to `run_js`, `run_python` and `run_skill_script`):
 
 | Right | Effect |
 |---|---|
-| `run_workspace` | The key root is mounted **live** at `/workspace` (env `MCP_WORKSPACE`): read-only, or read-write if the key's effective mode is `read_write`. Excluded names (`EXCLUDE_NAMES`, `extra_excludes`, `.claude`, `.skills`) are masked (empty). `run_js`/`run_python` then run the script directly in `/workspace` (no copy, `root` ignored); skill scripts still run from their copied skill folder and find the workspace at `/workspace` (`workspace_root` ignored). Writes of scripts are not in the access log (only the run is) and are not limited by `MAX_WRITE_BYTES`. |
+| `run_workspace` | The key root is mounted **live** at `/workspace` (env `MCP_WORKSPACE`): read-only, or read-write if the key's effective mode is `read_write`. Excluded names (`MCP_EXCLUDE_NAMES`, `extra_excludes`, `.claude`, `.skills`) are masked (empty). `run_js`/`run_python` then run the script directly in `/workspace` (no copy, `root` ignored); skill scripts still run from their copied skill folder and find the workspace at `/workspace` (`workspace_root` ignored). Writes of scripts are not in the access log (only the run is) and are not limited by `MCP_MAX_WRITE_BYTES`. |
 | `run_local_network` | Private addresses (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) – e.g. LAN services and the Docker host (`host.docker.internal`, Ollama). |
 | `run_internet` | Public addresses. |
 
@@ -129,17 +129,17 @@ then appear in `tools/list` as `<server>__<tool>` (e.g. `kanban__list_boards`), 
 `[MCP server '<name>']`. Tool names longer than 64 characters in total are not offered.
 
 - **Rights**: what is allowed on the other server is decided by that server and the credentials stored for it.
-  The key's `mode`, `tools`, `subdir`, limits and `SERVER_MODE` do not apply; use different server entries (with
+  The key's `mode`, `tools`, `subdir`, limits and `MCP_SERVER_MODE` do not apply; use different server entries (with
   different credentials) for different rights.
 - **Calls** run through `_call_tool` like all tools: grant check, validation against the other server's input
   schema, forwarded call (one stateless MCP session per call, the server's timeout), access log entry with the
   prefixed tool name and arguments. Results (text, images, …) are passed on unchanged; an error result of the other
   server is an error here too.
-- **Tool lists** are cached for `UPSTREAM_TOOLS_TTL` seconds. A server that cannot be reached does not break
+- **Tool lists** are cached for `MCP_UPSTREAM_TOOLS_TTL` seconds. A server that cannot be reached does not break
   `tools/list` (its tools are missing; the error is in the `list_tools` log entry); calling one of its tools reports
   the error. Disabling a server hides its tools immediately.
 - **Transport**: Streamable HTTP only (servers that only speak stdio or the old SSE transport cannot be added).
-  Private addresses are allowed (the admin defines the URL); `ALLOW_PRIVATE_URLS` does not apply.
+  Private addresses are allowed (the admin defines the URL); `MCP_ALLOW_PRIVATE_URLS` does not apply.
 - **Secrets**: header values are stored in the database (`/data`) and never shown again. A value `${VAR}` is read
   from the mcp-server's environment at call time instead (add the variable to the `mcp-server` service).
 
@@ -170,7 +170,7 @@ Example: [`examples/skills/csv-insights`](../examples/skills/csv-insights/SKILL.
 over 256 KB are skipped (warning). At most 200 skills. `allowed-tools` is applied by the proxy (see
 [proxy.md](proxy.md)); other MCP clients get it in `list_skills`/`load_skill`.
 
-Skills are **read-only**: `.claude` and `.skills` are always hidden from the file tools (whatever `EXCLUDE_NAMES`
+Skills are **read-only**: `.claude` and `.skills` are always hidden from the file tools (whatever `MCP_EXCLUDE_NAMES`
 says), so a model cannot read them with `read_file` or change them with `write_file`. Only the skill tools read
 them, through `Resolver.for_skills` (excludes such as `.env`/`.git` and the symlink rules still apply inside skill
 folders; symlinked containers and skill folders are ignored). The tools need the key right `skills`
@@ -179,7 +179,7 @@ folders; symlinked containers and skill folders are ignored). The tools need the
 | Tool | Args | Result |
 |---|---|---|
 | `list_skills` | – | `{skills: [{name, description, origin ("key"/"workspace"), allowed_tools?}], warnings?}` |
-| `load_skill` | `name` | metadata `{name, description, origin, allowed_tools?, files, truncated?}` + SKILL.md body (without frontmatter; cut at `MAX_READ_BYTES`) |
+| `load_skill` | `name` | metadata `{name, description, origin, allowed_tools?, files, truncated?}` + SKILL.md body (without frontmatter; cut at `MCP_MAX_READ_BYTES`) |
 | `read_skill_file` | `name`, `path` (relative to the skill folder), `encoding`, `offset`, `max_bytes` | like `read_file`, plus `skill` |
 | `run_skill_script` | `name`, `path` (.js/.cjs/.mjs or .py in the skill), `args`, `workspace_root`, `timeout` | like `run_js`, plus `skill`, `workspace_root?` / `workspace?` |
 

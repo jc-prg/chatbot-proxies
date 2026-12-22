@@ -108,7 +108,7 @@ def main() -> None:
         log.error("configuration error: %s", e)
         sys.exit(1)
     if len(settings.admin_token) < 16:
-        log.error("ADMIN_TOKEN must be set (at least 16 characters)")
+        log.error("ADMIN_TOKEN (MCP_ADMIN_TOKEN in .env) must be set (at least 16 characters)")
         sys.exit(1)
     if not settings.workspace.is_dir():
         log.error("workspace %s does not exist or is not a directory", settings.workspace)

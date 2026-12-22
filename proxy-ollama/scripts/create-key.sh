@@ -2,6 +2,6 @@
 # Creates an access key from the command line (the server container must be running).
 # Usage: scripts/create-key.sh <name> [read_only|read_write] [subdir]
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."     # the repo root: .env and the docker-compose-*.yml files
 docker compose exec -T mcp-server python -m app.cli create-key --name "${1:?name}" --mode "${2:-read_only}" \
   --subdir "${3:-}"

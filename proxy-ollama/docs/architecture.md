@@ -7,7 +7,7 @@
                        ▼
               MCP client (Streamable HTTP, X-API-Key)
                        │
- other MCP clients ───▶ mcp-server (:8765/mcp) ──▶ /workspace (bind mount of WORKSPACE_DIR)
+ other MCP clients ───▶ mcp-server (:8765/mcp) ──▶ /workspace (bind mount of MCP_WORKSPACE_DIR)
                        │                       ├─▶ internet (fetch / download)
                        │                       ├─▶ other MCP servers (admin-defined, Streamable HTTP)
                        │                       └─▶ code-runner (:8790, internal network) ── one sandbox per run:
@@ -15,8 +15,8 @@
  browser ─────────────▶ mcp-server admin (:8766) ──▶ SQLite /data/mcp.sqlite3 (keys, access log)
 ```
 
-Three containers (`docker-compose.yml`; or split over two hosts with `docker-compose.mcp.yml` = `mcp-server` +
-`code-runner` and `docker-compose.proxy.yml` = `proxy`, see [configuration.md](configuration.md#proxy-on-another-host)):
+Three containers (`docker-compose-proxy-ollama.yml`; or split over two hosts with `docker-compose-proxy-ollama-mcp.yml` = `mcp-server` +
+`code-runner` and `docker-compose-proxy-ollama-proxy.yml` = `proxy`, see [configuration.md](configuration.md#proxy-on-another-host)):
 
 | Service | Code | Ports (host) | Purpose |
 |---|---|---|---|
@@ -59,7 +59,7 @@ effect immediately.
 | `main.py` | Starlette app, request parsing, `Runner` with the tool loop, skill index and `allowed-tools`, system prompt layering |
 | `ollama.py` | Async Ollama client, model listing/probing, `build_information` |
 | `mcp_bridge.py` | MCP client session per request, MCP → Ollama tool schema, tool execution |
-| `jsonfix.py` | JSON extraction/repair of model output (ported from `../proxy`) |
+| `jsonfix.py` | JSON extraction/repair of model output (ported from `proxy-claude/http_proxy.py`) |
 | `test_session.py` | Checks test session tokens of the admin frontend (replace the proxy key, pin the MCP key) |
 | `sessions.py` | File mode "session": `/run` fields, client of the MCP server's session API (create/check a session, append the turn to its transcript, archive endpoints) and of the key's models right (`GET /models`, enforced before a model call) |
 | `files.py` | Test client file transfer via the MCP tools: `/file` (chunked `read_file`), `/upload` (`write_file` to `uploads/`), `attachments`, images for vision models (`read_image`) |

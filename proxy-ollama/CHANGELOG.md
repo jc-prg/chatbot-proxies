@@ -1,0 +1,13 @@
+# Changelog – proxy-ollama
+
+(Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
+
+## Unreleased
+
+- Part of the combined repo (formerly mcp.sicher): compose files `docker-compose-proxy-ollama*.yml` and `.env` in the
+  repo root, `COMPOSE_FILE` in `.env` chooses the stack of a host.
+- `.env` names prefixed: `MCP_…` for MCP server and code runner (`MCP_ADMIN_TOKEN`, `MCP_RUNNER_TOKEN`, …),
+  `OLLAMA_…` for the proxy (`OLLAMA_PROXY_API_KEY`, `OLLAMA_IMAGE_URL`, …); the containers keep their variable names.
+  `scripts/init-env.sh --from <old .env>` takes over an mcp.sicher `.env`.
+- Data and workspace default to `proxy-ollama/data` and `proxy-ollama/workspace` (`MCP_DATA_DIR`, `MCP_WORKSPACE_DIR`).
+- Image model switch in the admin overview, imagegen autostart, proxy slot status (last mcp.sicher commit).

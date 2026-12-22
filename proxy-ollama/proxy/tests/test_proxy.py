@@ -802,7 +802,7 @@ def test_generate_image_offered_only_when_configured_and_writable(cfg, ollama, b
     client.post("/run", json={"prompt": "x", "tools": True}, headers=H)
     assert "generate_image" not in [t["function"]["name"] for t in ollama.requests[-1]["tools"]]
     r = client.post("/run", json={"prompt": "x", "tools": ["list_dir", "generate_image"], "stream": True}, headers=H)
-    assert any(e["type"] == "note" and "IMAGE_OLLAMA_URL" in e.get("text", "")
+    assert any(e["type"] == "note" and "OLLAMA_IMAGE_URL" in e.get("text", "")
                for e in map(json.loads, r.text.splitlines()))
     cfg.image_ollama_url = ollama.url          # configured, but the key cannot write
     client = TestClient(build_app(cfg, bridge=bridge))

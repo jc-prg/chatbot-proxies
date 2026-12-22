@@ -1191,7 +1191,7 @@ async function loadOverview() {
       chat ? (chat.ok ? `${chat.models.length} models · ${chat.models.filter((x) => x.loaded).length} loaded`
         + (chat.default_model_installed ? "" : " · default model missing") : chat.message) : "proxy not reachable"),
     tile("Ollama (images)", imgOk, !p.ok ? "unknown" : imgOff ? "not configured" : img.ok ? `Ollama ${img.version}` : "not running",
-      !p.ok ? "proxy not reachable" : imgOff ? "IMAGE_OLLAMA_URL is empty" : img.ok
+      !p.ok ? "proxy not reachable" : imgOff ? "OLLAMA_IMAGE_URL is empty" : img.ok
         ? (img.model_installed ? `${img.model} ready` : `model ${img.model} missing`) + ` · ${autoText}` : `generate_image fails until it runs · ${autoText}`));
 
   const chatBox = $("ov-chat"), imgBox = $("ov-image");
@@ -1207,7 +1207,7 @@ async function loadOverview() {
   if (p.ok) {
     if (imgOff) {
       imgBox.replaceChildren(el("div", { class: "toolbar" }, el("h3", {}, "Ollama – image generation"), stateBadge(null, "not configured")),
-        el("p", { class: "muted" }, "Set IMAGE_OLLAMA_URL in .env to offer the tool generate_image (see docs/image-generation.md)."));
+        el("p", { class: "muted" }, "Set OLLAMA_IMAGE_URL in .env to offer the tool generate_image (see proxy-ollama/docs/image-generation.md)."));
     } else {
       ollamaCard(imgBox, "Ollama – image generation", img, [["Image model", img.ok ? imageModelPicker(img) : img.model],
         ["Autostart", auto === true ? "on – starts at every login (scripts/ollama-imagegen.sh autostart off)"
