@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.1 — 2026-12-22
+
+- „Gespräch als Markdown speichern“ is now always in the burger menu (no longer a header icon of the floating window); still only shown with a conversation
+- Settings form: the export link is gone (option `exportHref` removed — hosts may drop it); the CV-App now uses the shared form too
+
 ## v0.3.0 — 2026-12-22
 
 - Settings › Ollama proxy: **Thinking mode** and **Live view** (steps / thinking only / off) are saved settings of the service and apply to all browsers; the thinking entry is gone from the model menu, the live-view chip in the chat only shows the mode (`PUT /api/chat/think` removed, config `ollama.think` / `ollama.live`)
