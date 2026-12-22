@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.2 — 2026-12-22
+
+- Settings › Claude proxy and › Ollama proxy: each group shows the MCP servers its model gets (with tool count) and the
+  name of the connected access key — never the key itself (new `GET /api/chat/mcp-info`). Claude: the app's server,
+  key name from Kanban's `GET /api/auth/key-info` (profile `mcp.key_info`); Ollama: the proxy's MCP server plus the
+  other MCP servers the key may use (key name needs proxy-ollama v0.1.4)
+
 ## v0.3.1 — 2026-12-22
 
 - „Gespräch als Markdown speichern“ is now always in the burger menu (no longer a header icon of the floating window); still only shown with a conversation

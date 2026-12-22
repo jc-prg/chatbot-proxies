@@ -2,6 +2,12 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
+## v0.1.4 — 2026-12-22
+
+- `GET /sessions/info` of the MCP server also returns the key's name (`key_name`), its own MCP name (`server`) and the
+  other MCP servers the key may use (`mcp_servers`: name + description, no URLs or headers); the proxy's
+  `GET /mcp/tools` passes them on (shown in the chat bot's settings)
+
 ## v0.1.3 — 2026-12-22
 
 - New MCP tool `create_skill`: the model can create skills (SKILL.md from name, description and instructions, plus
