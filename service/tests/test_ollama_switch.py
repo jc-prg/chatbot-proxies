@@ -128,3 +128,18 @@ def test_heartbeat_sent_when_message_goes_to_ollama(svc, monkeypatch):
             time.sleep(0.05)
     assert len(beats()) == 1
     svc.active_model = "sonnet"
+
+
+def test_history_countdown_without_message(svc, monkeypatch):
+    """Nach Reload / Neustart ohne neue Nachricht: der Verlauf liefert den Countdown (auch bei unchanged)."""
+    soon = time.time() + 120
+    monkeypatch.setattr(svc, "_switch_client", lambda u, t: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"state": "on", "shutdownAt": soon})),
+        timeout=t, headers={"X-API-Key": KEY}))
+    svc.active_model = "ollama:qwen"
+    c = TestClient(svc.app)
+    d = c.get("/api/chat/history").json()
+    assert 100_000 < d["power_ms"] <= 120_000
+    u = c.get(f"/api/chat/history?rev={d['rev']}").json()
+    assert u["unchanged"] and 100_000 < u["power_ms"] <= 120_000
+    svc.active_model = "sonnet"

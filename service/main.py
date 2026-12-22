@@ -2142,8 +2142,10 @@ async def get_history(rev: Optional[int] = None, x_api_key: Optional[str] = Head
     """Gemeinsamer Chatverlauf. Mit ?rev=N nur {rev, unchanged} solange sich nichts geändert hat."""
     _check_auth(x_api_key)
     _cleanup()
+    if _backend_of(active_model) == "ollama" and ollama_switch.configured():
+        await _power_state()   # Zustand höchstens alle 5 s lesen: Countdown auch nach Neustart / Reload ohne neue Nachricht
     if rev is not None and rev == chat_state["rev"]:
-        return {"rev": rev, "unchanged": True}
+        return {"rev": rev, "unchanged": True, "power_ms": _power_remaining_ms()}
     return _chat_out()
 
 

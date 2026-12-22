@@ -2284,6 +2284,7 @@
           if (!res.ok) return;
           const d = await res.json();
           if (!d.unchanged) applyState(d, rev == null);
+          else if ('power_ms' in d) powerEnd = d.power_ms != null ? Date.now() + d.power_ms : 0;   // Keepalive wurde verlängert
         } catch (_) { /* Dienst nicht erreichbar: beim nächsten Mal */ }
       })().finally(() => { syncing = null; scheduleSync(); });
       return syncing;
