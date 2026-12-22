@@ -2,6 +2,18 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.0 — 2026-12-22
+
+- Settings › Ollama proxy: **Thinking mode** and **Live view** (steps / thinking only / off) are saved settings of the service and apply to all browsers; the thinking entry is gone from the model menu, the live-view chip in the chat only shows the mode (`PUT /api/chat/think` removed, config `ollama.think` / `ollama.live`)
+- **Delete current session** (trash icon, only with a conversation): clears the chat for everyone; with Ollama it also deletes the session's folder in the archive (`DELETE /api/chat/session`)
+- Header: New (+) and Delete stay in the header from a panel width of 455 / 500 px, narrower they move into the burger menu (host option `headerIconMin`)
+- File upload by drag & drop onto the whole input row (highlighted while a file is over it), not only the text field
+- Input field at least two rows high; input row with less padding at the bottom (6 px, phones 25 px); field, 📎 and Send end flush at the bottom
+- Long links wrap between words; bare URLs after `/ ? # = &` instead of in the middle of a word
+- Page-state detection also sees dialogs added later; settings-form hint names the compose folder
+- Skills description: "Offer skills available on the Ollama proxy host"
+- Font-size icon (two A) spans the full icon height like the dock icon
+
 ## v0.2.9 — 2026-12-22
 
 - Settings form of the service config in the chatbot: `widget/chat-settings.js` (`/api/chat/settings.js`, `window.cvChatSettings.mount`) with the Claude and Ollama groups, test per group, system prompt; the host app only passes its classes and texts (Kanban uses it)
