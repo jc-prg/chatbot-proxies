@@ -1130,6 +1130,34 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                 e["allowed"] = e["id"] in allowed
         return JSONResponse(info)
 
+    async def set_image_model(request: Request) -> Response:
+        """Choose the image model among those installed on the image Ollama (the admin frontend; proxy key only)."""
+        if not cfg.api_key or not hmac.compare_digest(presented(request).encode(), cfg.api_key.encode()):
+            return unauthorized()
+        if not cfg.image_ollama_url:
+            return JSONResponse({"error": "IMAGE_OLLAMA_URL is not set", "code": "not_configured"}, status_code=400)
+        try:
+            model = str((await request.json()).get("model", "")).strip()
+        except ValueError:
+            model = ""
+        if not model or len(model) > 200:
+            return JSONResponse({"error": "model is required", "code": "invalid_model"}, status_code=400)
+        try:
+            tags = await ollama.request("/api/tags", timeout=10, base=cfg.image_ollama_url)
+        except ProxyError as e:
+            return err(e)
+        if model not in [m.get("name") for m in tags.get("models") or []]:
+            return JSONResponse({"error": f"model {model} is not installed on the image Ollama", "code": "model_not_found"},
+                                status_code=404)
+        cfg.image_model = model
+        try:
+            cfg.image_model_file.parent.mkdir(parents=True, exist_ok=True)
+            cfg.image_model_file.write_text(model + "\n")
+            persisted = True
+        except OSError:
+            persisted = False   # no writable /data: the choice lasts until the proxy restarts
+        return JSONResponse({"model": model, "persisted": persisted})
+
     async def models_check(request: Request) -> Response:
         if not authorized(request):
             return unauthorized()
@@ -1255,6 +1283,7 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
         routes=[Route("/run", run, methods=["POST"]), Route("/system-prompt", system_prompt, methods=["POST"]),
                 Route("/health", health), Route("/status", status),
                 Route("/models", models),
+                Route("/image-model", set_image_model, methods=["PUT"]),
                 Route("/models/check", models_check), Route("/mcp/tools", mcp_tools), Route("/file", get_file),
                 Route("/upload", upload, methods=["POST"]),
                 Route("/sessions", session_api, methods=["GET", "POST"]),

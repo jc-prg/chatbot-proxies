@@ -32,4 +32,4 @@ ensure_secret ADMIN_TOKEN 24 "admin frontend login"
 ensure_secret PROXY_API_KEY 24 "key callers of the proxy send as X-API-Key"
 ensure_secret RUNNER_TOKEN 24 "shared secret between mcp-server and code-runner"
 ensure_secret TEST_SESSION_SECRET 32 "signs the test sessions of the admin frontend"
-mkdir -p data/runs workspace
+mkdir -p data/runs data/proxy workspace

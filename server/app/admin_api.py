@@ -31,6 +31,7 @@ from .keys import (KeyContext, RightsError, default_rights, display_prefix, gene
 from .paths import ALWAYS_EXCLUDED, Resolver, ToolError, is_excluded, is_reserved_top, split_rel
 
 log = logging.getLogger("mcp.admin")
+STARTED_AT = time.time()   # process start, shown with the uptime on the overview
 # folder names the admin may create: no leading dot (hidden), no separators or control/special characters
 DIR_NAME_RE = re.compile(r'^[^\x00-\x1f/\\:*?"<>|.][^\x00-\x1f/\\:*?"<>|]{0,99}$')
 MAX_NEW_DIR_DEPTH = 2   # new folders only on the first level of the workspace and one level below
@@ -164,6 +165,37 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         except ValueError:
             return {"configured": True, "ok": False, "url": settings.proxy_url, "message": "invalid response"}
 
+    async def set_image_model(request: Request) -> Response:
+        """Choose the image model: the proxy checks that the image Ollama has it and remembers it."""
+        data = await body(request)
+        model = str(data.get("model") or "").strip()
+        if not model:
+            raise ApiError(400, "model is required")
+        if not settings.proxy_url or not settings.proxy_api_key:
+            raise ApiError(400, "the proxy is not configured (PROXY_URL / PROXY_API_KEY)")
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                resp = await client.put(f"{settings.proxy_url}/image-model", json={"model": model},
+                                        headers={"X-API-Key": settings.proxy_api_key})
+        except httpx.HTTPError as e:
+            raise ApiError(502, f"the proxy is not reachable ({type(e).__name__})")
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = {}
+        if resp.status_code != 200:
+            raise ApiError(resp.status_code if resp.status_code in (400, 404) else 502,
+                           payload.get("error") or f"the proxy answered HTTP {resp.status_code}")
+        return JSONResponse(payload)
+
+    def imagegen_autostart() -> Optional[bool]:
+        """Whether the image Ollama starts at login on the host: scripts/ollama-imagegen.sh autostart on|off leaves
+        its state in <data dir>/imagegen-autostart (a container cannot ask launchd). None = never set."""
+        try:
+            return (settings.db_path.parent / "imagegen-autostart").read_text().strip() == "on"
+        except OSError:
+            return None
+
     async def overview(request: Request) -> Response:
         """Start page of the admin frontend: this server, the code runner, the proxy and its Ollama servers."""
         now = time.time()
@@ -188,7 +220,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                 "sessions": {**db.session_stats(now), "ttl_days": settings.session_ttl_days},
                 "logs": {**db.log_stats(now - 86400), "retention_days": settings.log_retention_days},
             },
-            "mcp": {"version": __version__, "workspace": str(settings.workspace), "server_mode": settings.server_mode,
+            "mcp": {"version": __version__, "started_at": STARTED_AT, "workspace": str(settings.workspace), "server_mode": settings.server_mode,
                     "keys": len(keys), "keys_active": sum(1 for k in keys if k["enabled"]
                                                           and not (k.get("expires_at") and k["expires_at"] < now)),
                     "calls_24h": sum(k.get("calls_24h") or 0 for k in keys),
@@ -197,6 +229,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                     "test_sessions": bool(settings.test_session_secret)},
             "runner": runner,
             "proxy": proxy,
+            "image_autostart": imagegen_autostart(),
         })
 
     async def get_config(request: Request) -> Response:
@@ -552,6 +585,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/health", health),
         Route("/api/config", api(get_config)),
         Route("/api/overview", api(overview)),
+        Route("/api/image-model", api(set_image_model), methods=["PUT"]),
         Route("/api/keys", api(list_keys), methods=["GET"]),
         Route("/api/keys", api(create_key), methods=["POST"]),
         Route("/api/keys/{id:int}", api(get_key), methods=["GET"]),

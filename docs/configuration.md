@@ -87,7 +87,7 @@ Inside the container: `WORKSPACE_PATH=/workspace`, `DB_PATH=/data/mcp.sqlite3` (
 | `PROXY_IMAGE_MAX_BYTES` | 10000000 | Max size of one image sent to a vision model (image attachment or `view_image`) |
 | `PROXY_MAX_IMAGES` | 4 | Max images per `/run` request (attachments + `view_image` calls); 0 turns `view_image` off |
 | `IMAGE_OLLAMA_URL` | – (off) | Second Ollama with an image model; turns on the tool `generate_image` ([image-generation.md](image-generation.md)) |
-| `IMAGE_MODEL` | `x/z-image-turbo` | Image model on that server |
+| `IMAGE_MODEL` | `x/z-image-turbo` | Image model on that server (the choice in the admin frontend's Overview overrides it; kept in `data/proxy/image_model`) |
 | `IMAGE_TIMEOUT` | 300 | Seconds for one generated image |
 
 The guard and tool prompts are `proxy/guard_prompt.md` and `proxy/tools_prompt.md` (baked into the image; mount your

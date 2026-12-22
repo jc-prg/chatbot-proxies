@@ -48,7 +48,7 @@ All endpoints need `Authorization: Bearer <ADMIN_TOKEN>`.
 
 | Method & path | Purpose |
 |---|---|
-| `GET /api/overview` | Start page: `areas` (summaries of keys, MCP servers, sessions, logs of the last 24 h), `mcp`, `runner`, `proxy` (status of the services) |
+| `GET /api/overview` | Start page: `areas` (summaries of keys, MCP servers, sessions, logs of the last 24 h), `mcp` (version, start time `started_at`, counts), `runner`, `proxy` (status of the services) |
 | `GET /api/config` | Effective server config, tool catalog, default rights |
 | `GET /api/keys` | Keys incl. `calls_24h`, `failures_24h`, `last_used_at` |
 | `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?}` → `{key, secret}` |

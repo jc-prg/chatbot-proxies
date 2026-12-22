@@ -61,12 +61,13 @@ class Config:
     image_ollama_url: str = ""            # a second Ollama with an image model: enables generate_image
     image_model: str = "x/z-image-turbo"
     image_timeout: int = 300              # seconds for one generated image
+    image_model_file: Path = Path("/data/image_model")   # the image model chosen in the admin frontend (overrides IMAGE_MODEL)
     prompt_timezone: str = "UTC"          # time zone of the current date in the system prompt
 
     @classmethod
     def from_env(cls) -> "Config":
         client = os.environ.get("CLIENT_FILE")
-        return cls(
+        cfg = cls(
             port=_int("PROXY_PORT", 8098),
             api_key=os.environ.get("PROXY_API_KEY", "").strip(),
             ollama_url=os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/"),
@@ -102,7 +103,15 @@ class Config:
             prompt_timezone=os.environ.get("PROMPT_TIMEZONE", "").strip() or "UTC",
             image_model=os.environ.get("IMAGE_MODEL", "").strip() or "x/z-image-turbo",
             image_timeout=max(10, _int("IMAGE_TIMEOUT", 300)),
+            image_model_file=Path(os.environ.get("IMAGE_MODEL_FILE", "").strip() or "/data/image_model"),
         )
+        try:
+            chosen = cfg.image_model_file.read_text().strip()
+        except OSError:
+            chosen = ""
+        if chosen:
+            cfg.image_model = chosen
+        return cfg
 
     def default_timeout(self) -> int:
         return max(TIMEOUT_LIMIT[0], min(TIMEOUT_LIMIT[1], self.timeout))

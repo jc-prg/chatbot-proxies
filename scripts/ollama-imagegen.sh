@@ -9,11 +9,13 @@
 #                       (APFS clones: no extra disk space; only this model becomes visible to the second server)
 #   pull [model]        download a model with the second server instead
 #   start | stop | restart | status | logs
+#   autostart on|off    start the second server at every login (launchd agent, like the main Ollama's service)
 #   test [prompt]       generate a test image into ~/ollama-imagegen/test-output
 #
 # Settings (environment): IMAGEGEN_PORT (11435), IMAGEGEN_DIR (~/ollama-imagegen),
 # IMAGEGEN_MODELS (~/.ollama/models-imagegen), MAIN_MODELS (~/.ollama/models)
 set -euo pipefail
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 DEFAULT_VERSION=0.32.5
 DEFAULT_MODEL=x/z-image-turbo
@@ -25,6 +27,11 @@ LOG="$HOME/Library/Logs/ollama-imagegen.log"
 PIDFILE="$BASE/ollama.pid"
 BIN="$BASE/current/ollama"
 URL="http://127.0.0.1:$PORT"
+LABEL=de.local.ollama-imagegen
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+# the login session ("gui"); from a background shell (ssh, some terminals) only the "user" domain exists
+DOMAIN="gui/$(id -u)"
+launchctl print "$DOMAIN" >/dev/null 2>&1 || DOMAIN="user/$(id -u)"
 
 die() { echo "error: $*" >&2; exit 1; }
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || die "only for macOS on Apple Silicon"
@@ -83,9 +90,68 @@ print("\n".join([m["config"]["digest"]] + [l["digest"] for l in m["layers"]]))' 
 
 cmd_pull() { [[ -x "$BIN" ]] || die "run '$0 install' first"; running_pid >/dev/null || die "start the server first"; ollama2 pull "${1:-$DEFAULT_MODEL}"; }
 
+# the admin overview shows this (the MCP server's container cannot ask launchd)
+STATE_FILE="$(dirname "$SELF")/../data/imagegen-autostart"
+record_autostart() { { mkdir -p "$(dirname "$STATE_FILE")" && echo "$1" >"$STATE_FILE"; } 2>/dev/null || true; }
+
+agent_loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
+
+# foreground server, used by the launchd agent (records its pid like `start` does)
+cmd_serve_fg() {
+  [[ -x "$BIN" ]] || die "run '$0 install' first"
+  mkdir -p "$MODELS" "$(dirname "$LOG")"
+  echo $$ >"$PIDFILE"
+  OLLAMA_HOST="127.0.0.1:$PORT" OLLAMA_MODELS="$MODELS" exec "$BIN" serve >>"$LOG" 2>&1
+}
+
+cmd_autostart() {
+  case "${1:-}" in
+    on)
+      [[ -x "$BIN" ]] || die "run '$0 install' first"
+      cmd_stop
+      mkdir -p "$(dirname "$PLIST")"
+      cat >"$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$SELF</string><string>serve-fg</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>IMAGEGEN_PORT</key><string>$PORT</string>
+    <key>IMAGEGEN_DIR</key><string>$BASE</string>
+    <key>IMAGEGEN_MODELS</key><string>$MODELS</string>
+    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict></plist>
+PLISTEOF
+      # bootstrap fails with "5: Input/output error" if the label is already loaded: unload it first; the legacy
+      # load is the fallback
+      launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+      sleep 1
+      launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST" 2>/dev/null || true
+      # judge by the result, not by the exit codes (bootstrap also fails when the label is already loaded)
+      agent_loaded || die "launchd did not load the agent; it is installed in $PLIST and loads at the next login"
+      record_autostart on
+      echo "Autostart on: $PLIST (starts at login, restarted if it dies). 'start' / 'stop' now control the agent." ;;
+    off)
+      agent_loaded && launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+      rm -f "$PLIST" "$PIDFILE"
+      record_autostart off
+      echo "Autostart off (server stopped; 'start' runs it manually)." ;;
+    *) die "usage: $0 autostart on|off" ;;
+  esac
+}
+
 cmd_start() {
   [[ -x "$BIN" ]] || die "run '$0 install' first"
+  if [[ -f "$PLIST" ]] && ! agent_loaded; then launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST" || true; fi
   if pid=$(running_pid); then echo "Already running (pid $pid) on $URL."; return; fi
+  if agent_loaded; then
+    for _ in $(seq 1 30); do curl -fs "$URL/api/version" >/dev/null 2>&1 && { echo "Started by launchd on $URL."; return; }; sleep 0.5; done
+    die "the server did not answer within 15 s – see $LOG"
+  fi
   if curl -fs "$URL/api/version" >/dev/null 2>&1; then die "port $PORT is used by another program"; fi
   mkdir -p "$MODELS" "$(dirname "$LOG")"
   OLLAMA_HOST="127.0.0.1:$PORT" OLLAMA_MODELS="$MODELS" nohup "$BIN" serve >>"$LOG" 2>&1 &
@@ -102,6 +168,7 @@ cmd_start() {
 
 cmd_stop() {
   local pid
+  if agent_loaded; then launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true; fi   # else KeepAlive restarts it
   if ! pid=$(running_pid); then echo "Not running."; rm -f "$PIDFILE"; return; fi
   kill "$pid"
   for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -134,11 +201,13 @@ case "${1:-}" in
   install) cmd_install "${2:-}" ;;
   link-model) cmd_link_model "${2:-}" ;;
   pull) cmd_pull "${2:-}" ;;
+  autostart) cmd_autostart "${2:-}" ;;
+  serve-fg) cmd_serve_fg ;;
   start) cmd_start ;;
   stop) cmd_stop ;;
   restart) cmd_stop; cmd_start ;;
   status) cmd_status ;;
   logs) tail -n 50 "$LOG" ;;
   test) cmd_test "${2:-}" ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -114,7 +114,7 @@ the model; with `tools` the MCP server is asked for the key's skills. Same valid
 `models` (name, size, family, parameter size, quantization, capabilities, `loaded` with `size_vram`/`expires_at`)
 or `error`/`message`; plus `default_model_installed` / `model_installed` and `proxy` (default model, busy, MCP URL).
 
-Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
+`PUT /image-model` (proxy key only; `{"model"}` – must be installed on the image Ollama; used by the admin frontend, answer `{"model", "persisted"}`) switches the image model. Other endpoints as in `../proxy`: `GET /health` (with key: config incl. `default_timeout`, `timeout_range`, `file_max_bytes`, `upload_max_bytes`, `image_max_bytes`, `max_images` and `skills_prompt` (file present); `?deep=1` also checks Ollama **and** the MCP
 connection), `GET /models` (now with `tools: true/false` = model supports tool calling and `vision: true/false` = model reads images; with a MCP key known – test session, `X-MCP-Key` or `MCP_ACCESS_KEY` – each model also carries `allowed: true/false` = the model may run with that key, from `ALLOWED_MODELS` and the key's `models` right, see "Model rights"; the marking is best effort: without a reachable MCP server it stays out), `GET /models/check?model=`,
 `GET /` test client (`proxy/static/client.html`): "Live view" (in Tools & limits) is "Steps" (default), "Thinking
 only" or "Off" (no `stream`). "Thinking only" streams like "Steps" but shows only the thinking sections (and the

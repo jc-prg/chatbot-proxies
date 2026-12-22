@@ -837,6 +837,19 @@ def test_status_reports_both_ollama_servers(cfg, ollama, bridge):
     assert d["image_ollama"]["error"] == "ollama_unreachable"
 
 
+def test_image_model_can_be_switched(cfg, ollama, bridge, tmp_path):
+    cfg.image_model_file = tmp_path / "proxy" / "image_model"
+    client = TestClient(build_app(cfg, bridge=bridge))
+    assert client.put("/image-model", json={"model": "m1"}).status_code == 401
+    assert client.put("/image-model", json={"model": "m1"}, headers=H).status_code == 400    # no image Ollama
+    cfg.image_ollama_url = ollama.url
+    r = client.put("/image-model", json={"model": "nope"}, headers=H)
+    assert (r.status_code, r.json()["code"]) == (404, "model_not_found") and cfg.image_model != "nope"
+    r = client.put("/image-model", json={"model": "m1"}, headers=H)
+    assert r.json() == {"model": "m1", "persisted": True} and cfg.image_model == "m1"
+    assert cfg.image_model_file.read_text().strip() == "m1"
+
+
 def test_models_report_vision(client, vision):
     m = client.get("/models", headers=H).json()["models"][0]
     assert m["vision"] is True and m["tools"] is True

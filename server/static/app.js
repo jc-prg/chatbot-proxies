@@ -18,6 +18,10 @@ function el(tag, attrs = {}, ...children) {
 }
 
 const fmtTime = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : "–");
+const fmtUptime = (sec) => {
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : "< 1 min";
+};
 const lines = (s) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
 const numOrNull = (v) => (v === "" ? null : Number(v));
 
@@ -1141,6 +1145,27 @@ function ollamaCard(box, title, o, extra) {
   if (!o.ok) box.append(el("p", { class: "error" }, o.message || "not reachable"));
 }
 
+// switch the image model among those installed on the image Ollama (the proxy remembers the choice)
+function imageModelPicker(img) {
+  const current = img.model.includes(":") ? img.model : img.model + ":latest";
+  const names = img.models.map((m) => m.name);
+  if (!names.includes(current)) names.unshift(current);   // configured but not installed
+  const sel = el("select", {}, ...names.map((n) => el("option", { value: n }, n + (img.models.some((m) => m.name === n) ? "" : " (not installed)"))));
+  sel.value = current;
+  const only = names.length < 2;
+  const note = el("span", { class: "muted small" }, only ? ["Only one model is installed – add another with ", el("code", {}, "scripts/ollama-imagegen.sh link-model <name>:<tag>")] : "");
+  const btn = el("button", { disabled: only }, "Use this model");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true; note.textContent = "Saving …";
+    try {
+      const r = await api("PUT", "/api/image-model", { model: sel.value });
+      note.textContent = r.persisted ? "Saved." : "In use until the proxy restarts (no writable /data).";
+      loadOverview();
+    } catch (e) { note.textContent = e.message; btn.disabled = false; }
+  });
+  return el("div", { class: "picker" }, sel, btn, note);
+}
+
 async function loadOverview() {
   $("ov-time").textContent = "Checking …";
   let d;
@@ -1150,22 +1175,24 @@ async function loadOverview() {
   if (d.areas) renderAreas(d.areas);
   const chat = p.ok ? p.ollama : null, img = p.ok ? p.image_ollama : null;
   const imgOff = !img || img.configured === false;
+  const auto = d.image_autostart;   // true / false / null (never set)
+  const autoText = auto === true ? "starts at login" : auto === false ? "no autostart" : "autostart unknown";
   const imgOk = img && !imgOff ? img.ok && img.model_installed : null;
 
   $("ov-tiles").replaceChildren(
-    tile("MCP server", true, `v${m.version} · ${m.keys_active} of ${m.keys} keys active`,
-      `${m.calls_24h} calls / ${m.failures_24h} failed in 24 h`),
+    tile("MCP server", true, `v${m.version}`,
+      m.started_at ? `started ${new Date(m.started_at * 1000).toLocaleString([], { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })} · running ${fmtUptime(Date.now() / 1000 - m.started_at)}` : null),
     tile("Code runner", r.configured ? r.ok : null, !r.configured ? "not configured" : r.ok ? "running" : "not reachable",
       r.ok ? `${r.running} runs active · network ${r.network ? "on" : "off"}` : r.message),
     tile("Proxy", p.configured ? p.ok : null, !p.configured ? "not configured" : p.ok ? (p.proxy.busy ? "busy" : "idle") : "not reachable",
-      p.ok ? `${p.proxy.version ? "v" + p.proxy.version + " · " : ""}default model ${p.proxy.default_model}` : p.message || p.url),
+      p.ok ? `${p.proxy.version ? "v" + p.proxy.version + " · " : ""}default model ${p.proxy.default_model} · max ${p.proxy.max_concurrent} parallel` : p.message || p.url),
     tile("Ollama (chat)", chat ? chat.ok && chat.default_model_installed : null,
       chat ? (chat.ok ? `Ollama ${chat.version}` : "not reachable") : "unknown",
       chat ? (chat.ok ? `${chat.models.length} models · ${chat.models.filter((x) => x.loaded).length} loaded`
         + (chat.default_model_installed ? "" : " · default model missing") : chat.message) : "proxy not reachable"),
     tile("Ollama (images)", imgOk, !p.ok ? "unknown" : imgOff ? "not configured" : img.ok ? `Ollama ${img.version}` : "not running",
       !p.ok ? "proxy not reachable" : imgOff ? "IMAGE_OLLAMA_URL is empty" : img.ok
-        ? (img.model_installed ? `${img.model} ready` : `model ${img.model} missing`) : "generate_image fails until it runs"));
+        ? (img.model_installed ? `${img.model} ready` : `model ${img.model} missing`) + ` · ${autoText}` : `generate_image fails until it runs · ${autoText}`));
 
   const chatBox = $("ov-chat"), imgBox = $("ov-image");
   chatBox.hidden = !chat; imgBox.hidden = !p.ok;
@@ -1182,7 +1209,9 @@ async function loadOverview() {
       imgBox.replaceChildren(el("div", { class: "toolbar" }, el("h3", {}, "Ollama – image generation"), stateBadge(null, "not configured")),
         el("p", { class: "muted" }, "Set IMAGE_OLLAMA_URL in .env to offer the tool generate_image (see docs/image-generation.md)."));
     } else {
-      ollamaCard(imgBox, "Ollama – image generation", img, [["Image model", img.model + (img.ok && !img.model_installed ? " (not installed)" : "")]]);
+      ollamaCard(imgBox, "Ollama – image generation", img, [["Image model", img.ok ? imageModelPicker(img) : img.model],
+        ["Autostart", auto === true ? "on – starts at every login (scripts/ollama-imagegen.sh autostart off)"
+          : auto === false ? "off – scripts/ollama-imagegen.sh autostart on" : "unknown – scripts/ollama-imagegen.sh autostart on|off sets it"]]);
       if (img.ok) imgBox.append(ollamaModelsTable(img.models, { [img.model.includes(":") ? img.model : img.model + ":latest"]: ["image model"] }));
       else imgBox.append(el("p", { class: "muted small" }, "On the Mac: ", el("code", {}, "scripts/ollama-imagegen.sh start"),
         " – until then the model gets an error from generate_image."));
@@ -1193,7 +1222,8 @@ async function loadOverview() {
     ["Calls (24 h)", `${m.calls_24h} (${m.failures_24h} failed)`], ["Other MCP servers", `${m.mcp_servers_enabled} enabled of ${m.mcp_servers}`],
     ["Test sessions", m.test_sessions ? "on" : "off (TEST_SESSION_SECRET is empty)"]];
   if (p.ok) kv.push(["Proxy → MCP", `${p.proxy.mcp_url}${p.proxy.mcp_key_configured ? "" : " (MCP_ACCESS_KEY missing)"}`],
-    ["Proxy URL (from this server)", p.url]);
+    ["Proxy URL (from this server)", p.url],
+    ["Parallel requests (MAX_CONCURRENT)", `max ${p.proxy.max_concurrent} – more get 429 busy; now ${p.proxy.busy ? "all slots in use" : "a slot is free"}`]);
   $("ov-mcp").replaceChildren(el("h3", {}, "MCP server and proxy"), el("table", { class: "kv" },
     ...kv.map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, el("code", {}, String(v)))))));
 }

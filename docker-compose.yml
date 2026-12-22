@@ -124,6 +124,8 @@ services:
     #   - ./prompts/tools_prompt.md:/srv/tools_prompt.md:ro
     #   - ./prompts/skills_prompt.md:/srv/skills_prompt.md:ro
     #   - ./prompts/rich_output_prompt.md:/srv/rich_output_prompt.md:ro
+    volumes:
+      - ${PROXY_DATA_DIR:-./data/proxy}:/data   # the image model chosen in the admin frontend
     ports:
       - "${PROXY_BIND:-0.0.0.0}:${PROXY_PUBLISHED_PORT:-8098}:8098"
     extra_hosts:

@@ -17,7 +17,9 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   image Ollama – green, red (not reachable, default or image model missing) or grey (not configured). Below: per
   Ollama server its URL as seen from the proxy, version and installed models (details, size, capabilities, loaded
   now with memory use; the default model and the image model are marked); a stopped image Ollama is shown in red with
-  the command to start it. The MCP server asks the proxy (`GET <PROXY_URL>/status` with `PROXY_API_KEY`), so the
+  the command to start it. The image Ollama card lets you switch the image model among the installed ones (with only one installed the button stays disabled) ([image-generation.md](image-generation.md)). The proxy tile and the "MCP server and proxy" table show `MAX_CONCURRENT` (parallel
+  requests) and whether a slot is free. The image Ollama also shows whether it starts at login (`scripts/ollama-imagegen.sh autostart`
+  leaves its state in `data/imagegen-autostart`; "unknown" until it was run once). The MCP server asks the proxy (`GET <PROXY_URL>/status` with `PROXY_API_KEY`), so the
   Ollama data are also available when the proxy runs on another host – set `PROXY_URL` there.
 - **Access keys**: list with mode, subdir (with "+ sessions" / "sessions only" for the file modes, plus the key's session lifetime if set), tools (+ skills, + models for the proxy, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
   Edit, Logs, Enable/Disable, *Test client*.
