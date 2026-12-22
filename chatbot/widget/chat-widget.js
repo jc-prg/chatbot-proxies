@@ -1905,7 +1905,7 @@
       inputEl.blur();
       if (panel.classList.contains('open')) bubble.click();
     });
-    // Floating window: New / Delete / font size / dock (/ export) are icons in the header, the burger holds the rest.
+    // Floating window: New / Delete / font size / dock are icons in the header, the burger holds the rest (incl. export).
     // Docked column: New / Delete / font size / dock. Phone: font size / dock, everything else in the burger menu.
     // Narrow panel: Delete (below 500 px), then New (below 455 px) move into the burger menu too
     // (ChatbotHost.headerIconMin overrides the widths per icon id).
@@ -1919,7 +1919,7 @@
       const icons = !panel.classList.contains('cv-docked') && !compact;
       const docked = panel.classList.contains('cv-docked') && !compact;
       // (cv-icons keeps its meaning: floating window with the full icon set)
-      const base = icons ? ['cv-chat-clear', 'cv-chat-delete', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export']
+      const base = icons ? ['cv-chat-clear', 'cv-chat-delete', 'cv-chat-fs', 'cv-chat-dock']
         : docked ? ['cv-chat-clear', 'cv-chat-delete', 'cv-chat-fs', 'cv-chat-dock'] : ['cv-chat-fs', 'cv-chat-dock'];
       const sep = panel.querySelector('.cv-mi-sep');
       // moves only what is out of place (runs on every resize: no focus loss in an open menu)

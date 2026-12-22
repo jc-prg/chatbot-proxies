@@ -79,7 +79,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   `<img data:>`, `[x](workspace:path)` → `a.cv-ws-link` chip + image thumb (blob via `chat/file`), overlay, 📎 +
   drag & drop onto the whole input row (`.cv-drop` while a file is over it; `features.attach`), generated images as chips. Phase 4: `location` of `/api/chat/message` (checked by `clean_location()`, only to the proxy,
   never logged; widget switch in the model menu, `<prefix>_ui.loc`, secure context only), `GET/PATCH/DELETE
-  /api/chat/sessions[/id]` (archive pass-through), `GET /api/chat/export` (Markdown; header button `#cv-chat-export`).
+  /api/chat/sessions[/id]` (archive pass-through), `GET /api/chat/export` (Markdown; burger menu item `#cv-chat-export` „Gespräch als Markdown speichern“, always in the menu, only with a history).
 **Power switch** (`backends/ollama_switch.py`, env `OLLAMA_SWITCH_URL` / `OLLAMA_SWITCH_KEY`, key only in the `X-API-Key` header, never logged): `GET/POST /api/chat/ollama/power`; switch-on only by button (error entry `meta.power_off`, model menu „Ollama starten“), heartbeat task while Ollama is active and the chat in use (`OLLAMA_SWITCH_HEARTBEAT` / `_IDLE`). Tests: `test_ollama_switch.py`.
   Setup steps incl. the Kanban upstream: `docs/ollama-setup.md`. Open: the
   apps' settings pages (other repos) still need the Ollama section. Tests: `service/tests/test_ollama_backend.py`.
@@ -114,9 +114,9 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
   `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, thinking mode, live view, key status, Test; Save, export
   link, read-only system prompt). `opts`: `apiBase`, `lang` + `strings`, `idPrefix` / `testIdPrefix` (Kanban
   `chatbot` → ids `chatbotProxy` …, test ids `chatbot-proxy` …), `classes` (the host's form classes;
-  `chatbot-group*` / `chatbot-check*` / `chatbot-prompt` are fixed), `appUrl()`, `exportHref`, `composeDir`, `unavailableText()`,
-  `onSaved()`. Save only after a successful load. Used by Kanban; the CV-App still has its own form
-  (`views/assets.js`).
+  `chatbot-group*` / `chatbot-check*` / `chatbot-prompt` are fixed), `appUrl()`, `composeDir`, `unavailableText()`,
+  `onSaved()`. Save only after a successful load. Used by Kanban and the CV-App (`views/assets.js`, ids `sChat…`,
+  classes `cs-*`; below it the CV-App's own provisioning state and offline diagnosis).
 
 - **Look**: every colour / radius / font is a `--chat-*` token; defaults (CV-App look) on `:where(:root)` (zero
   specificity — any app `:root` rule wins). Panel box and header background are `:where(#cv-chat-…)` rules so app

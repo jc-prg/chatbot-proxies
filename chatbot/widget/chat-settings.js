@@ -12,9 +12,8 @@
  *   idPrefix      element ids, default 'chatbot' → chatbotEnabled, chatbotProxy, chatbotSaveBtn …
  *   testIdPrefix  data-testid prefix, default 'chatbot' → chatbot-enabled, chatbot-proxy, chatbot-save …
  *   classes       the host's classes for the form parts (keys of DEFAULT_CLASSES); the structure classes
- *                 chatbot-group*, chatbot-check*, chatbot-prompt, chatbot-save-row, chatbot-export are fixed
+ *                 chatbot-group*, chatbot-check*, chatbot-prompt, chatbot-save-row are fixed
  *   appUrl()      base URL of the app ({{app_url}} of the system prompt), default ChatbotHost.appUrl or the page
- *   exportHref    link of "Export conversation", default apiBase + 'chat/export'
  *   composeDir    folder name in the "service does not answer" hint, default ChatbotHost.composeDir
  *   unavailableText(status, detail)  own text when GET config fails (falsy = the default text)
  *   onSaved(cfg)  after a successful save (e.g. the app's "saved" toast)
@@ -42,7 +41,7 @@
       think: 'Denkmodus', thinkDesc: 'Modelle, die es können, denken vor der Antwort (Live-Ansicht „Denken“ im Chat). Gilt für alle Browser.',
       keysMissing: 'Nicht in der .env gesetzt: {keys} (danach den chatbot-Container neu bauen).', keysSet: 'Schlüssel in der .env gesetzt.',
       keysHint: 'Die Schlüssel <code>OLLAMA_PROXY_KEY</code> / <code>OLLAMA_MCP_KEY</code> stehen nur in der <code>.env</code>.',
-      save: 'Speichern', export: 'Gespräch exportieren (Markdown)',
+      save: 'Speichern',
       prompt: 'System-Prompt', promptInfo: '({n} Zeichen, mit der ersten Nachricht einer Session gesendet)',
       promptHint: 'Vorlage <code>service/profiles/{profile}/system_prompt.md</code> im chatbot-Repo – eine Änderung braucht einen Neubau des <code>chatbot</code>-Containers.',
       noAnswer: 'Der Chatbot-Dienst antwortet nicht (HTTP {status}). Starten (im Ordner {dir}): docker compose up -d chatbot',
@@ -67,7 +66,7 @@
       think: 'Thinking mode', thinkDesc: 'Models that support it think before answering (live view "thinking" in the chat). Applies to all browsers.',
       keysMissing: 'Not set in .env: {keys} (then rebuild the chatbot container).', keysSet: 'Keys set in .env.',
       keysHint: 'The keys <code>OLLAMA_PROXY_KEY</code> / <code>OLLAMA_MCP_KEY</code> only live in <code>.env</code>.',
-      save: 'Save', export: 'Export conversation (Markdown)',
+      save: 'Save',
       prompt: 'System prompt', promptInfo: '({n} characters, sent with the first message of a session)',
       promptHint: 'Template <code>service/profiles/{profile}/system_prompt.md</code> in the chatbot repo — a change needs a rebuild of the <code>chatbot</code> container.',
       noAnswer: 'The chatbot service does not answer (HTTP {status}). Start it (in the folder {dir}): docker compose up -d chatbot',
@@ -144,7 +143,6 @@
           ${resultBox('OllamaResult', 'ollama-result')}`, true)}
         <div class="${C.actions} chatbot-save-row">
           <button class="${C.btnPrimary}" ${a('SaveBtn', 'save')}>${t('save')}</button>
-          <a ${a('ExportLink', 'export')} class="chatbot-export" href="${esc(opts.exportHref || API + 'chat/export')}">${t('export')}</a>
         </div>
         <details class="${C.fold}" ${a('PromptFold')}>
           <summary class="${C.foldSummary}">${t('prompt')} <span ${a('PromptInfo')} class="${C.hint}"></span></summary>
