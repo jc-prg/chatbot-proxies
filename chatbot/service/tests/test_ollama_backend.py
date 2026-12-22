@@ -221,7 +221,7 @@ def test_diagnose_ollama_down(svc, monkeypatch):
 
 def test_chat_out_features(svc):
     out = svc._chat_out()
-    assert out["model"] == "sonnet" and out["features"] == {"backend": "claude", "ollama": True, "think": True, "think_ok": True, "attach": False}
+    assert out["model"] == "sonnet" and out["features"] == {"backend": "claude", "ollama": True, "think": True, "think_ok": True, "live": "steps", "attach": False}
 
 
 def _ndjson(*events):
@@ -244,7 +244,7 @@ def test_stream_steps_and_meta(svc, monkeypatch):
                         "duration_ms": 12, "excerpt": "x" * 500},
                        {"type": "call", "call": 2}, {"type": "content", "call": 2, "text": "Fer"},
                        {"type": "final", "data": final})
-    svc.think_enabled = True
+    svc.config["ollama"]["think"] = True
     _run(svc, monkeypatch, handler)
     last = svc.chat_state["history"][-1]
     steps = last["meta"]["steps"]
@@ -252,7 +252,7 @@ def test_stream_steps_and_meta(svc, monkeypatch):
     assert steps[1]["name"] == "kanban__get_card" and steps[1]["ok"] is True and steps[1]["ms"] == 12
     assert "excerpt" not in steps[1] and "text" not in steps[0]
     assert last["meta"]["request_not_finished"] is True and last["meta"]["thinking"] == "hmm"
-    svc.think_enabled = False
+    svc.config["ollama"]["think"] = False
 
 
 def test_recorder_live_state(svc):
@@ -277,14 +277,39 @@ def test_stream_without_final(svc, monkeypatch):
     assert svc.jobs["j1"]["status"] == "error"
 
 
-def test_pending_exposes_steps_and_think_toggle(svc):
+def test_pending_exposes_steps(svc):
     svc.chat_state["pending"] = {"job_id": "x", "started": 0, "steps": [{"kind": "tool"}], "partial": "abc"}
     out = svc._chat_out()
     assert out["pending"]["steps"] == [{"kind": "tool"}] and out["pending"]["partial"] == "abc"
+
+
+def test_think_is_a_saved_ollama_setting(svc, monkeypatch):
+    """Thinking mode lives in the settings (config.ollama.think, default on), no longer in the widget's model menu."""
+    monkeypatch.setattr(svc, "_check_auth", lambda k: None)
     c = TestClient(svc.app)
-    assert c.put("/api/chat/think", json={"think": True}).json() == {"think": True}
-    assert svc._chat_out()["features"]["think"] is True
-    c.put("/api/chat/think", json={"think": False})
+    assert c.get("/api/chat/config").json()["ollama"]["think"] is True
+    r = c.put("/api/chat/config", json={"ollama": {"think": False}})
+    assert r.status_code == 200 and r.json()["ollama"]["think"] is False
+    assert svc._chat_out()["features"]["think"] is False
+    assert json.loads(svc.CONFIG_FILE.read_text())["ollama"]["think"] is False
+    svc._load_config()   # survives a restart
+    assert svc._think_enabled() is False
+    assert c.put("/api/chat/think", json={"think": True}).status_code in (404, 405)
+
+
+def test_live_view_is_a_saved_ollama_setting(svc, monkeypatch):
+    """Live view (steps / thinking / off) is a service setting (config.ollama.live), reported in features.live."""
+    monkeypatch.setattr(svc, "_check_auth", lambda k: None)
+    c = TestClient(svc.app)
+    assert c.get("/api/chat/config").json()["ollama"]["live"] == "steps"
+    assert svc._chat_out()["features"]["live"] == "steps"
+    rev = svc.chat_state["rev"]
+    assert c.put("/api/chat/config", json={"ollama": {"live": "thinking"}}).status_code == 200
+    assert svc._chat_out()["features"]["live"] == "thinking" and svc.chat_state["rev"] > rev
+    svc._load_config()
+    assert svc.config["ollama"]["live"] == "thinking"
+    assert c.put("/api/chat/config", json={"ollama": {"live": "loud"}}).status_code == 400
+    assert svc.config["ollama"]["live"] == "thinking"
 
 
 def test_clean_path_and_attachments(svc):
@@ -401,6 +426,38 @@ def test_sessions_api(svc, monkeypatch):
     assert c.get("/api/chat/sessions").status_code == 400
 
 
+def test_delete_current_session(svc, monkeypatch):
+    """DELETE /api/chat/session: archived Ollama folder first (gone already = fine), then the shared history."""
+    sid = "20261219-101010-abcdefghij"
+    status = {"code": 200}
+    calls = []
+
+    def handler(r):
+        calls.append((r.method, r.url.path))
+        return httpx.Response(status["code"], json={"ok": True} if status["code"] == 200 else {"error": "x"})
+    mock(svc, monkeypatch, handler)
+    c = TestClient(svc.app)
+
+    # Claude / no folder yet: only the history is cleared, the archive is not called
+    svc.chat_state["history"] = [{"role": "user", "text": "hi"}]
+    out = c.delete("/api/chat/session").json()
+    assert out["history"] == [] and calls == []
+
+    svc.chat_state.update(history=[{"role": "user", "text": "hi"}], ollama_session={"id": sid})
+    assert c.delete("/api/chat/session").status_code == 200
+    assert calls == [("DELETE", f"/sessions/{sid}")]
+    assert svc.chat_state["history"] == [] and svc.chat_state["ollama_session"] is None
+
+    status["code"] = 404   # already deleted in the archive: still clears the conversation
+    svc.chat_state.update(history=[{"role": "user", "text": "hi"}], ollama_session={"id": sid})
+    assert c.delete("/api/chat/session").status_code == 200 and svc.chat_state["history"] == []
+
+    status["code"] = 500   # archive fails: nothing is cleared (no half delete)
+    svc.chat_state.update(history=[{"role": "user", "text": "hi"}], ollama_session={"id": sid})
+    assert c.delete("/api/chat/session").status_code == 502
+    assert svc.chat_state["history"] and svc.chat_state["ollama_session"] == {"id": sid}
+
+
 def test_export_markdown(svc):
     svc._chat_push({"role": "user", "text": "Hallo"})
     svc._chat_push({"role": "assistant", "text": "Moin"})
@@ -422,7 +479,7 @@ def test_message_stores_attachments_in_history(svc, monkeypatch):
 
 
 def test_think_default_on_and_fallback_for_models_without_thinking(svc, monkeypatch):
-    assert svc.think_enabled is True
+    assert svc._think_enabled() is True
     bodies = []
 
     def handler(r):
@@ -463,7 +520,7 @@ def test_tool_budget_unset_by_default(svc):
 
 def test_full_thinking_kept_in_history(svc, monkeypatch):
     long = "gedanke " * 10_000   # 80k Zeichen, mehr als das frühere Limit von 20k
-    svc.think_enabled = True
+    svc.config["ollama"]["think"] = True
     _run(svc, monkeypatch, lambda r: httpx.Response(200, json={"answer": "ok", "information": {"thinking": long}}))
     assert svc.chat_state["history"][-1]["meta"]["thinking"] == long
 

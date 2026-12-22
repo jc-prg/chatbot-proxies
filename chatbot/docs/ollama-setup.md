@@ -34,7 +34,7 @@ grün sein. Danach erscheinen die Ollama-Modelle im Modell-Menü des Widgets (Kl
 **Stromschalter**: Der Dienst schaltet nie von selbst ein. Ist Ollama aus, zeigt der Fehler im Chat einen Knopf „Einschalten“, das Modellmenü „Ollama starten“ (`GET/POST /api/chat/ollama/power`). Solange Ollama das aktive Backend ist und der Chat benutzt wird, sendet ein Hintergrundtask Heartbeats; danach läuft die Keepalive-Zeit des Schalters ab.
 
 ## 4. Weitere Endpunkte (für die Einstellungsseiten)
-- `GET /api/chat/models` – Modelle beider Backends; `PUT /api/chat/model`, `PUT /api/chat/think`
+- `GET /api/chat/models` – Modelle beider Backends; `PUT /api/chat/model`; Denkmodus = Einstellung `ollama.think`
 - `GET /api/chat/sessions`, `PATCH /api/chat/sessions/{id}` (`ttl_days`, `title`), `DELETE /api/chat/sessions/{id}` – Session-Archiv
 - `GET /api/chat/export` – Gespräch als Markdown
 - Standort: das Widget schickt ihn nur, wenn der Nutzer im Modell-Menü „Standort teilen“ einschaltet (https/localhost);

@@ -267,7 +267,7 @@ body.cv-chat-dockable #cv-chat-dock { display: flex !important; }
 /* Eingeklinkt (ab 1800px): feste Spalte am Fensterrand unter der Navbar; der Inhalt rückt
    über --chat-dock-r/-l (body-padding, siehe notes.css) zusammen */
 /* Schriftgröße der Nachrichten (cv_chat_ui.fs, 100/125/150 %, Bedienung wie die Markdown-Felder, md-editor.js) */
-#cv-chat-fs svg { width: 16px; height: 12px; }
+#cv-chat-fs svg { width: 16px; height: 16px; }   /* the two A span the same height as the dock icon */
 #cv-chat-fs.active { color: var(--chat-header-fg); background: color-mix(in srgb, var(--chat-header-fg) 18%, transparent); }
 #cv-chat-messages[data-fs="2"] { --cv-chat-fs: 1.25; }
 #cv-chat-messages[data-fs="3"] { --cv-chat-fs: 1.5; }
@@ -615,12 +615,17 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 
 #cv-chat-input-row {
   display: flex;
+  align-items: flex-end;   /* input, 📎 and Send end flush at the bottom */
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px 12px 6px;
   border-top: 1px solid var(--chat-border);
   flex-shrink: 0;
   background: var(--chat-surface);
   position: relative;
+}
+/* Phones (same query as the compact mode): more room below the input, away from the home indicator */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 640px) {
+  #cv-chat-input-row { padding-bottom: 25px; }
 }
 #cv-chat-log-btn {
   position: absolute;
@@ -773,6 +778,7 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 }
 #cv-chat-input {
   flex: 1;
+  margin: 0;   /* browser defaults (Safari: 2px) would shift the bottom edge against Send */
   border: 1px solid var(--chat-border);
   border-radius: 6px;
   padding: 7px 10px;
@@ -793,6 +799,7 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
+  margin: 0;
   align-self: flex-end;
   transition: background 0.2s;
   flex-shrink: 0;
@@ -827,7 +834,9 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 .cv-msg.assistant a {
   color: var(--chat-link);
   text-decoration: underline;
-  word-break: break-all;
+  /* wrap between words; only a single word longer than the line (e.g. a bare URL) is broken */
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 .cv-msg.assistant a:hover { color: var(--chat-accent); }
 .cv-msg.assistant a.cv-id-link { text-decoration-style: dotted; }
@@ -875,10 +884,7 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 
 /* ── Ollama: Zeitleiste, Live-Ansicht, unvollständig, Fehler-Aktionen ── */
 .cv-live { background: var(--chat-surface); color: var(--chat-muted); font-size: 12px; }
-.cv-live-mode {
-  border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0;
-  border-bottom: 1px dotted currentColor;
-}
+.cv-live-mode { color: inherit; font: inherit; cursor: help; }   /* label only: set in the settings (ollama.live) */
 .cv-steps { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .cv-step { overflow-wrap: anywhere; font-family: var(--chat-mono); }
 .cv-step.failed { color: var(--chat-error-fg); }
@@ -898,15 +904,17 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 .cv-error-actions { margin-top: 6px; display: flex; gap: 6px; }
 
 /* ── Ollama: Workspace-Dateien, SVG, Anhänge ── */
-a.cv-ws-link { text-decoration: none; padding: 1px 8px; border-radius: 10px; background: var(--chat-surface-2); color: var(--chat-link); border: 1px solid var(--chat-border); white-space: normal; overflow-wrap: anywhere; word-break: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+a.cv-ws-link { text-decoration: none; padding: 1px 8px; border-radius: 10px; background: var(--chat-surface-2); color: var(--chat-link); border: 1px solid var(--chat-border); white-space: normal; word-break: normal; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 a.cv-ws-link::before { content: '📄 '; }
 a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through; }
 .cv-ws-thumb, .cv-svg-img { display: block; max-width: 100%; max-height: 220px; margin: 6px 0; border-radius: 6px; border: 1px solid var(--chat-border); background: #fff; cursor: zoom-in; }
 .cv-generated { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
 .cv-img-overlay { position: fixed; inset: 0; z-index: 2147483647; background: rgba(0,0,0,.8); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
 .cv-img-overlay img { max-width: 94vw; max-height: 94vh; background: #fff; border-radius: 6px; }
-#cv-chat-attach { border: 0; background: transparent; cursor: pointer; font-size: 16px; padding: 0 4px; }
+#cv-chat-attach { border: 0; margin: 0; background: transparent; cursor: pointer; font-size: 16px; padding: 7px 4px; }
 #cv-chat-attach[hidden], #cv-chat-attach-list[hidden] { display: none; }
+/* a file is dragged over the input row: drop target */
+#cv-chat-input-row.cv-drop { outline: 2px dashed var(--chat-primary); outline-offset: -4px; background: color-mix(in srgb, var(--chat-primary) 8%, var(--chat-surface)); }
 #cv-chat-attach-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; background: var(--chat-surface); border-top: 1px solid var(--chat-border); }
 .cv-attach-chip { font-size: 12px; padding: 1px 6px; border-radius: 10px; background: var(--chat-surface-2); color: var(--chat-fg); }
 .cv-attach-chip button { border: 0; background: transparent; cursor: pointer; color: inherit; }

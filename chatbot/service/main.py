@@ -85,7 +85,6 @@ WIDGET_DIR = Path(os.environ["CHATBOT_WIDGET_DIR"]) if os.environ.get("CHATBOT_W
 ALLOWED_MODELS = {"sonnet", "opus"}
 CLAUDE_DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
 active_model   = CLAUDE_DEFAULT_MODEL
-think_enabled  = True    # Ollama: Denkmodus (PUT /api/chat/think), Standard an; gilt für alle Browser wie das Modell
 THINKING_MAX_CHARS = 500_000   # kompletter Denkprozess im Verlaufseintrag (Verlauf liegt nur im Speicher)
 no_think_models: set = set()   # Ollama-Modelle, die "think" ablehnen (der Proxy meldet das nicht vorab): ohne Denken laufen
 
@@ -159,6 +158,7 @@ TEXTS = {
         "proxy_invalid": "Proxy muss ein Socket-Pfad (/…, unix:/…) oder eine http(s)-URL sein",
         "mcp_url_invalid": "MCP-URL muss eine http(s)-URL sein",
         "timeout_range": "Timeout muss zwischen {min} und {max} s liegen",
+        "ollama_live_mode": "Live-Ansicht muss eine von {modes} sein",
         "workdir_fallback": "dein aktuelles Arbeitsverzeichnis",
         "c_container": "Chatbot-Container", "c_proxy": "Claude-Proxy", "c_claude": "Claude", "c_mcp": "MCP-Endpunkt",
         "running": "läuft",
@@ -258,6 +258,7 @@ TEXTS = {
         "proxy_invalid": "Proxy must be a socket path (/…, unix:/…) or an http(s) URL",
         "mcp_url_invalid": "MCP URL must be an http(s) URL",
         "timeout_range": "Timeout must be between {min} and {max} s",
+        "ollama_live_mode": "Live view must be one of {modes}",
         "workdir_fallback": "your current working directory",
         "c_container": "Chat bot container", "c_proxy": "Claude proxy", "c_claude": "Claude", "c_mcp": "MCP endpoint",
         "running": "running",
@@ -369,7 +370,8 @@ OLLAMA_TIMEOUT_DEFAULT = _env_int("OLLAMA_TIMEOUT", OLLAMA_TIMEOUT_MIN, OLLAMA_T
 OLLAMA_ROUNDS_DEFAULT = _env_int("OLLAMA_MAX_TOOL_ROUNDS", OLLAMA_ROUNDS_MIN, OLLAMA_ROUNDS_MAX)
 OLLAMA_CFG_DEFAULT = {"enabled": False, "url": "", "model": "", "models_allowed": [],
                       "timeout": None, "max_tool_rounds": None, "tools": True, "skills": True,
-                      "file_mode": "session"}
+                      "file_mode": "session", "think": True, "live": "steps"}
+LIVE_MODES = ("steps", "thinking", "off")   # Live-Ansicht einer laufenden Ollama-Anfrage im Widget
 config["ollama"] = dict(OLLAMA_CFG_DEFAULT)
 _ollama_prompt_file = PROFILE_DIR / ((PROFILE.get("backends") or {}).get("ollama", {}).get("system_prompt")
                                      or "system_prompt.ollama.md")
@@ -406,6 +408,8 @@ def _load_config():
             "tools": bool(o.get("tools", True)),
             "skills": bool(o.get("skills", True)),
             "file_mode": "directory" if o.get("file_mode") == "directory" else "session",
+            "think": bool(o.get("think", True)),   # Denkmodus (Einstellungen › Ollama), Standard an
+            "live": o.get("live") if o.get("live") in LIVE_MODES else "steps",
         }
     except FileNotFoundError:
         pass
@@ -515,6 +519,11 @@ async def _heartbeat_loop():
             await _heartbeat_once()
         except Exception as e:
             print(f"Ollama-Schalter Heartbeat: {type(e).__name__}")
+
+
+def _think_enabled() -> bool:
+    """Ollama-Denkmodus aus den Einstellungen (config["ollama"]["think"], Standard an); gilt für alle Browser."""
+    return bool(config["ollama"].get("think", True))
 
 
 def _ollama_cfg() -> dict:
@@ -890,8 +899,9 @@ def _chat_out() -> dict:
         "timeout_s":  0 if _backend_of(active_model) == "ollama" else SESSION_TIMEOUT,   # 0 = läuft nicht ab
         "power_ms":   _power_remaining_ms(),   # Keepalive-Countdown des Ollama-Hosts (None = unbekannt / kein Ablauf)
         "model":      active_model,
-        "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": think_enabled,
+        "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": _think_enabled(),
                        "think_ok": _model_name(active_model) not in no_think_models,
+                       "live": config["ollama"].get("live", "steps"),
                        "attach": _backend_of(active_model) == "ollama" and bool(config["ollama"]["tools"])},
     }
 
@@ -1231,7 +1241,7 @@ async def _run_ollama(job_id: str, message: str, session: dict, session_id: str,
         payload = ollama_backend.run_payload(
             f"{context_line}\n\n{message}" if context_line else message,
             await _render_ollama_prompt(session.get("app_url", "")), model, history, ocfg,
-            f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=think_enabled and model not in no_think_models,
+            f"{PROFILE.get('app_name') or 'Chat'}: {first}", think=_think_enabled() and model not in no_think_models,
             session_id=(chat_state["ollama_session"] or {}).get("id"), attachments=attachments,
             location=location)
         log_entry["request"] = ollama_backend.loggable(payload)
@@ -1379,18 +1389,6 @@ async def set_model(req: ModelRequest):
     return {"model": active_model}
 
 
-class ThinkRequest(BaseModel):
-    think: bool
-
-
-@app.put("/api/chat/think")
-async def set_think(req: ThinkRequest):
-    global think_enabled
-    think_enabled = req.think
-    chat_state["rev"] += 1   # alle Widgets lesen den Schalter aus features
-    return {"think": think_enabled}
-
-
 _claude_diag: dict = {"t": 0.0, "res": None}   # letzte Claude-Diagnose für /api/chat/models
 
 
@@ -1531,9 +1529,13 @@ def _apply_ollama_config(patch: dict) -> None:
             if not lo <= v <= hi:
                 raise HTTPException(status_code=400, detail=_t(msg, min=lo, max=hi))
             new[key] = v
-    for k in ("enabled", "tools", "skills"):
+    for k in ("enabled", "tools", "skills", "think"):
         if k in patch:
             new[k] = bool(patch[k])
+    if "live" in patch:
+        if patch["live"] not in LIVE_MODES:
+            raise HTTPException(status_code=400, detail=_t("ollama_live_mode", modes=", ".join(LIVE_MODES)))
+        new["live"] = patch["live"]
     if "file_mode" in patch:
         new["file_mode"] = "directory" if patch["file_mode"] == "directory" else "session"
     if "model" in patch:
@@ -1572,6 +1574,7 @@ async def set_config(req: ConfigRequest, x_api_key: Optional[str] = Header(defau
         raise HTTPException(status_code=400, detail=_t("one_backend"))
     await _ensure_model()
     _save_config()
+    chat_state["rev"] += 1   # open widgets read features (think, live) with the next history poll
     if PROVISION_ENABLED and config["enabled"] and provision_state["proxy"] != config["proxy"]:
         provision_state["ok"] = False
         asyncio.create_task(_provision_once())
@@ -2156,5 +2159,23 @@ async def get_history(rev: Optional[int] = None, x_api_key: Optional[str] = Head
 async def reset_chat(x_api_key: Optional[str] = Header(default=None)):
     """„Neu“: Verlauf leeren (bricht eine laufende Anfrage ab); die neue Session beginnt erst mit der ersten Nachricht."""
     _check_auth(x_api_key)
+    _chat_reset()
+    return _chat_out()
+
+
+@app.delete("/api/chat/session")
+async def delete_current_session(x_api_key: Optional[str] = Header(default=None)):
+    """Aktuelle Session löschen (Widget-Header / Burger-Menü): erst den archivierten Ollama-Ordner des Gesprächs
+    (falls vorhanden; schon weg = ok), dann wie „Neu“ Verlauf und Protokoll. Schlägt das Löschen im Archiv fehl,
+    bleibt das Gespräch unverändert (kein halbes Löschen)."""
+    _check_auth(x_api_key)
+    cur = (chat_state["ollama_session"] or {}).get("id")
+    if cur:
+        _sessions_ready()
+        try:
+            await _sessions("DELETE", _session_id_ok(cur))
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
     _chat_reset()
     return _chat_out()

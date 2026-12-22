@@ -36,7 +36,10 @@
       ollamaUrl: 'Ollama-Proxy-URL', defaultModel: 'Standardmodell', proxyDefault: 'Proxy-Vorgabe', fileMode: 'Dateimodus',
       fileSession: 'Session-Ordner je Gespräch', fileDirectory: 'Festes Verzeichnis',
       tools: 'Tools', toolsDesc: 'Ollama darf die Tools des MCP-Servers aufrufen (inkl. dieser App).',
-      skills: 'Skills', skillsDesc: 'Die auf dem MCP-Host abgelegten Skills anbieten.',
+      skills: 'Skills', skillsDesc: 'Die auf dem Host des Ollama-Proxys verfügbaren Skills anbieten.',
+      live: 'Live-Ansicht', liveDesc: 'Was der Chat während einer laufenden Anfrage zeigt. Gilt für alle Browser.',
+      liveSteps: 'Schritte', liveThinking: 'Nur Denken', liveOff: 'Aus',
+      think: 'Denkmodus', thinkDesc: 'Modelle, die es können, denken vor der Antwort (Live-Ansicht „Denken“ im Chat). Gilt für alle Browser.',
       keysMissing: 'Nicht in der .env gesetzt: {keys} (danach den chatbot-Container neu bauen).', keysSet: 'Schlüssel in der .env gesetzt.',
       keysHint: 'Die Schlüssel <code>OLLAMA_PROXY_KEY</code> / <code>OLLAMA_MCP_KEY</code> stehen nur in der <code>.env</code>.',
       save: 'Speichern', export: 'Gespräch exportieren (Markdown)',
@@ -58,7 +61,10 @@
       ollamaUrl: 'Ollama proxy URL', defaultModel: 'Default model', proxyDefault: 'proxy default', fileMode: 'File mode',
       fileSession: 'Session folder per conversation', fileDirectory: 'Fixed directory',
       tools: 'Tools', toolsDesc: 'Let Ollama call the MCP server\'s tools (incl. this app).',
-      skills: 'Skills', skillsDesc: 'Offer the skills stored on the MCP host.',
+      skills: 'Skills', skillsDesc: 'Offer skills available on the Ollama proxy host.',
+      live: 'Live view', liveDesc: 'What the chat shows while a request runs. Applies to all browsers.',
+      liveSteps: 'Steps', liveThinking: 'Thinking only', liveOff: 'Off',
+      think: 'Thinking mode', thinkDesc: 'Models that support it think before answering (live view "thinking" in the chat). Applies to all browsers.',
       keysMissing: 'Not set in .env: {keys} (then rebuild the chatbot container).', keysSet: 'Keys set in .env.',
       keysHint: 'The keys <code>OLLAMA_PROXY_KEY</code> / <code>OLLAMA_MCP_KEY</code> only live in <code>.env</code>.',
       save: 'Save', export: 'Export conversation (Markdown)',
@@ -129,6 +135,9 @@
               <option value="session">${t('fileSession')}</option><option value="directory">${t('fileDirectory')}</option></select>`)}
           ${toggleItem('OllamaTools', 'ollama-tools', t('tools'), t('toolsDesc'))}
           ${toggleItem('OllamaSkills', 'ollama-skills', t('skills'), t('skillsDesc'))}
+          ${toggleItem('OllamaThink', 'ollama-think', t('think'), t('thinkDesc'))}
+          ${field('OllamaLive', t('live'), `<select ${a('OllamaLive', 'ollama-live')} class="${C.input}" title="${esc(t('liveDesc'))}">
+              <option value="steps">${t('liveSteps')}</option><option value="thinking">${t('liveThinking')}</option><option value="off">${t('liveOff')}</option></select>`)}
           <p class="${C.hint}" ${a('OllamaKeys', 'ollama-keys')}></p>
           <p class="${C.hint}">${t('keysHint')}</p>
           <div class="${C.actions}"><button class="${C.btn}" ${a('OllamaTestBtn', 'ollama-test')}>${t('test')}</button></div>
@@ -206,6 +215,8 @@
       $('OllamaFileMode').value = o.file_mode === 'directory' ? 'directory' : 'session';
       $('OllamaTools').checked = o.tools !== false;
       $('OllamaSkills').checked = o.skills !== false;
+      $('OllamaThink').checked = o.think !== false;
+      $('OllamaLive').value = ['steps', 'thinking', 'off'].includes(o.live) ? o.live : 'steps';
       const missing = [];
       if (!cfg.ollama_key_set) missing.push('OLLAMA_PROXY_KEY');
       if (!cfg.ollama_mcp_key_set) missing.push('OLLAMA_MCP_KEY');
@@ -222,6 +233,8 @@
         model: $('OllamaModel').value.trim(),
         tools: $('OllamaTools').checked,
         skills: $('OllamaSkills').checked,
+        think: $('OllamaThink').checked,
+        live: $('OllamaLive').value,
         file_mode: $('OllamaFileMode').value,
         ...(timeout ? { timeout: Number(timeout) } : {}),
       };

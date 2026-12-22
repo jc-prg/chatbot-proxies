@@ -25,6 +25,8 @@
  *                                 no chat on phones
  *   overlapWhenVisible [selectors] while one is shown: body.cv-chat-host-overlap (the host's theme may lower the chat)
  *   onLinkHash     {pattern, handler(hash)}  hashchange to a matching hash (chat link into the open page)
+ *   headerIconMin  {id: px}  panel width from which a header icon stays in the header (default
+ *                  {'cv-chat-clear': 455, 'cv-chat-delete': 500}); narrower: in the burger menu
  * Settings form for the service config: chat-settings.js (/api/chat/settings.js, window.cvChatSettings).
  */
 (function () {
@@ -36,7 +38,7 @@
     de: {
       copyCmd: 'Befehl kopieren', copied: 'Kopiert', copyFailed: 'Kopieren nicht möglich', copy: 'Kopieren',
       open: 'Assistent öffnen', dragWidth: 'Breite ziehen', resetTitle: 'Gespräch zurücksetzen', resetBtn: 'Neu',
-      close: 'Schließen', menu: 'Menü', menuNew: 'Neue Session', menuInfo: 'Session-Infos', menuSettings: 'Chatbot-Einstellungen', log: 'Protokoll', inputGrip: 'Höhe des Eingabefelds ziehen (Doppelklick: zurücksetzen)',
+      close: 'Schließen', menu: 'Menü', menuNew: 'Neue Session', menuDelete: 'Aktuelle Session löschen', deleteCurrentConfirm: 'Aktuelle Session wirklich löschen? Verlauf und Dateien gehen verloren.', menuInfo: 'Session-Infos', menuSettings: 'Chatbot-Einstellungen', log: 'Protokoll', inputGrip: 'Höhe des Eingabefelds ziehen (Doppelklick: zurücksetzen)',
       placeholder: 'Nachricht eingeben…', send: 'Senden', logTitle: 'Kommunikationsprotokoll',
       modelActive: '<b>{label}</b> ist aktiv – empfohlenes Modell für diesen Schritt.',
       modelRecommend: '<b>Modellwechsel empfohlen:</b> Für diesen Schritt {label} verwenden.',
@@ -57,7 +59,7 @@
       exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsSearching: 'Suche', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: heute', sessionsFull: '{n} Nachrichten', sessionsFullDel: 'gelöscht in {n} Tagen', sessionsFullDelToday: 'wird heute gelöscht', sessionsWhere: { prompt: 'Frage', answer: 'Antwort', error: 'Fehler', id: 'ID' }, sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
       stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
-      liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
+      liveMode: 'Live-Ansicht: {mode} (Einstellungen › Ollama-Proxy)',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
       powerCountdown: 'Der Ollama-Server schaltet sich in {t} ab (Keepalive)', powerOn: 'Einschalten', powerStart: 'Ollama starten', powerStartShort: 'Starten', powerStarting: 'Wird gestartet …', powerFailed: 'Einschalten fehlgeschlagen: {error}', powerTimeout: 'Ollama antwortet noch nicht – später erneut versuchen.',
@@ -79,7 +81,7 @@
     en: {
       copyCmd: 'Copy command', copied: 'Copied', copyFailed: 'Copying not possible', copy: 'Copy',
       open: 'Open assistant', dragWidth: 'Drag to resize', resetTitle: 'Start a new conversation', resetBtn: 'New',
-      close: 'Close', menu: 'Menu', menuNew: 'New session', menuInfo: 'Session infos', menuSettings: 'Chatbot settings', log: 'Log', inputGrip: 'Drag to resize the input (double-click: reset)',
+      close: 'Close', menu: 'Menu', menuNew: 'New session', menuDelete: 'Delete current session', deleteCurrentConfirm: 'Really delete the current session? History and files will be lost.', menuInfo: 'Session infos', menuSettings: 'Chatbot settings', log: 'Log', inputGrip: 'Drag to resize the input (double-click: reset)',
       placeholder: 'Type a message…', send: 'Send', logTitle: 'Communication log',
       modelActive: '<b>{label}</b> is active – the recommended model for this step.',
       modelRecommend: '<b>Model change recommended:</b> use {label} for this step.',
@@ -100,7 +102,7 @@
       exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsSearching: 'Searching', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: today', sessionsFull: '{n} messages', sessionsFullDel: 'deleted in {n} days', sessionsFullDelToday: 'deleted today', sessionsWhere: { prompt: 'Question', answer: 'Answer', error: 'Error', id: 'ID' }, sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
       stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
-      liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
+      liveMode: 'Live view: {mode} (settings › Ollama proxy)',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
       powerCountdown: 'The Ollama server switches off in {t} (keepalive)', powerOn: 'Switch on', powerStart: 'Start Ollama', powerStartShort: 'Start', powerStarting: 'Starting …', powerFailed: 'Switching on failed: {error}', powerTimeout: 'Ollama does not answer yet – try again later.',
@@ -237,9 +239,10 @@
         <div class="cv-chat-hicons"></div>
         <div class="cv-chat-hactions" role="menu">
           <button id="cv-chat-clear" class="cv-mi" type="button" role="menuitem" title="${escapeHtml(t('menuNew'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+          <button id="cv-chat-delete" class="cv-mi" type="button" role="menuitem" hidden title="${escapeHtml(t('menuDelete'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.7 7v4.5M9.3 7v4.5"/></svg></button>
           <button id="cv-chat-info" class="cv-mi" type="button" role="menuitem" title="${escapeHtml(t('menuInfo'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2V11.5"/><circle cx="8" cy="4.8" r=".6" fill="currentColor"/></svg></button>
           <div id="cv-chat-info-text" hidden></div>
-          <button id="cv-chat-fs" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 11 4 3.5 7 11M2.2 8h3.6"/><path d="M8.5 11 12 1l3.5 10M9.9 7.5h4.2"/></svg></button>
+          <button id="cv-chat-fs" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 13.5 4 5.25 7 13.5M2.2 10.2h3.6"/><path d="M8.5 13.5 12 2.5l3.5 11M9.7 9.65h4.6"/></svg></button>
           <button id="cv-chat-dock" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path class="cv-dock-bar" d="M10 2.5v11"/><rect class="cv-dock-fill" x="10" y="2.5" width="4.5" height="11" fill="currentColor" stroke="none" opacity=".55"/></svg></button>
           <button id="cv-chat-hside" class="cv-mi" type="button" role="menuitem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h12M10 4l4 4-4 4"/></svg></button>
           <button id="cv-chat-export" class="cv-mi" type="button" role="menuitem" hidden title="${escapeHtml(t('exportTitle'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 13.5h11"/></svg></button>
@@ -257,7 +260,7 @@
         <div id="cv-chat-input-grip" title="${escapeHtml(t('inputGrip'))}"></div>
         <button id="cv-chat-attach" type="button" hidden title="${escapeHtml(t('attach'))}">📎</button>
         <input type="file" id="cv-chat-file" multiple hidden>
-        <textarea id="cv-chat-input" rows="1" placeholder="${escapeHtml(t('placeholder'))}"></textarea>
+        <textarea id="cv-chat-input" rows="2" placeholder="${escapeHtml(t('placeholder'))}"></textarea>
         <button id="cv-chat-send">${escapeHtml(t('send'))}</button>
       </div>
       <div id="cv-chat-log-overlay">
@@ -405,6 +408,9 @@
       const idx = links.push(`<a href="${href}"${attrs}>${label}</a>`) - 1;
       return `\x00LINK${idx}\x00`;
     };
+    // URL als Linktext: Umbruchstellen nach / ? # = & (<wbr>), damit lange URLs an Pfadgrenzen statt mitten im Wort
+    // umbrechen; Kopieren und das Linkziel bleiben unverändert
+    const urlLabel = (url) => url.replace(/(\/+|[?#=]|&amp;)/g, '$1<wbr>');
     // Satzzeichen am Ende gehören nicht zur URL; ")" nur, wenn keine Klammer offen ist
     const trimUrl = (url) => {
       let rest = '';
@@ -420,10 +426,10 @@
     text = text.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|#\/|workspace:)[^\s)]+(?:\([^\s)]*\)[^\s)]*)*)\)/g,
       (_, label, url) => linkHtml(url, label));
     text = text.replace(/&lt;((?:https?:\/\/|mailto:)[^\s&]+(?:&amp;[^\s&]+)*)&gt;/g,
-      (_, url) => linkHtml(url, url));
+      (_, url) => linkHtml(url, urlLabel(url)));
     text = text.replace(/\bhttps?:\/\/(?:(?!&lt;|&gt;)[^\s<>"\x00])+/g, (m) => {
       const [url, rest] = trimUrl(m);
-      return linkHtml(url, url) + rest;
+      return linkHtml(url, urlLabel(url)) + rest;
     });
 
     // Headings (## / ###)
@@ -1350,8 +1356,6 @@
     }
     // regelmäßig prüfen (der Dienst cacht ≤ 30 s), nur bei sichtbarem Tab
     setInterval(() => { if (!document.hidden && modelList) loadModels(); }, 30000);
-    let thinkOn = true;
-    let thinkOk = true;
     let prefsRestored = false;
     loadModels();
 
@@ -1364,8 +1368,6 @@
         updateBackendWarn();
       }
       if (d.features) {
-        thinkOn = !!d.features.think;
-        thinkOk = d.features.think_ok !== false;
         setAttachEnabled(!!d.features.attach);
       }
       if (!prefsRestored && d.features) { prefsRestored = true; loadModels().then(() => restorePrefs(d)); }
@@ -1456,14 +1458,6 @@
       add('claude', t('modelGroupClaude'));
       add('ollama', t('modelGroupOllama'));
       if (backendOf(currentModel) === 'ollama') {
-        const tb = document.createElement('button');
-        tb.type = 'button';
-        tb.className = 'cv-model-item cv-model-think';
-        tb.textContent = (thinkOn && thinkOk ? '☑ ' : '☐ ') + t('thinkToggle');
-        tb.disabled = !thinkOk;   // das Modell hat Denken abgelehnt: nicht verfügbar
-        if (!thinkOk) tb.title = t('thinkUnavailable');
-        tb.addEventListener('click', ev => { ev.stopPropagation(); closeModelMenu(); setThink(!thinkOn); });
-        menu.appendChild(tb);
         if (window.isSecureContext && navigator.geolocation) {   // Standort: nur im sicheren Kontext, pro Browser, Standard aus
           const lb = document.createElement('button');
           lb.type = 'button';
@@ -1479,17 +1473,8 @@
       panel.appendChild(menu);
     }
 
-    // Denkmodus: gilt für das gemeinsame Gespräch (Dienst), die Wahl dieses Browsers wird gemerkt
-    async function setThink(on, { remember = true } = {}) {
-      try {
-        const res = await fetch(API + 'chat/think', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                                                      body: JSON.stringify({ think: on }) });
-        if (res.ok) { thinkOn = (await res.json()).think; if (remember) saveUi({ think: thinkOn }); }
-      } catch (_) {}
-    }
-
-    // Gemerkte Einstellungen dieses Browsers (Modell, Denkmodus) beim Start wieder anwenden. Das Modell nur, wenn
-    // dafür kein Backendwechsel mitten im Gespräch nötig ist; Denken: Standard an.
+    // Gemerktes Modell dieses Browsers beim Start wieder anwenden, nur wenn dafür kein Backendwechsel mitten im
+    // Gespräch nötig ist. Der Denkmodus ist eine Einstellung des Dienstes (chat-settings.js › Ollama).
     async function restorePrefs(d) {
       const u = loadUi();
       const wanted = u.model;
@@ -1500,8 +1485,6 @@
           await setModel(wanted, { quiet: true, silent: true, remember: false });
         }
       }
-      const wantThink = u.think === undefined ? true : !!u.think;
-      if (wantThink !== thinkOn) await setThink(wantThink, { remember: false });
     }
 
     // Backendwechsel bei nicht leerem Verlauf: nachfragen, dann neues Gespräch (reset) und erst danach das Modell
@@ -1922,27 +1905,47 @@
       inputEl.blur();
       if (panel.classList.contains('open')) bubble.click();
     });
-    // Floating window: New / font size / dock (/ export) are icons in the header, the burger holds the rest.
-    // Docked column and phone: everything is in the burger menu. The entries move between the two containers.
+    // Floating window: New / Delete / font size / dock (/ export) are icons in the header, the burger holds the rest.
+    // Docked column: New / Delete / font size / dock. Phone: font size / dock, everything else in the burger menu.
+    // Narrow panel: Delete (below 500 px), then New (below 455 px) move into the burger menu too
+    // (ChatbotHost.headerIconMin overrides the widths per icon id).
     const hIcons = panel.querySelector('.cv-chat-hicons'), hMenu = panel.querySelector('.cv-chat-hactions');
     const byId = id => panel.querySelector('#' + id);
-    let placedMode = null;
+    const ORDER = ['cv-chat-clear', 'cv-chat-delete', 'cv-chat-info', 'cv-chat-info-text', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-hside', 'cv-chat-export', 'cv-chat-sessions-menu', 'cv-chat-log-menu'];
+    // panel width (px) from which these icons stay in the header; narrower: in the burger menu
+    const ICON_MIN = { 'cv-chat-clear': 455, 'cv-chat-delete': 500, ...(HOST.headerIconMin || {}) };
     function placeActions() {
-      const icons = !panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact');
-      const mode = icons ? 'icons' : (panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact') ? 'docked' : 'menu');
-      if (mode === placedMode) return;
-      placedMode = mode;
+      const compact = panel.classList.contains('cv-compact');
+      const icons = !panel.classList.contains('cv-docked') && !compact;
+      const docked = panel.classList.contains('cv-docked') && !compact;
       // (cv-icons keeps its meaning: floating window with the full icon set)
+      const base = icons ? ['cv-chat-clear', 'cv-chat-delete', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export']
+        : docked ? ['cv-chat-clear', 'cv-chat-delete', 'cv-chat-fs', 'cv-chat-dock'] : ['cv-chat-fs', 'cv-chat-dock'];
       const sep = panel.querySelector('.cv-mi-sep');
-      const order = ['cv-chat-clear', 'cv-chat-info', 'cv-chat-info-text', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-hside', 'cv-chat-export', 'cv-chat-sessions-menu', 'cv-chat-log-menu'];
-      // New + font size + dock / detach are always header icons (also docked); export only in the floating window
-      const docked = panel.classList.contains('cv-docked') && !panel.classList.contains('cv-compact');
-      const inIcons = new Set(icons ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock', 'cv-chat-export']
-        : docked ? ['cv-chat-clear', 'cv-chat-fs', 'cv-chat-dock'] : ['cv-chat-fs', 'cv-chat-dock']);
-      order.forEach(id => (inIcons.has(id) ? hIcons : hMenu).insertBefore(byId(id), inIcons.has(id) ? null : sep));
+      // moves only what is out of place (runs on every resize: no focus loss in an open menu)
+      const apply = set => [[hIcons, null, ORDER.filter(id => set.has(id))], [hMenu, sep, ORDER.filter(id => !set.has(id))]]
+        .forEach(([box, end, ids]) => {
+          let ref = end;
+          ids.slice().reverse().forEach(id => {
+            const el = byId(id);
+            if (el.parentNode !== box || el.nextElementSibling !== ref) box.insertBefore(el, ref);
+            ref = el;
+          });
+        });
+      const w = panel.offsetWidth;   // 0 while closed: decided again when it opens (class change)
+      apply(new Set(base.filter(id => !w || !(w < (ICON_MIN[id] || 0)))));
       panel.classList.toggle('cv-icons', icons);
     }
-    new MutationObserver(placeActions).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    let placeQueued = false;
+    const queuePlace = () => {
+      if (placeQueued) return;
+      placeQueued = true;
+      requestAnimationFrame(() => { placeQueued = false; placeActions(); });
+    };
+    new MutationObserver(queuePlace).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    // the panel width changes (resize handle, dock width, window): place again
+    if (window.ResizeObserver) new ResizeObserver(queuePlace).observe(panel);
+    else window.addEventListener('resize', queuePlace);
     placeActions();
     byId('cv-chat-log-menu').addEventListener('click', () => byId('cv-chat-log-btn').click());
     // Burger menu: the header actions open as a dropdown
@@ -2000,9 +2003,11 @@
       liveEl = null;
     }
 
-    // Live-Ansicht der laufenden Ollama-Anfrage (Schritte / nur Denken / aus), pro Browser wählbar
+    // Live-Ansicht der laufenden Ollama-Anfrage (Schritte / nur Denken / aus): Einstellung des Dienstes
+    // (config.ollama.live → features.live, chat-settings.js), gilt für alle Browser
     const LIVE_MODES = ['steps', 'thinking', 'off'];
-    const liveMode = () => LIVE_MODES.includes(loadUi().live) ? loadUi().live : 'steps';
+    let liveSetting = 'steps';
+    const liveMode = () => LIVE_MODES.includes(liveSetting) ? liveSetting : 'steps';
     function renderLive() {
       const steps = (pending && pending.steps) || [];
       const partial = (pending && pending.partial) || '';
@@ -2010,16 +2015,11 @@
       const mode = liveMode();
       const box = document.createElement('div');
       box.className = 'cv-msg cv-live';
-      const head = document.createElement('button');
-      head.type = 'button';
+      const head = document.createElement('span');
       head.className = 'cv-live-mode';
       const modeLabel = t({ steps: 'liveSteps', thinking: 'liveThinking', off: 'liveOff' }[mode]);
       head.textContent = '⏱ ' + modeLabel;
       head.title = t('liveMode', { mode: modeLabel });
-      head.addEventListener('click', () => {
-        saveUi({ live: LIVE_MODES[(LIVE_MODES.indexOf(mode) + 1) % LIVE_MODES.length] });
-        renderChat();
-      });
       box.appendChild(head);
       if (mode !== 'off') {
         box.appendChild(renderLiveSteps(steps, mode, !!partial));
@@ -2330,8 +2330,10 @@
       if (!first && (pending || answers > prevAnswers) && typeof HOST.onAiActivity === 'function') {
         try { HOST.onAiActivity({ pending: !!pending, answered }); } catch (_) {}
       }
+      if (d.features && d.features.live) liveSetting = d.features.live;
       renderChat();
       exportBtn.hidden = !history.length;
+      byId('cv-chat-delete').hidden = !history.length && !pending;
       byId('cv-chat-sessions-menu').hidden = !(d.features && (d.features.ollama || d.features.backend === 'ollama'));
       updateInfoTitle();
       refreshBusy();
@@ -2391,6 +2393,22 @@
         const res = await fetch(API + 'chat/reset', { method: 'POST' });
         if (res.ok) { applyState(await res.json(), true); return; }
         appendMessage(messagesEl, 'error', t('resetFailed', { status: res.status }));
+      } catch (_) {
+        appendMessage(messagesEl, 'error', t('connError'));
+      }
+    });
+
+    // „Session löschen“: das aktuelle Gespräch für alle Browser löschen (Ollama: auch der Ordner im Archiv)
+    const deleteBtn = panel.querySelector('#cv-chat-delete');
+    deleteBtn.addEventListener('click', async () => {
+      if (!await askConfirm(t('deleteCurrentConfirm'), t('sessionDeleteOk'))) return;
+      sessionList = null;
+      try {
+        const res = await fetch(API + 'chat/session', { method: 'DELETE' });
+        if (res.ok) { applyState(await res.json(), true); return; }
+        let msg = t('sessionDeleteFailed', { status: res.status });
+        try { const j = await res.json(); if (j && typeof j.detail === 'string') msg = j.detail; } catch (_) {}
+        appendMessage(messagesEl, 'error', msg);
       } catch (_) {
         appendMessage(messagesEl, 'error', t('connError'));
       }
@@ -2514,7 +2532,7 @@
     let manualInputH = Number(loadUi().inputH) || 0;
     const minInputH = () => {
       inputEl.style.height = 'auto';
-      return inputEl.offsetHeight;   // eine Zeile
+      return inputEl.offsetHeight;   // Mindesthöhe: zwei Zeilen (rows="2"; oneLine unten = diese Höhe)
     };
     const maxInputH = () => {
       const rowPad = inputRow.offsetHeight - inputEl.offsetHeight;   // Innenabstand der Eingabezeile
@@ -2704,9 +2722,21 @@
     const addFiles = files => { if (attachBtn.hidden) return; files.forEach(f => pendingFiles.push(f)); renderAttach(); };
     attachBtn.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
-    inputEl.addEventListener('dragover', e => { if (!attachBtn.hidden) e.preventDefault(); });
-    inputEl.addEventListener('drop', e => {
-      if (attachBtn.hidden || !e.dataTransfer || !e.dataTransfer.files.length) return;
+    // Drag & drop of files onto the whole input row (field, 📎, Send, the gaps); text dragged into the field stays text
+    const dropRow = panel.querySelector('#cv-chat-input-row');
+    const hasFiles = e => !attachBtn.hidden && !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+    const dropMark = on => dropRow.classList.toggle('cv-drop', on);
+    dropRow.addEventListener('dragenter', e => { if (hasFiles(e)) { e.preventDefault(); dropMark(true); } });
+    dropRow.addEventListener('dragover', e => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      dropMark(true);
+    });
+    dropRow.addEventListener('dragleave', e => { if (!dropRow.contains(e.relatedTarget)) dropMark(false); });
+    dropRow.addEventListener('drop', e => {
+      dropMark(false);
+      if (!hasFiles(e) || !e.dataTransfer.files.length) return;
       e.preventDefault();
       addFiles([...e.dataTransfer.files]);
     });

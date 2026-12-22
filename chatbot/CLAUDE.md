@@ -59,7 +59,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
 - **Ollama backend** (second backend, `service/backends/ollama.py`, concept `docs/ollama-concept.md`, phase 1 done):
   model ids `sonnet` / `opus` = Claude, `ollama:<id>` = Ollama proxy (`POST /run`, stateless: `history` +
   `systemprompt` with every call, `stream:false`). Config block `config["ollama"]` (`enabled, url, model,
-  models_allowed, timeout, tools, skills`; PUT `/api/chat/config` field `ollama`); keys only from env
+  models_allowed, timeout, tools, skills, think, live`; PUT `/api/chat/config` field `ollama`); keys only from env
   (`OLLAMA_PROXY_KEY`, `OLLAMA_MCP_KEY`, URL default `OLLAMA_PROXY_URL`); `OLLAMA_TIMEOUT` / `OLLAMA_MAX_TOOL_ROUNDS` (tool budget) are defaults for `ollama.timeout` / `ollama.max_tool_rounds` (null = .env, see `_ollama_cfg()`) — `/api/chat/config` reports only
   `*_key_set`, the log stores the payload via `loggable()` (no `mcp_key`). `GET /api/chat/models` (Ollama models
   without tool support hidden); `PUT /api/chat/model` → 409 on a backend change with a non-empty history (the widget
@@ -68,8 +68,8 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   (`POST /api/chat/config/test` accepts `ollama_url`). Phase 2 (live): the service reads the proxy's NDJSON stream
   (`run_stream()`), `StepRecorder` condenses it into `chat_state.pending.steps` / `partial` (rev bump ≤ 2/s, shown by
   the normal history polling), the finished entry keeps `meta.steps` (no excerpts), `meta.thinking`,
-  `meta.request_not_finished`; `PUT /api/chat/think` (global, in `features.think`). Widget: live view
-  steps / thinking / off (`<prefix>_ui.live`), collapsed timeline, „unvollständig“ box with finish button, Retry /
+  `meta.request_not_finished`; thinking mode = setting `ollama.think` (default on, settings form › Ollama; global, in `features.think`). Widget: live view
+  steps / thinking / off (setting `ollama.live` → `features.live`, the chip only shows it; PUT config bumps `rev`), collapsed timeline, „unvollständig“ box with finish button, Retry /
   Proceed on the last error. Phase 3 (files): payload `rich_output` + `file_mode` (config `ollama.file_mode`,
   default `session`) + `session_id`; `chat_state.ollama_session` (id from `information.session`, cleared by
   `_chat_reset()`; created by `POST /sessions` when an upload comes first). `GET /api/chat/file?path=` (path via
@@ -77,7 +77,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   `CHATBOT_UPLOAD_MAX_BYTES`, default 20 MB — the apps' nginx / Express body limits must allow it) pass through to
   the proxy; `attachments` of `/api/chat/message` only `uploads/…` paths. Widget: ```` ```svg ```` blocks as
   `<img data:>`, `[x](workspace:path)` → `a.cv-ws-link` chip + image thumb (blob via `chat/file`), overlay, 📎 +
-  drag & drop (`features.attach`), generated images as chips. Phase 4: `location` of `/api/chat/message` (checked by `clean_location()`, only to the proxy,
+  drag & drop onto the whole input row (`.cv-drop` while a file is over it; `features.attach`), generated images as chips. Phase 4: `location` of `/api/chat/message` (checked by `clean_location()`, only to the proxy,
   never logged; widget switch in the model menu, `<prefix>_ui.loc`, secure context only), `GET/PATCH/DELETE
   /api/chat/sessions[/id]` (archive pass-through), `GET /api/chat/export` (Markdown; header button `#cv-chat-export`).
 **Power switch** (`backends/ollama_switch.py`, env `OLLAMA_SWITCH_URL` / `OLLAMA_SWITCH_KEY`, key only in the `X-API-Key` header, never logged): `GET/POST /api/chat/ollama/power`; switch-on only by button (error entry `meta.power_off`, model menu „Ollama starten“), heartbeat task while Ollama is active and the chat in use (`OLLAMA_SWITCH_HEARTBEAT` / `_IDLE`). Tests: `test_ollama_switch.py`.
@@ -85,8 +85,9 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   apps' settings pages (other repos) still need the Ollama section. Tests: `service/tests/test_ollama_backend.py`.
 - **Shared conversation** (`chat_state`, memory only): history, session id, running request and token usage live in
   the service — every browser shows the same chat. Widget syncs via `GET /api/chat/history?rev=N` (2 s while a
-  request runs, else 10 s / 60 s hidden). „Neu“ = `POST /api/chat/reset`; every reset (`_chat_reset()`) also clears
-  the log. `POST /api/chat/message` → 409 while a request runs; result / error appended by `_chat_finish()`.
+  request runs, else 10 s / 60 s hidden). „Neu“ = `POST /api/chat/reset`; „Session löschen“ = `DELETE /api/chat/session` (first the archived Ollama
+  folder of the conversation — already gone = fine, any other error leaves the chat untouched —, then the reset);
+  every reset (`_chat_reset()`) also clears the log. `POST /api/chat/message` → 409 while a request runs; result / error appended by `_chat_finish()`.
 - **View context**: the widget sends `context` from `ChatbotHost.viewContext()`; `_context_line()` sanitises it
   (no brackets / control chars, length limits) → `[Ansicht: …]` / `[View: …]` before the prompt.
 - **Config** `data/chatbot-config.json` (`{enabled, proxy, timeout, mcp_url?}`), `GET/PUT /api/chat/config`;
@@ -110,7 +111,7 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
 - **Settings form** `chat-settings.js` (served as `/api/chat/settings.js`, public like the widget):
   `window.cvChatSettings.mount(container, opts)` → `{load()}` builds the whole form of the service config (enable,
   group Claude proxy: `claude_enabled`, proxy, timeout, MCP URL (only with `cfg.mcp`), Test; group Ollama (only with
-  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, key status, Test; Save, export
+  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, thinking mode, live view, key status, Test; Save, export
   link, read-only system prompt). `opts`: `apiBase`, `lang` + `strings`, `idPrefix` / `testIdPrefix` (Kanban
   `chatbot` → ids `chatbotProxy` …, test ids `chatbot-proxy` …), `classes` (the host's form classes;
   `chatbot-group*` / `chatbot-check*` / `chatbot-prompt` are fixed), `appUrl()`, `exportHref`, `composeDir`, `unavailableText()`,
@@ -131,6 +132,9 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
   `--chat-dock-top` = where the column starts. Phones: `layoutPanel()` keeps the panel inside the visual viewport
   and below the safe area. Markdown: `renderMarkdown()` / `renderLists()` / tables with `.cv-nw` / `.cv-table-wrap`.
   Session timer (`timeout_s` from the service), slow-request hint with cancel after 120 s, ESC cancels (confirm).
+- Header: burger, title, icons, close. Icons New (+) and Delete current session (trash, only with a history) give way
+  to the burger menu when the panel is narrower than 500 px (Delete) / 455 px (New) — `ICON_MIN` in `placeActions()`,
+  host override `headerIconMin {id: px}`, re-checked on panel resize; phone: always in the menu.
 - Keys typed in the panel stay in the chat (`keydown` / `keyup` / `keypress` stop at `#cv-chat-panel`): the host's shortcuts (Kanban: Enter = save + close the card dialog, Esc = close a dialog) never see them, an open dialog stays open; Esc in the chat only cancels a running request (`askCancel`).
 - View context: the host's `viewContext()` (copied, never changed); `url` added as origin + path + hash (no query string — may hold tokens) when the host gives none. The service drops URLs over 300 chars instead of cutting them.
 - localStorage only `<prefix>_ui` and `<prefix>_draft` (every access in try/catch).
