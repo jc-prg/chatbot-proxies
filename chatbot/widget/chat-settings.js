@@ -1,7 +1,7 @@
 /**
  * Settings form of the chatbot service (chatbot repo, widget/; served by the service as /api/chat/settings.js).
  * The config lives in the service: GET / PUT /api/chat/config, diagnosis POST /api/chat/config/test,
- * system prompt GET /api/chat/system-prompt. The host app only gives it a container and its own classes:
+ * system prompt GET /api/chat/system-prompt, MCP servers + key name per backend GET /api/chat/mcp-info. The host app only gives it a container and its own classes:
  *
  *   const form = window.cvChatSettings.mount(container, opts);   // builds the markup once
  *   form.load();                                                 // (re)loads the config from the service
@@ -47,6 +47,7 @@
       noAnswer: 'Der Chatbot-Dienst antwortet nicht (HTTP {status}). Starten (im Ordner {dir}): docker compose up -d chatbot',
       unreachable: 'Der Chatbot-Dienst ist nicht erreichbar.', notReachable: 'Nicht erreichbar.',
       connError: 'Verbindungsfehler',
+      mcpServers: 'MCP-Server', mcpKey: 'Schlüssel', mcpNone: 'keine', mcpTools: '{n} Tools', mcpKeyUnknown: 'unbekannt',
     },
     en: {
       enable: 'Enable chat bot', enableDesc: 'Assistant at the bottom right.',
@@ -72,6 +73,7 @@
       noAnswer: 'The chatbot service does not answer (HTTP {status}). Start it (in the folder {dir}): docker compose up -d chatbot',
       unreachable: 'The chatbot service is not reachable.', notReachable: 'Not reachable.',
       connError: 'Connection error',
+      mcpServers: 'MCP servers', mcpKey: 'Key', mcpNone: 'none', mcpTools: '{n} tools', mcpKeyUnknown: 'unknown',
     },
   };
   const DEFAULT_CLASSES = {
@@ -107,6 +109,8 @@
     const text = (id, tid, type = 'text', extra = '') =>
       `<input ${a(id, tid)} class="${C.input}" type="${type}" autocomplete="off" spellcheck="false"${extra}>`;
     const resultBox = (id, tid) => `<div ${a(id, tid)} class="${C.result} chatbot-checks" style="display:none"></div>`;
+    // MCP servers + key name of one backend (GET /api/chat/mcp-info), filled after load()
+    const mcpBox = (id, tid) => `<div class="${C.hint} chatbot-mcp" ${a(id, tid)} hidden></div>`;
     const group = (id, tid, title, body, hidden) => `
       <details class="chatbot-group" ${a(id, tid)}${hidden ? ' style="display:none"' : ''}>
         <summary><span class="chatbot-group-title">${title}</span><span class="chatbot-group-ok" ${a(id + 'Ok', tid + '-ok')} title="${esc(t('configured'))}" hidden>✓</span></summary>
@@ -123,6 +127,7 @@
           ${field('Timeout', t('timeout'), `<input ${a('Timeout', 'timeout')} class="${C.input}" type="number" step="10">`)}
           ${field('McpUrl', t('mcpUrl'), text('McpUrl', 'mcp-url', 'url'), 'McpRow')}
           <p class="${C.hint}">${t('defaultsHint')}</p>
+          ${mcpBox('ClaudeMcp', 'claude-mcp')}
           <div class="${C.actions}"><button class="${C.btn}" ${a('TestBtn', 'test')}>${t('test')}</button></div>
           ${resultBox('Result', 'result')}`)}
         ${group('Ollama', 'ollama', t('ollamaGroup'), `
@@ -139,6 +144,7 @@
               <option value="steps">${t('liveSteps')}</option><option value="thinking">${t('liveThinking')}</option><option value="off">${t('liveOff')}</option></select>`)}
           <p class="${C.hint}" ${a('OllamaKeys', 'ollama-keys')}></p>
           <p class="${C.hint}">${t('keysHint')}</p>
+          ${mcpBox('OllamaMcp', 'ollama-mcp')}
           <div class="${C.actions}"><button class="${C.btn}" ${a('OllamaTestBtn', 'ollama-test')}>${t('test')}</button></div>
           ${resultBox('OllamaResult', 'ollama-result')}`, true)}
         <div class="${C.actions} chatbot-save-row">
@@ -238,6 +244,33 @@
       };
     }
 
+    /** One backend's MCP servers and key name (never the key itself). */
+    function renderMcp(id, tid, info) {
+      const el = $(id);
+      if (!info) { el.hidden = true; return; }
+      const servers = (info.servers || []).map(s => {
+        const n = s.tools == null ? '' : ` (${esc(t('mcpTools', { n: s.tools }))})`;
+        const title = [s.description, s.url].filter(Boolean).join(' · ');
+        return `<span class="chatbot-mcp-server"${title ? ` title="${esc(title)}"` : ''}><code>${esc(s.name)}</code>${n}</span>`;
+      }).join(', ');
+      const key = info.key_name ? esc(info.key_name) : (info.servers || []).length ? esc(t('mcpKeyUnknown')) : '–';
+      const note = info.error || info.note;
+      el.innerHTML = `<div data-testid="${T}-${tid}-servers"><strong>${esc(t('mcpServers'))}:</strong> ${servers || esc(t('mcpNone'))}</div>`
+        + `<div data-testid="${T}-${tid}-key"><strong>${esc(t('mcpKey'))}:</strong> ${key}</div>`
+        + (note ? `<div class="chatbot-mcp-note">${esc(note)}</div>` : '');
+      el.hidden = false;
+    }
+
+    async function loadMcp() {
+      try {
+        const r = await fetch(API + 'chat/mcp-info');
+        if (!r.ok) return;
+        const d = await r.json();
+        renderMcp('ClaudeMcp', 'claude-mcp', d.claude);
+        renderMcp('OllamaMcp', 'ollama-mcp', d.ollama);
+      } catch (_) { /* service down: the boxes stay hidden */ }
+    }
+
     function unavailable(msg) {
       $('Unavailable').textContent = msg;
       $('Unavailable').style.display = '';
@@ -273,6 +306,7 @@
         updateBadges();
         loaded = true;
         loadPrompt();
+        loadMcp();
       } catch (_) {
         unavailable(t('unreachable'));
       }
@@ -299,6 +333,7 @@
         window.cvChatSetEnabled?.(d.enabled !== false);
         try { opts.onSaved?.(d); } catch (_) { /* host hook */ }
         loadPrompt();
+        loadMcp();
       } catch (_) { showResult(`✗ ${esc(t('connError'))}`, false); }
     });
 

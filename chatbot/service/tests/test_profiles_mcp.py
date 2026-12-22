@@ -39,9 +39,9 @@ def test_unknown_profile_refused(tmp_path):
 
 
 def test_profile_settings(kanban, cvapp):
-    assert kanban.LANG == "en" and not kanban.PROVISION_ENABLED and kanban.MCP_PROFILE == {"name": "kanban"}
+    assert kanban.LANG == "en" and not kanban.PROVISION_ENABLED and kanban.MCP_PROFILE == {"name": "kanban", "key_info": "auth/key-info"}
     assert cvapp.LANG == "de" and cvapp.PROVISION_ENABLED
-    assert cvapp.MCP_PROFILE == {"name": "kanban", "key_env": "KANBAN_MCP_KEY"} and cvapp.mcp_state["key"] is None
+    assert cvapp.MCP_PROFILE == {"name": "kanban", "key_env": "KANBAN_MCP_KEY", "key_info": "auth/key-info"} and cvapp.mcp_state["key"] is None
     assert "mcp__kanban" in kanban.SYSTEM_PROMPT_TEMPLATE or "kanban" in kanban.SYSTEM_PROMPT_TEMPLATE
     assert "CV-App" in cvapp.SYSTEM_PROMPT_TEMPLATE
 
@@ -371,3 +371,31 @@ def test_prompt_without_tool_list_has_no_placeholder(kanban, monkeypatch):
     _stub_tools(monkeypatch, kanban, [], status=401)
     text = asyncio.run(kanban._render_system_prompt("http://x/"))
     assert "{{available_tools}}" not in text and "Enabled for this session" not in text
+
+
+# ── MCP servers + key name of the Claude backend (GET /api/chat/mcp-info) ──────
+
+def test_mcp_info_claude_server_and_key_name(kanban, monkeypatch):
+    _stub_tools(monkeypatch, kanban, ["list_boards", "get_card"])
+    calls = []
+
+    class R:
+        status_code = 200
+        def json(self): return {"type": "scoped", "id": "k1", "label": "Chat bot (internal)", "boards": "*"}
+
+    async def get(self, url, **k):
+        calls.append((url, k["headers"]))
+        return R()
+    monkeypatch.setattr(kanban.httpx.AsyncClient, "get", get, raising=False)
+    kanban._key_name_cache.clear()
+    from fastapi.testclient import TestClient
+    d = TestClient(kanban.app).get("/api/chat/mcp-info").json()
+    assert d["claude"]["servers"] == [{"name": "kanban", "url": kanban._mcp_url(), "tools": 2}]
+    assert d["claude"]["key_name"] == "Chat bot (internal)"
+    assert calls == [("http://app/api/auth/key-info", {"Authorization": f"Bearer {KEY}"})]
+    assert KEY not in json.dumps(d)
+
+
+def test_mcp_info_claude_static_key_missing(cvapp):
+    info = asyncio.run(cvapp._claude_mcp_info())
+    assert info["servers"] == [] and info["key_name"] is None and "KANBAN_MCP_KEY" in info["note"]

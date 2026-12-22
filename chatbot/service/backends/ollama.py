@@ -87,6 +87,30 @@ async def fetch_health(client_factory, url: str) -> dict:
     return await _call(client_factory, url, "GET", "/health", 40, params={"deep": "1"})
 
 
+UPSTREAM_SEP = "__"   # the MCP server names tools of other MCP servers <server>__<tool>
+
+
+async def fetch_mcp_info(client_factory, url: str) -> dict:
+    """MCP servers and key name of the MCP key (GET /mcp/tools of the proxy, X-MCP-Key = OLLAMA_MCP_KEY or the
+    proxy's own MCP_ACCESS_KEY): {key_name, servers: [{name, description, tools}]}. Tools of other MCP servers are
+    counted by their name prefix; key_name / the servers' list are missing with an older proxy / MCP server."""
+    data = await _call(client_factory, url, "GET", "/mcp/tools", 30)
+    tools = [str(t) for t in data.get("tools") or [] if t]
+    counts: dict = {}
+    for t in tools:
+        server = t.split(UPSTREAM_SEP, 1)[0] if UPSTREAM_SEP in t else ""
+        counts[server] = counts.get(server, 0) + 1
+    servers = [{"name": str(data.get("server") or "mcp-workspace"), "description": "", "tools": counts.pop("", 0)}]
+    for s in data.get("mcp_servers") or []:
+        if isinstance(s, dict) and s.get("name"):
+            name = str(s["name"])
+            servers.append({"name": name, "description": str(s.get("description") or "")[:200],
+                            "tools": counts.pop(name, 0)})
+    servers += [{"name": n, "description": "", "tools": c} for n, c in sorted(counts.items())]   # older MCP server
+    key_name = data.get("key_name")
+    return {"key_name": str(key_name)[:200] if key_name else None, "servers": servers}
+
+
 def build_history(history: list[dict], max_messages: int = HISTORY_MAX_MESSAGES,
                   max_chars: int = HISTORY_MAX_CHARS) -> list[dict]:
     """Verlauf des gemeinsamen Gesprächs → history des Proxys: nur user/assistant (Fehler weg), Tool-Notiz

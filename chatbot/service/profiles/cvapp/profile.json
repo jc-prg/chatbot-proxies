@@ -2,7 +2,7 @@
   "app_name": "CV-App",
   "lang": "de",
   "provision": true,
-  "mcp": { "name": "kanban", "key_env": "KANBAN_MCP_KEY" },
+  "mcp": { "name": "kanban", "key_env": "KANBAN_MCP_KEY", "key_info": "auth/key-info" },
   "tools": null,
   "backends": { "ollama": { "system_prompt": "system_prompt.ollama.md" } },
   "compose_dir": "CV-App",

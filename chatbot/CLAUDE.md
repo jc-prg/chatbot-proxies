@@ -36,7 +36,8 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   `provision` (push KI-Skills + `api_client.py` to the proxy's workdir — cvapp only), `mcp` (`{name}`: the app's MCP
   server is handed to Claude), `tools` (replaces `--tools` of the proxy; `""` = no built-in tools), `isolated`
   (proxy runs Claude in an empty dir instead of `CLAUDE_SOCKET_WORKDIR`: no CLAUDE.md / project settings), `record_labels`,
-  `compose_dir` / `settings_path` (hint texts), `context_hash_routes` (`(#/view)` in the context line).
+  `compose_dir` / `settings_path` (hint texts), `context_hash_routes` (`(#/view)` in the context line), `mcp.key_info`
+  (path relative to `CHATBOT_MCP_URL_INTERNAL` that names the access key — Kanban `auth/key-info` → `label`).
   New app = new profile folder + its system prompt; unknown profile names stop the service at start.
 - **MCP profiles** (Kanban): the app sends its own access key in the internal header `X-Chat-Mcp-Key` with every
   request (Kanban: `internalKey()`, memory only). The service keeps the latest one in memory (`mcp_state`, never
@@ -47,6 +48,11 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   stage reports „nicht eingerichtet“ instead of an error. CV-App keeps its shell tools and workdir (`api_client.py`). `CHATBOT_MCP_URL` = where Claude **on the host** reaches the app
   (config `mcp_url` overrides); `CHATBOT_MCP_URL_INTERNAL` = where the service checks it (diagnosis stage `mcp`,
   `tools/list`).
+- **`GET /api/chat/mcp-info`** (settings form, both groups): per backend the MCP servers its model gets and the access
+  key's **name** (never the key). Claude: only the app's server (the proxy uses `--strict-mcp-config`), tool count from
+  `_mcp_tool_names()`, name via `mcp.key_info` (`_mcp_key_name()`, 60 s cache, key only hashed). Ollama: proxy
+  `GET /mcp/tools` (`fetch_mcp_info()`: `server` + `mcp_servers` + `key_name` of the MCP server's `/sessions/info`;
+  tools `<server>__<tool>` counted per server); only while Ollama is enabled.
 - **`{{available_tools}}`** (system prompt placeholder, `_available_tools_text`): `tools/list` of the app's MCP server with the current key (internal URL, 60 s cache, key only hashed) → names of the tools this key really allows; the prompt tells Claude to offer / greet only with those areas. Empty when not checkable.
 - **Proxy `/run`**: `prompt`, `claude_session_id` (→ `--resume`), `system_prompt` (first message only →
   `--append-system-prompt`), `model`, `timeout`; optional `mcp_config` (written to a 0600 temp file, `--mcp-config
@@ -111,7 +117,9 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
 - **Settings form** `chat-settings.js` (served as `/api/chat/settings.js`, public like the widget):
   `window.cvChatSettings.mount(container, opts)` → `{load()}` builds the whole form of the service config (enable,
   group Claude proxy: `claude_enabled`, proxy, timeout, MCP URL (only with `cfg.mcp`), Test; group Ollama (only with
-  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, thinking mode, live view, key status, Test; Save, export
+  `cfg.ollama_available`): enabled, url, model, timeout, file mode, tools, skills, thinking mode, live view, key status, Test;
+  in both groups the MCP servers + key name (`#<prefix>ClaudeMcp` / `OllamaMcp`, test ids `…-claude-mcp-servers` / `-key`,
+  `…-ollama-mcp-…`, from `GET /api/chat/mcp-info` after load and save); Save, export
   link, read-only system prompt). `opts`: `apiBase`, `lang` + `strings`, `idPrefix` / `testIdPrefix` (Kanban
   `chatbot` → ids `chatbotProxy` …, test ids `chatbot-proxy` …), `classes` (the host's form classes;
   `chatbot-group*` / `chatbot-check*` / `chatbot-prompt` are fixed), `appUrl()`, `composeDir`, `unavailableText()`,

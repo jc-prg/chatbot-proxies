@@ -24,7 +24,7 @@ import os
 import sys
 import time
 import uuid
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from pathlib import Path
 from typing import Optional
 
@@ -132,6 +132,7 @@ TEXTS = {
         "ollama_timeout_range": "Ollama-Timeout muss zwischen {min} und {max} s liegen",
         "ollama_rounds_range": "Tool-Budget (max. Tool-Runden) muss zwischen {min} und {max} liegen",
         "ollama_no_url": "Keine Ollama-Proxy-URL eingetragen (Einstellungen oder OLLAMA_PROXY_URL).",
+        "ollama_off": "Ollama ist abgeschaltet",
         "ollama_unreachable": "Ollama-Proxy nicht erreichbar.",
         "ollama_power_off": "Der Ollama-Server ist ausgeschaltet.",
         "c_ollama_power": "Ollama-Schalter", "ollama_power_unset": "nicht eingerichtet (OLLAMA_SWITCH_URL / OLLAMA_SWITCH_KEY)",
@@ -232,6 +233,7 @@ TEXTS = {
         "ollama_timeout_range": "Ollama timeout must be between {min} and {max} s",
         "ollama_rounds_range": "Tool budget (max tool rounds) must be between {min} and {max}",
         "ollama_no_url": "No Ollama proxy URL set (settings or OLLAMA_PROXY_URL).",
+        "ollama_off": "Ollama is switched off",
         "ollama_unreachable": "Ollama proxy not reachable.",
         "ollama_power_off": "The Ollama server is switched off.",
         "c_ollama_power": "Ollama switch", "ollama_power_unset": "not set up (OLLAMA_SWITCH_URL / OLLAMA_SWITCH_KEY)",
@@ -717,6 +719,63 @@ async def _mcp_tool_names() -> Optional[list]:
         _mcp_tools_cache.clear()
         _mcp_tools_cache[ck] = (time.time(), names)
     return names
+
+
+_key_name_cache: dict = {}   # sha256(key) -> (ts, name); the key itself is never stored
+
+
+async def _mcp_key_name() -> Optional[str]:
+    """Name of the current access key at the app (profile mcp.key_info, a path relative to the MCP URL —
+    Kanban: GET /api/auth/key-info → label), 60 s cache; None = not available."""
+    key, path = mcp_state["key"], (MCP_PROFILE or {}).get("key_info")
+    if not (key and path and MCP_URL_INTERNAL):
+        return None
+    ck = hashlib.sha256(key.encode()).hexdigest()
+    hit = _key_name_cache.get(ck)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get(urljoin(MCP_URL_INTERNAL, path), headers={"Authorization": f"Bearer {key}"})
+        data = r.json() if r.status_code == 200 else {}
+    except Exception:
+        return None
+    name = data.get("label") or data.get("name") or ({"env": "API_KEY (.env)"}.get(data.get("type")) if data else None)
+    name = str(name)[:200] if name else None
+    _key_name_cache.clear()
+    _key_name_cache[ck] = (time.time(), name)
+    return name
+
+
+async def _claude_mcp_info() -> dict:
+    """MCP servers Claude gets (only the app's: the proxy runs with --strict-mcp-config) and the key's name."""
+    if not MCP_PROFILE:
+        return {"servers": [], "key_name": None}
+    if not _mcp_enabled():
+        return {"servers": [], "key_name": None, "note": _t("mcp_env_off", env=MCP_KEY_ENV)}
+    names = await _mcp_tool_names()
+    server = {"name": MCP_PROFILE.get("name") or "app", "url": _mcp_url(), "tools": len(names) if names else None}
+    out = {"servers": [server], "key_name": await _mcp_key_name()}
+    if not mcp_state["key"]:
+        out["note"] = _t("mcp_no_key")
+    return out
+
+
+async def _ollama_mcp_info() -> Optional[dict]:
+    """MCP servers and key name of the Ollama proxy's MCP key; None when Ollama is not available here."""
+    if not OLLAMA_PROMPT_TEMPLATE:
+        return None
+    if not config["ollama"].get("enabled"):
+        return {"servers": [], "key_name": None, "note": _t("ollama_off")}
+    url = _ollama_url()
+    if not url:
+        return {"servers": [], "key_name": None, "note": _t("ollama_no_url")}
+    try:
+        return await ollama_backend.fetch_mcp_info(_ollama_client, url)
+    except ollama_backend.OllamaError as e:
+        if e.status == 400 and "mcp_key" in (e.detail or ""):
+            return {"servers": [], "key_name": None, "note": _t("ollama_mcp_no_key")}
+        return {"servers": [], "key_name": None, "error": _ollama_error_text(e, 30)}
 
 
 async def _available_tools_text() -> str:
@@ -1596,6 +1655,16 @@ async def test_proxy(req: ProxyTestRequest, x_api_key: Optional[str] = Header(de
     proxy = _validate_proxy(req.proxy) if req.proxy is not None else config["proxy"]
     ollama_url = (_validate_ollama_url(req.ollama_url) or _ollama_url()) if req.ollama_url is not None else None
     return await _diagnose(proxy, fresh=True, ollama_url=ollama_url, proxy_test=req.proxy is not None and bool(req.claude_test))
+
+
+@app.get("/api/chat/mcp-info")
+async def mcp_info(x_chat_mcp_key: Optional[str] = Header(default=None)):
+    """Per backend the MCP servers its model gets and the name of the access key (never the key):
+    {claude: {servers: [{name, url, tools}], key_name, note?}, ollama: {servers: [{name, description, tools}],
+    key_name, note? | error?} | null}."""
+    _remember_mcp_key(x_chat_mcp_key)
+    claude, ollama = await asyncio.gather(_claude_mcp_info(), _ollama_mcp_info())
+    return {"claude": claude, "ollama": ollama}
 
 
 @app.get("/api/chat/system-prompt")

@@ -555,3 +555,34 @@ def test_load_session_builds_history(monkeypatch):
     assert main.logs[1]["request_context"].startswith("[View: Area Board") and main.logs[0]["raw"]["tool_calls"] == [{"name": "x"}]
     assert main.logs[0]["elapsed_ms"] == 5 and main.logs[0]["session_id"] == detail["id"]
     main._chat_reset()
+
+
+# ── MCP servers + key name (settings form, GET /api/chat/mcp-info) ──────────────
+
+def test_mcp_info_ollama_servers_and_key_name(svc, monkeypatch):
+    def handler(r):
+        assert r.url.path == "/mcp/tools"
+        return httpx.Response(200, json={
+            "tools": ["list_dir", "read_file", "kanban__list_boards", "kanban__get_card", "old__x"],
+            "file_modes": ["session"], "key_name": "chatbot", "server": "mcp-workspace",
+            "mcp_servers": [{"name": "kanban", "description": "Boards"}]})
+    mock(svc, monkeypatch, handler)
+    info = asyncio.run(svc._ollama_mcp_info())
+    assert info["key_name"] == "chatbot"
+    assert info["servers"] == [{"name": "mcp-workspace", "description": "", "tools": 2},
+                               {"name": "kanban", "description": "Boards", "tools": 2},
+                               {"name": "old", "description": "", "tools": 1}]
+    assert "mcp-secret-key" not in json.dumps(info)
+
+
+def test_mcp_info_ollama_older_proxy_and_errors(svc, monkeypatch):
+    mock(svc, monkeypatch, lambda r: httpx.Response(200, json={"tools": ["list_dir"]}))
+    info = asyncio.run(svc._ollama_mcp_info())
+    assert info == {"key_name": None, "servers": [{"name": "mcp-workspace", "description": "", "tools": 1}]}
+    mock(svc, monkeypatch, lambda r: httpx.Response(400, json={
+        "error": "tools requested but no MCP access key is configured (MCP_ACCESS_KEY) or given ('mcp_key')"}))
+    assert asyncio.run(svc._ollama_mcp_info())["note"] == svc._t("ollama_mcp_no_key")
+    mock(svc, monkeypatch, lambda r: (_ for _ in ()).throw(httpx.ConnectError("down")))
+    assert asyncio.run(svc._ollama_mcp_info())["error"]
+    svc.config["ollama"]["enabled"] = False
+    assert asyncio.run(svc._ollama_mcp_info()) == {"servers": [], "key_name": None, "note": svc._t("ollama_off")}

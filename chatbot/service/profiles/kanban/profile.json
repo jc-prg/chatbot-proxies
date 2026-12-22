@@ -2,7 +2,7 @@
   "app_name": "Kanban",
   "lang": "en",
   "provision": false,
-  "mcp": { "name": "kanban" },
+  "mcp": { "name": "kanban", "key_info": "auth/key-info" },
   "tools": "",
   "isolated": true,
   "backends": { "ollama": { "system_prompt": "system_prompt.ollama.md" } },
