@@ -1,6 +1,11 @@
 # Changelog
 
-Versions follow [SemVer](https://semver.org/) (`VERSION`, tags `vX.Y.Z`). Release process: see `CLAUDE.md` › Release.
+Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
+
+## v0.2.8 — 2026-12-22
+
+- The chatbot is now the part `chatbot/` of a combined repo with its backends (`proxy-claude/`, `proxy-ollama/`): the apps build it with `CHATBOT_SRC=<repo>/chatbot` (dockerfile `service/Dockerfile` as before)
+- Diagnosis hints name the new setup: `proxy-claude/install.sh`, settings `CLAUDE_SOCKET_PATH` / `CLAUDE_SOCKET_WORKDIR` / `CLAUDE_BIN` in the repo's `.env` instead of `~/.config/claude-proxy/env`
 
 ## v0.2.7 — 2026-12-22
 
