@@ -62,7 +62,7 @@ Session API on the MCP port (same key headers as `/mcp`, JSON):
 
 | Method & path | Purpose |
 |---|---|
-| `GET /sessions/info` | `{file_modes, ttl_days, ttl_range}` of the key (`ttl_days` = its default lifetime of new sessions; also for keys without `session`) |
+| `GET /sessions/info` | `{file_modes, ttl_days, ttl_range, key_name, server, mcp_servers}` of the key (`ttl_days` = its default lifetime of new sessions; also for keys without `session`; `key_name` = the key's name, `server` = this server's MCP name `mcp-workspace`, `mcp_servers` = `[{name, description}]` of the enabled other MCP servers the key may use – no URLs or headers) |
 | `POST /sessions` | `{ttl_days?, title?}` → 201 `{id, key_id, key_name, title, created_at, last_used_at, expires_at, turns, bytes}` |
 | `GET /sessions` | The key's sessions that have not expired: `{sessions: [...], ttl_days}`. With `?q=text` only sessions whose title, id or conversation (prompts, answers, errors; case-insensitive substring; no file contents) contain the text, each with `matches: [{where: title\|id\|prompt\|answer\|error, turn, snippet}]` (up to 3) |
 | `GET /sessions/{id}` | Metadata plus `transcript` (list of turns) and `files: [{path, size, modified}]`, `truncated`; `?brief=1` = metadata only |

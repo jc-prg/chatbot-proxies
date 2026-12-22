@@ -188,7 +188,9 @@ def test_session_mode_end_to_end(servers, workspace):
     assert api(mcp_url, long_ttl, "GET", "/sessions/info")[1]["ttl_days"] == 30
     assert api(mcp_url, long_ttl, "POST", "/sessions")[1]["expires_at"] > time.time() + 29.9 * 86400
 
-    assert api(mcp_url, dir_only, "GET", "/sessions/info")[1]["file_modes"] == ["directory"]
+    info = api(mcp_url, dir_only, "GET", "/sessions/info")[1]
+    assert info["file_modes"] == ["directory"]
+    assert info["server"] == "mcp-workspace" and info["mcp_servers"] == [] and isinstance(info["key_name"], str)
     assert api(mcp_url, secret, "GET", "/sessions/info")[1]["file_modes"] == ["directory", "session"]
     status, s = api(mcp_url, secret, "POST", "/sessions", json={"ttl_days": 2, "title": "Report"})
     assert status == 201

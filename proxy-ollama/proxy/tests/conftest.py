@@ -171,6 +171,7 @@ class FakeSessions(SessionClient):
         self.models_endpoint = models_endpoint      # False = an older MCP server without GET /models
         self.sessions: dict = {}
         self.turns: dict = {}
+        self.info_extra: dict = {}   # key_name / server / mcp_servers of a newer MCP server
         self.requests: list = []
 
     async def request(self, access_key, method, path, json=None):
@@ -181,7 +182,7 @@ class FakeSessions(SessionClient):
                 return 404, {"error": "not found"}
             return 200, {"models": self.models_right}
         if path == "/sessions/info":
-            return 200, {"file_modes": self.file_modes, "ttl_days": 7, "ttl_range": [1, 30]}
+            return 200, {"file_modes": self.file_modes, "ttl_days": 7, "ttl_range": [1, 30], **self.info_extra}
         if "session" not in self.file_modes:
             return 403, {"error": "session mode is not permitted", "code": "session_mode_not_allowed"}
         if path == "/sessions" and method == "POST":

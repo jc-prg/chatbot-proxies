@@ -1199,8 +1199,11 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
     async def mcp_tools(request: Request) -> Response:
         async def work(mcp):
             info = await runner.sessions.info(mcp_key_of(request))
-            return JSONResponse({"tools": list(mcp.tools), "file_modes": info["file_modes"],
-                                 "session_ttl_days": info.get("ttl_days"), "session_ttl_range": info.get("ttl_range")})
+            out = {"tools": list(mcp.tools), "file_modes": info["file_modes"],
+                   "session_ttl_days": info.get("ttl_days"), "session_ttl_range": info.get("ttl_range")}
+            # key name + MCP servers of the key (older MCP servers send neither)
+            out.update({k: info[k] for k in ("key_name", "server", "mcp_servers") if k in info})
+            return JSONResponse(out)
         return await file_endpoint(request, work)
 
     async def session_api(request: Request) -> Response:

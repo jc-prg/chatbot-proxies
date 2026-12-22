@@ -596,6 +596,14 @@ def test_mcp_tools_endpoint(client, bridge):
     assert bridge.keys[-1] == "mcpk_default"
 
 
+def test_mcp_tools_passes_key_name_and_servers(client, bridge):
+    bridge.sessions.info_extra = {"key_name": "chatbot", "server": "mcp-workspace",
+                                  "mcp_servers": [{"name": "kanban", "description": ""}]}
+    r = client.get("/mcp/tools", headers=H).json()
+    assert r["key_name"] == "chatbot" and r["server"] == "mcp-workspace"
+    assert r["mcp_servers"] == [{"name": "kanban", "description": ""}]
+
+
 def test_file_download_reads_in_chunks(client, bridge):
     bridge.files["docs/report v1.md"] = b"# Report\nhello world\n"
     assert client.get("/file?path=docs/report.md").status_code == 401

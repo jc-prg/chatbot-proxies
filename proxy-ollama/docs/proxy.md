@@ -99,7 +99,7 @@ in the MCP access log:
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /mcp/tools` | `{"tools": [...], "file_modes", "session_ttl_days", "session_ttl_range"}` – the tools and file modes of the MCP key (the client offers uploads only with `write_file`) |
+| `GET /mcp/tools` | `{"tools": [...], "file_modes", "session_ttl_days", "session_ttl_range", "key_name", "server", "mcp_servers"}` – the tools and file modes of the MCP key (the client offers uploads only with `write_file`); `key_name` / `server` / `mcp_servers` from the MCP server's `GET /sessions/info` (missing with an older MCP server; the chat bot's settings show them) |
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `OLLAMA_PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
 | `GET\|POST /sessions` (`GET ?q=text` searches titles and conversations), `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
 | `POST /upload?name=<file name>` | Raw body (≤ `OLLAMA_PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |

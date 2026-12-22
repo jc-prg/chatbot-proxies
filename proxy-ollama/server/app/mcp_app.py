@@ -71,6 +71,7 @@ SERVER_INSTRUCTIONS = (
 
 
 SESSION_BODY_MAX = 2_000_000
+SERVER_NAME = "mcp-workspace"   # MCP serverInfo name; also in GET /sessions/info
 
 
 class SessionApiError(Exception):
@@ -125,7 +126,7 @@ class McpService:
     def __init__(self, settings: Settings, db: Database):
         self.settings = settings
         self.db = db
-        self.server: Server = Server("mcp-workspace", version=__version__, instructions=SERVER_INSTRUCTIONS)
+        self.server: Server = Server(SERVER_NAME, version=__version__, instructions=SERVER_INSTRUCTIONS)
         self.server.list_tools()(self._list_tools)
         self.server.call_tool(validate_input=False)(self._call_tool)
         self.manager = StreamableHTTPSessionManager(app=self.server, json_response=True, stateless=True)
@@ -305,8 +306,12 @@ class McpService:
         try:
             if request.url.path.rstrip("/").endswith("/sessions/info"):
                 action = "GET /sessions/info"
+                # key name and the MCP servers the key reaches: shown by clients (chat bot settings), no secrets
+                servers = [{"name": r["name"], "description": r.get("description") or ""}
+                           for r in self.upstreams.granted_rows(kc)]
                 return JSONResponse({"file_modes": kc.file_modes, "ttl_days": kc.session_ttl_days,
-                                     "ttl_range": [SESSION_TTL_MIN, SESSION_TTL_MAX]})
+                                     "ttl_range": [SESSION_TTL_MIN, SESSION_TTL_MAX], "key_name": kc.name,
+                                     "server": SERVER_NAME, "mcp_servers": servers})
             if not kc.session_allowed:
                 raise SessionApiError(403, "session mode is not permitted for this access key",
                                       "session_mode_not_allowed")
