@@ -54,7 +54,7 @@
       liveMode: 'Live-Ansicht: {mode} (klicken zum Wechseln)', thinkToggle: 'Denkmodus', thinkUnavailable: 'Dieses Modell kann nicht denken',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
-      powerCountdown: 'Der Ollama-Server schaltet sich in {t} ab (Keepalive)', powerOn: 'Einschalten', powerStart: 'Ollama starten', powerStarting: 'Wird gestartet …', powerFailed: 'Einschalten fehlgeschlagen: {error}', powerTimeout: 'Ollama antwortet noch nicht – später erneut versuchen.',
+      powerCountdown: 'Der Ollama-Server schaltet sich in {t} ab (Keepalive)', powerOn: 'Einschalten', powerStart: 'Ollama starten', powerStartShort: 'Starten', powerStarting: 'Wird gestartet …', powerFailed: 'Einschalten fehlgeschlagen: {error}', powerTimeout: 'Ollama antwortet noch nicht – später erneut versuchen.',
       retry: 'Erneut', proceed: 'Fortsetzen', proceedPrompt: 'Bitte fahre fort.',
       modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama nicht verfügbar: {error}', modelClaudeError: 'Claude nicht verfügbar: {error}', backendDownOllama: 'Ollama-Proxy nicht erreichbar: {error}', backendDownClaude: 'Claude-Proxy nicht erreichbar: {error}', backendSwitchTo: 'Zu {label} wechseln', modelImageTools: 'Kann Bilder generieren', modelVisionTools: 'Kann Bilder ansehen (Vision)',
       backendSwitchConfirm: 'Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch. Fortfahren?',
@@ -97,7 +97,7 @@
       liveMode: 'Live view: {mode} (click to change)', thinkToggle: 'Thinking mode', thinkUnavailable: 'This model cannot think',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
-      powerCountdown: 'The Ollama server switches off in {t} (keepalive)', powerOn: 'Switch on', powerStart: 'Start Ollama', powerStarting: 'Starting …', powerFailed: 'Switching on failed: {error}', powerTimeout: 'Ollama does not answer yet – try again later.',
+      powerCountdown: 'The Ollama server switches off in {t} (keepalive)', powerOn: 'Switch on', powerStart: 'Start Ollama', powerStartShort: 'Start', powerStarting: 'Starting …', powerFailed: 'Switching on failed: {error}', powerTimeout: 'Ollama does not answer yet – try again later.',
       retry: 'Retry', proceed: 'Continue', proceedPrompt: 'Please continue.',
       modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama unavailable: {error}', modelClaudeError: 'Claude unavailable: {error}', backendDownOllama: 'Ollama proxy not reachable: {error}', backendDownClaude: 'Claude proxy not reachable: {error}', backendSwitchTo: 'Switch to {label}', modelImageTools: 'Can generate images', modelVisionTools: 'Can view images (vision)',
       backendSwitchConfirm: 'Switching between Claude and Ollama starts a new conversation. Continue?',
@@ -1268,10 +1268,26 @@
       warnEl.hidden = !err;
       warnEl.textContent = '';
       if (!err) return;
-      const msg = document.createElement('span');
-      msg.textContent = '⚠ ' + t(cur === 'ollama' ? 'backendDownOllama' : 'backendDownClaude', { error: err });
-      warnEl.appendChild(msg);
-      if (cur === 'ollama' && modelPowerOff) { const pb = powerButton(); pb.textContent = t('powerStart'); warnEl.appendChild(pb); }
+      // ⚠ groß links neben dem Text; Zeilenumbruch nach dem ersten „: “ (Titel / Ursache), Buttons darunter
+      const body = document.createElement('div');
+      body.className = 'cv-warn-body';
+      const icon = document.createElement('span');
+      icon.className = 'cv-warn-icon';
+      icon.textContent = '⚠';
+      const msg = document.createElement('div');
+      msg.className = 'cv-warn-text';
+      const full = t(cur === 'ollama' ? 'backendDownOllama' : 'backendDownClaude', { error: err });
+      const cut = full.indexOf(': ');
+      (cut < 0 ? [full] : [full.slice(0, cut + 1), full.slice(cut + 2)]).forEach(line => {
+        const l = document.createElement('div');
+        l.textContent = line;
+        msg.appendChild(l);
+      });
+      body.append(icon, msg);
+      warnEl.appendChild(body);
+      const actions = document.createElement('div');
+      actions.className = 'cv-warn-actions';
+      if (cur === 'ollama' && modelPowerOff) { const pb = powerButton(); pb.textContent = t('powerStart'); actions.appendChild(pb); }
       const other = cur === 'ollama' ? 'claude' : 'ollama';
       const target = modelList.find(m => m.id === modelDefaults[other] && m.available !== false);
       if (target) {
@@ -1280,8 +1296,9 @@
         b.className = 'cv-model-hint-btn';
         b.textContent = t('backendSwitchTo', { label: formatModelLabel(target.id) });
         b.addEventListener('click', () => { b.disabled = true; chooseModel(target.id).then(loadModels); });
-        warnEl.appendChild(b);
+        actions.appendChild(b);
       }
+      if (actions.childElementCount) warnEl.appendChild(actions);
     }
     // regelmäßig prüfen (der Dienst cacht ≤ 30 s), nur bei sichtbarem Tab
     setInterval(() => { if (!document.hidden && modelList) loadModels(); }, 30000);
@@ -1376,13 +1393,16 @@
           const er = document.createElement('div');
           er.className = 'cv-model-error';
           er.textContent = t(backend === 'ollama' ? 'modelOllamaError' : 'modelClaudeError', { error: err });
-          menu.appendChild(er);
           if (backend === 'ollama' && modelPowerOff) {
+            // Meldung links, Button „Starten“ rechts daneben in derselben Zeile
+            const row = document.createElement('div');
+            row.className = 'cv-model-error-row';
             const pb = powerButton();
-            pb.textContent = t('powerStart');
+            pb.textContent = t('powerStartShort');
             pb.addEventListener('click', ev => ev.stopPropagation());
-            menu.appendChild(pb);
-          }
+            row.append(er, pb);
+            menu.appendChild(row);
+          } else menu.appendChild(er);
         }
       };
       add('claude', t('modelGroupClaude'));
