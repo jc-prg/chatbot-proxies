@@ -2,6 +2,13 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
+## v0.1.3 — 2026-12-22
+
+- New MCP tool `create_skill`: the model can create skills (SKILL.md from name, description and instructions, plus
+  optional supporting files) in `<key root>/.claude/skills/<name>/` and update them with `overwrite`. Needs the new
+  key right `create_skills` (off by default, checkbox "Allow creating skills" in the admin frontend) plus `skills`
+  and mode `read_write`; only names the key's skills right covers. Instructions and file contents are not logged.
+
 ## v0.1.2 — 2026-12-22
 
 - Part of the combined repo (formerly mcp.sicher): compose files `docker-compose-proxy-ollama*.yml` and `.env` in the
