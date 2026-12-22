@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / "service" / "main.py"
-PROXY = ROOT.parent / "proxy-claude" / "proxy.py"
+PROXY = ROOT.parent / "proxy-claude" / "socket_proxy.py"
 
 
 def _load(name, path, env):
