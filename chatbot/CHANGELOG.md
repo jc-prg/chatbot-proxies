@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.5 — 2026-12-23
+
+- Settings › MCP check: when Kanban rejects the key (401/429 with a plain error text), the check now shows
+  `HTTP <status>: <message>` instead of failing; JSON-RPC errors also carry the HTTP status
+
 ## v0.3.4 — 2026-12-23
 
 - Confirmations (delete session, cancel request, backend switch) now always appear inside the chat panel, over the
