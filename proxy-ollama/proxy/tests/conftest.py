@@ -225,6 +225,7 @@ class FakeBridge:
         yield FakeMcpTools(self.names, self.calls, self.skills, self.files)
 
     async def health(self, access_key):
+        self.health_keys = getattr(self, "health_keys", []) + [access_key]
         return {"ok": True}
 
 

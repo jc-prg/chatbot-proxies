@@ -1075,7 +1075,11 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
                 data["ollama"] = await ollama.health(fresh)
                 if cfg.image_ollama_url:
                     data["image_generation"].update(await ollama.image_health())
-                data["mcp"] = await bridge.health(test_session_of(request) or cfg.mcp_access_key)
+                # the key a run would use: the client's X-MCP-Key (or test session), else MCP_ACCESS_KEY
+                try:
+                    data["mcp"] = await bridge.health(mcp_key_of(request))
+                except ProxyError as e:
+                    data["mcp"] = {"ok": False, "url": cfg.mcp_url, "error": e.code, "message": e.message}
         return JSONResponse(data)
 
     async def status(request: Request) -> Response:

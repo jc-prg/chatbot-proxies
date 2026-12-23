@@ -443,6 +443,18 @@ def test_models_and_health(client):
     assert h["timeout_range"] == [30, 900] and 30 <= h["default_timeout"] <= 900
 
 
+def test_deep_health_checks_the_clients_mcp_key(cfg, ollama):
+    """The deep health check tests the key a run would use: X-MCP-Key, else MCP_ACCESS_KEY."""
+    bridge = FakeBridge()
+    from app.ollama import Ollama
+    c = TestClient(build_app(cfg, ollama=Ollama(cfg), bridge=bridge))
+    assert c.get("/health?deep=1", headers={**H, "X-MCP-Key": "mcpk_app"}).json()["mcp"]["ok"] is True
+    c.get("/health?deep=1", headers=H)
+    assert bridge.health_keys == ["mcpk_app", "mcpk_default"]
+    bad = c.get("/health?deep=1", headers={**H, "X-MCP-Key": "x" * 201})
+    assert bad.status_code == 200 and bad.json()["mcp"]["error"] == "invalid_mcp_key"
+
+
 def test_jsonfix():
     assert extract_json('noise {"a": [1, 2,],} trailing') == (True, {"a": [1, 2]})
     assert format_answer("[1,2]") == {"data": [1, 2]}
