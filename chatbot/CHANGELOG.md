@@ -2,6 +2,14 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.8 — 2026-12-23
+
+- "Start Ollama": the banner now says the start was requested and asks to wait a moment, instead of repeating
+  "Ollama proxy not reachable" twice
+- Once Ollama is reachable again, the "Ollama server is switched off" message disappears from the chat
+- Mouse over the chat: the arrow keys ↑ / ↓ scroll the chat (not while typing in a text field)
+- Docked chat: the width grip has its own strip between header and input row, no longer over the scrollbar
+
 ## v0.3.7 — 2026-12-23
 
 - View context: the app can add free `details` (up to 6 short texts) to the `[View: …]` line; Kanban uses them for the
