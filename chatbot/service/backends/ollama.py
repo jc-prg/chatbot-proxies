@@ -45,7 +45,7 @@ def _error_from(resp: httpx.Response) -> OllamaError:
     except (ValueError, AttributeError):
         detail = ""
     detail = (detail or resp.text or f"HTTP {resp.status_code}")[:200]
-    if resp.status_code in (401, 403):
+    if resp.status_code == 401:    # only the proxy key; a 403 is about the MCP key's rights (e.g. its file mode)
         return OllamaError("auth", detail, resp.status_code)
     if resp.status_code == 429:
         return OllamaError("busy", detail, resp.status_code)
@@ -188,7 +188,7 @@ def usage_of(information: dict) -> Optional[dict]:
 
 def _stream_error(ev: dict) -> OllamaError:
     status, detail = int(ev.get("status") or 0), str(ev.get("error") or ev.get("code") or "")[:200]
-    if status in (401, 403):
+    if status == 401:
         return OllamaError("auth", detail, status)
     if status == 429 or ev.get("code") == "busy":
         return OllamaError("busy", detail, status)

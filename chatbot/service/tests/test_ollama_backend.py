@@ -161,14 +161,17 @@ def test_run_ollama_ok(svc, monkeypatch):
 
 
 @pytest.mark.parametrize("status,body,expect", [
-    (401, {"error": "no"}, "Schlüssel"), (429, {"error": "busy"}, "belegt"), (502, {"error": "upstream down"}, "upstream down")])
+    (401, {"error": "no"}, "Schlüssel"), (429, {"error": "busy"}, "belegt"), (502, {"error": "upstream down"}, "upstream down"),
+    (403, {"error": "the MCP key works in file mode 'directory', not 'session'", "code": "file_mode_not_allowed"}, "")])
 def test_run_ollama_errors(svc, monkeypatch, status, body, expect):
     _run(svc, monkeypatch, lambda r: httpx.Response(status, json=body))
     j = svc.jobs["j1"]
     assert j["status"] == "error"
     text = j["error"]
     # Kanban-Profil ist englisch
-    assert {401: "rejects the key", 429: "busy", 502: "upstream down"}[status] in text
+    # a 403 is about the MCP key's rights, not the proxy key: the proxy's own message is shown
+    assert {401: "rejects the key", 429: "busy", 502: "upstream down", 403: "file mode 'directory'"}[status] in text
+    assert status == 401 or "rejects the key" not in text
     assert svc.chat_state["history"][-1]["role"] == "error"
 
 
