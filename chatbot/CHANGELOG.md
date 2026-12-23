@@ -2,6 +2,10 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.4.1 — 2026-12-23
+
+- Live view „thinking only“: all thinking of a request now runs in one box instead of a new box after every tool call.
+
 ## v0.4.0 — 2026-12-23
 
 - Ollama backend: links to workspace files that do not exist (e.g. a download the model only claimed to have
