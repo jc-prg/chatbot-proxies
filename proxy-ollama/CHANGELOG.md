@@ -2,6 +2,17 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
+## v0.4.0 — 2026-12-23
+
+- **Session files stay flat in the session folder**: in session mode a path starting with `workspace/` or `files/`
+  now means the session root (`workspace/a.png` = `a.png`). Files the model saved under such a path no longer end up
+  in a subfolder that neither the model nor the chat client finds; an old folder of that name is no longer listed.
+- The session note in the system prompt tells the model to save files directly in the root (no subfolders unless
+  asked) and that `workspace:` is only the link prefix, not a folder. `generate_image`'s example path is now a plain
+  file name.
+- **File existence check**: `GET /file?path=…&info=1` answers whether a workspace file exists (`file_info`, 404 if
+  missing) without downloading it – the chat bot uses it to mark links to missing files.
+
 ## v0.3.0 — 2026-12-23
 
 - **Admin README per key folder**: every key folder has a note for the admin naming its key (name, id, prefix,
