@@ -2,6 +2,12 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.4.0 — 2026-12-23
+
+- Ollama backend: links to workspace files that do not exist (e.g. a download the model only claimed to have
+  written) are now shown red and struck through right away, like missing images (tooltip „Datei nicht vorhanden“).
+  New route `GET /api/chat/file/info` (uses `/file?info=1` of proxy-ollama v0.4.0; an older proxy reads the whole file for the check).
+
 ## v0.3.9 — 2026-12-23
 
 - Live view (Ollama) reworked: while the model thinks, a "💭 THINKING …" box shows the last lines of its thoughts
