@@ -2,6 +2,15 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.9 — 2026-12-23
+
+- Live view (Ollama) reworked: while the model thinks, a "💭 THINKING …" box shows the last lines of its thoughts
+  running by; while it uses tools, a "🔧 WORKING …" box lists the latest tool calls. Finished boxes shrink to one line
+  ("💭 THOUGHTS – …", "🔧 3 TOOLS – …") that can be expanded
+- The answer being written: live view "steps" shows it in a "✍️ WRITING …" box, "thinking only" as a growing answer
+  (formatted like the final one, with a green check mark for a few seconds when it is complete), "off" hides it
+- Below the answer: a plain "Thoughts" line; expanded it shows the thoughts and, inside, the tools used
+
 ## v0.3.8 — 2026-12-23
 
 - "Start Ollama": the banner now says the start was requested and asks to wait a moment, instead of repeating
