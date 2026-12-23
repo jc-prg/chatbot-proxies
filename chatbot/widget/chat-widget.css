@@ -301,11 +301,26 @@ body.cv-chat-left #cv-chat-panel.cv-docked {
 body.cv-chat-docked #cv-chat-bubble,
 body.cv-chat-docked #cv-chat-side,
 body.cv-chat-docked #cv-chat-offline-tip { display: none !important; }
-#cv-chat-dock-resizer {
-  display: none; position: absolute; top: 0; bottom: 0; left: 0; width: 5px;
-  cursor: col-resize; z-index: 10;
+/* Width grip of the docked column: its own gutter on the side facing the app (panel padding), so it covers neither
+   the chat's scrollbar (docked left: the messages end there) nor the app's scrollbar next to the column; a short
+   line in the middle shows where to grab. Header and input row reach over the gutter to the border and lie above
+   the grip, so it is only grabbable between them. border-box: the gutter stays inside the width the app reserves. */
+#cv-chat-panel.cv-docked { box-sizing: border-box; padding-left: 8px; }
+body.cv-chat-left #cv-chat-panel.cv-docked { padding-left: 0; padding-right: 8px; }
+#cv-chat-panel.cv-docked > :is(#cv-chat-header, #cv-chat-input-row) {
+  margin-left: -8px; width: calc(100% + 8px); box-sizing: border-box; z-index: 11;
 }
-#cv-chat-dock-resizer:hover, #cv-chat-dock-resizer.active { background: color-mix(in srgb, var(--chat-primary) 25%, transparent); }
+body.cv-chat-left #cv-chat-panel.cv-docked > :is(#cv-chat-header, #cv-chat-input-row) { margin-left: 0; margin-right: -8px; }
+#cv-chat-dock-resizer {
+  display: none; position: absolute; top: 0; bottom: 0; left: 0; width: 8px;
+  cursor: col-resize; z-index: 10; background: var(--chat-surface); touch-action: none;
+}
+#cv-chat-dock-resizer::after {
+  content: ''; position: absolute; top: 50%; left: 50%; width: 2px; height: 32px; transform: translate(-50%, -50%);
+  border-radius: 1px; background: var(--chat-muted); opacity: 0.45; transition: opacity 0.15s;
+}
+#cv-chat-dock-resizer:hover, #cv-chat-dock-resizer.active { background: color-mix(in srgb, var(--chat-primary) 25%, var(--chat-surface)); }
+#cv-chat-dock-resizer:hover::after, #cv-chat-dock-resizer.active::after { opacity: 0.9; }
 #cv-chat-panel.cv-docked #cv-chat-dock-resizer { display: block; }
 body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 
@@ -388,6 +403,8 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
   color: var(--chat-warn-accent); border: 1px solid var(--chat-warn-accent); border-radius: var(--chat-radius);
 }
 #cv-chat-backend-warn[hidden] { display: none; }
+/* Start of Ollama requested: a neutral "please wait" hint instead of the warning */
+#cv-chat-backend-warn.starting { color: var(--chat-info-fg); background: var(--chat-info-bg); border-color: var(--chat-border); }
 #cv-chat-backend-warn .cv-warn-body { display: flex; align-items: center; justify-content: center; gap: 10px; max-width: 100%; }
 #cv-chat-backend-warn .cv-warn-icon { flex: none; font-size: 30px; line-height: 1; }
 #cv-chat-backend-warn .cv-warn-text { min-width: 0; overflow-wrap: anywhere; }

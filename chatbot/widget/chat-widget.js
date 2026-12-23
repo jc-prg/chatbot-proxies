@@ -62,7 +62,7 @@
       liveMode: 'Live-Ansicht: {mode} (Einstellungen › Ollama-Proxy)',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
-      powerCountdown: 'Der Ollama-Server schaltet sich in {t} ab (Keepalive)', powerOn: 'Einschalten', powerStart: 'Ollama starten', powerStartShort: 'Starten', powerStarting: 'Wird gestartet …', powerFailed: 'Einschalten fehlgeschlagen: {error}', powerTimeout: 'Ollama antwortet noch nicht – später erneut versuchen.',
+      powerCountdown: 'Der Ollama-Server schaltet sich in {t} ab (Keepalive)', powerOn: 'Einschalten', powerStart: 'Ollama starten', powerStartShort: 'Starten', powerStarting: 'Wird gestartet …', powerRequested: 'Start von Ollama angefordert – bitte einen Moment warten …', powerFailed: 'Einschalten fehlgeschlagen: {error}', powerTimeout: 'Ollama antwortet noch nicht – später erneut versuchen.',
       retry: 'Erneut', proceed: 'Fortsetzen', proceedPrompt: 'Bitte fahre fort.',
       modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (Server)', modelOllamaError: 'Ollama nicht verfügbar: {error}', modelClaudeError: 'Claude nicht verfügbar: {error}', backendDownOllama: 'Ollama-Proxy nicht erreichbar: {error}', backendDownClaude: 'Claude-Proxy nicht erreichbar: {error}', backendSwitchTo: 'Zu {label} wechseln', modelImageTools: 'Kann Bilder generieren', modelVisionTools: 'Kann Bilder ansehen (Vision)',
       backendSwitchConfirm: 'Ein Wechsel zwischen Claude und Ollama beginnt ein neues Gespräch. Fortfahren?',
@@ -105,7 +105,7 @@
       liveMode: 'Live view: {mode} (settings › Ollama proxy)',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
-      powerCountdown: 'The Ollama server switches off in {t} (keepalive)', powerOn: 'Switch on', powerStart: 'Start Ollama', powerStartShort: 'Start', powerStarting: 'Starting …', powerFailed: 'Switching on failed: {error}', powerTimeout: 'Ollama does not answer yet – try again later.',
+      powerCountdown: 'The Ollama server switches off in {t} (keepalive)', powerOn: 'Switch on', powerStart: 'Start Ollama', powerStartShort: 'Start', powerStarting: 'Starting …', powerRequested: 'Ollama start requested – please wait a moment …', powerFailed: 'Switching on failed: {error}', powerTimeout: 'Ollama does not answer yet – try again later.',
       retry: 'Retry', proceed: 'Continue', proceedPrompt: 'Please continue.',
       modelGroupClaude: 'Claude', modelGroupOllama: 'Ollama (server)', modelOllamaError: 'Ollama unavailable: {error}', modelClaudeError: 'Claude unavailable: {error}', backendDownOllama: 'Ollama proxy not reachable: {error}', backendDownClaude: 'Claude proxy not reachable: {error}', backendSwitchTo: 'Switch to {label}', modelImageTools: 'Can generate images', modelVisionTools: 'Can view images (vision)',
       backendSwitchConfirm: 'Switching between Claude and Ollama starts a new conversation. Continue?',
@@ -792,7 +792,9 @@
   }
 
   // Hooks, die init() setzt: Text als neue Nachricht senden / letzte Frage des Nutzers
-  const chatHooks = { send: null, lastUser: null, reloadModels: null };
+  const chatHooks = { send: null, lastUser: null, reloadModels: null, ollamaStarting: null };
+  // Ollama answers again (last models check): "server is switched off" errors are obsolete — not shown any more
+  let ollamaReachable = false;
 
   // Zeitleiste der Schritte (Ollama): Denken, Werkzeugaufrufe, Hinweise. live = mit Auszügen und Denktext.
   function renderSteps(steps, { live = false, mode = 'steps' } = {}) {
@@ -913,17 +915,20 @@
     const label = btn.textContent;
     btn.disabled = true;
     btn.textContent = t('powerStarting');
-    const fail = msg => { btn.disabled = false; btn.textContent = label; if (msg) btn.title = msg; };
+    // The banner shows "start requested, please wait" from the accepted request until Ollama answers / gives up
+    const starting = on => { if (chatHooks.ollamaStarting) chatHooks.ollamaStarting(on); };
+    const fail = msg => { starting(false); btn.disabled = false; btn.textContent = label; if (msg) btn.title = msg; };
     try {
       const r = await fetch(API + 'chat/ollama/power', { method: 'POST' });
       if (!r.ok) {
         let d = ''; try { d = (await r.json()).detail || ''; } catch (e) { /* kein JSON */ }
         return fail(t('powerFailed', { error: d || r.status }));
       }
+      starting(true);
       for (let i = 0; i < 36; i++) {
         await new Promise(res => setTimeout(res, 5000));
         const m = await fetch(API + 'chat/models?fresh=1').then(x => x.ok ? x.json() : null).catch(() => null);
-        if (m && !m.ollama_error) { if (chatHooks.reloadModels) chatHooks.reloadModels(true); btn.textContent = '✓'; return; }
+        if (m && !m.ollama_error) { starting(false); if (chatHooks.reloadModels) chatHooks.reloadModels(true); btn.textContent = '✓'; return; }
       }
       fail(t('powerTimeout'));
     } catch (e) { fail(t('powerFailed', { error: String(e && e.message || e) })); }
@@ -1018,6 +1023,7 @@
         wireWorkspaceContent(bar);
         div.appendChild(bar);
       }
+      if (role === 'error' && extra && extra.powerOff) div.dataset.powerOff = '1';
       if (role === 'error' && extra && extra.actions) appendErrorActions(div, extra);
     }
     container.appendChild(div);
@@ -1297,6 +1303,8 @@
           if (!data) return;
           modelList = data.ollama ? data.models : null;
           modelOllamaError = data.ollama_error || '';
+          ollamaReachable = !!data.ollama && !modelOllamaError;
+          if (ollamaReachable) messagesEl.querySelectorAll('.cv-msg.error[data-power-off]').forEach(el => el.remove());
           modelPowerOff = !!(data.ollama_power && data.ollama_power.on === false);
           modelClaudeError = data.claude_error || '';
           modelDefaults = data.defaults || {};
@@ -1307,6 +1315,8 @@
         .catch(() => {});
     }
     let modelOllamaError = '', modelClaudeError = '', modelDefaults = {}, modelPowerOff = false;
+    let ollamaStarting = false;   // start of the Ollama host requested (powerOnOllama), proxy not answering yet
+    chatHooks.ollamaStarting = on => { ollamaStarting = !!on; updateBackendWarn(); };
     // nach dem Start von Ollama: Liste neu laden und ein offenes Menü neu zeichnen (Fehlertext → Modelle)
     chatHooks.reloadModels = fresh => loadModels(fresh).then(() => {
       if (panel.querySelector('#cv-chat-model-menu')) { closeModelMenu(); buildModelMenu(); }
@@ -1322,18 +1332,25 @@
       const err = !modelList ? '' : (cur === 'ollama' ? modelOllamaError : modelClaudeError);
       warnEl.hidden = !err;
       warnEl.textContent = '';
+      // Start requested: a "please wait" hint instead of the error (and no second start button)
+      const waiting = cur === 'ollama' && ollamaStarting;
+      warnEl.classList.toggle('starting', !!err && waiting);
       if (!err) return;
       // ⚠ groß links neben dem Text; Zeilenumbruch nach dem ersten „: “ (Titel / Ursache), Buttons darunter
       const body = document.createElement('div');
       body.className = 'cv-warn-body';
       const icon = document.createElement('span');
       icon.className = 'cv-warn-icon';
-      icon.textContent = '⚠';
+      icon.textContent = waiting ? '⏳' : '⚠';
       const msg = document.createElement('div');
       msg.className = 'cv-warn-text';
-      const full = t(cur === 'ollama' ? 'backendDownOllama' : 'backendDownClaude', { error: err });
-      const cut = full.indexOf(': ');
-      (cut < 0 ? [full] : [full.slice(0, cut + 1), full.slice(cut + 2)]).forEach(line => {
+      const full = waiting ? t('powerRequested') : t(cur === 'ollama' ? 'backendDownOllama' : 'backendDownClaude', { error: err });
+      const cut = waiting ? -1 : full.indexOf(': ');
+      let lines = cut < 0 ? [full] : [full.slice(0, cut + 1), full.slice(cut + 2)];
+      // Cause = title ("Ollama proxy not reachable: Ollama proxy not reachable.") → only once
+      const norm = x => x.replace(/[\s.:…]+$/, '').trim().toLowerCase();
+      if (lines.length === 2 && norm(lines[0]) === norm(lines[1])) lines = [lines[1]];
+      lines.forEach(line => {
         const l = document.createElement('div');
         l.textContent = line;
         msg.appendChild(l);
@@ -1342,7 +1359,7 @@
       warnEl.appendChild(body);
       const actions = document.createElement('div');
       actions.className = 'cv-warn-actions';
-      if (cur === 'ollama' && modelPowerOff) { const pb = powerButton(); pb.textContent = t('powerStart'); actions.appendChild(pb); }
+      if (cur === 'ollama' && modelPowerOff && !waiting) { const pb = powerButton(); pb.textContent = t('powerStart'); actions.appendChild(pb); }
       const other = cur === 'ollama' ? 'claude' : 'ollama';
       const target = modelList.find(m => m.id === modelDefaults[other] && m.available !== false);
       if (target) {
@@ -2282,7 +2299,7 @@
       const keepTop = messagesEl._follow === false ? messagesEl.scrollTop : null;
       clearTyping();
       messagesEl.innerHTML = '';
-      history.forEach((m, i) => appendMessage(messagesEl, m.role, m.text, m.role === 'assistant' && m.meta
+      history.forEach((m, i) => (m.role === 'error' && m.meta && m.meta.power_off && ollamaReachable) ? null : appendMessage(messagesEl, m.role, m.text, m.role === 'assistant' && m.meta
         ? { sessionId: m.meta.session_id, elapsedMs: m.meta.elapsed_ms || 0, totalTokens: m.meta.total_tokens ?? null }
         : undefined,
         m.role === 'assistant' && m.meta
@@ -2514,6 +2531,29 @@
       e.stopPropagation();
     };
     ['keydown', 'keyup', 'keypress'].forEach(type => panel.addEventListener(type, ownKeys));
+
+    // Mouse over the chat + ↑ / ↓ (no modifier): scroll the scrollable area under the mouse (messages, session list,
+    // info …) — wherever the focus is; window capture, so the app's own arrow-key shortcuts don't see the key.
+    // Left alone while typing: a text field of the app, or the chat input once it has several lines (caret moves).
+    const ARROW_STEP = 48;
+    function scrollTargetAt(el) {
+      for (; el && el !== panel; el = el.parentElement) {
+        const oy = getComputedStyle(el).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) return el;
+      }
+      return messagesEl;
+    }
+    window.addEventListener('keydown', e => {
+      if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!panel.classList.contains('open') || !panel.matches(':hover')) return;
+      const a = document.activeElement;
+      const typing = a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+      if (typing && (a === inputEl ? inputEl.value.includes('\n') : true)) return;
+      const hovered = Array.from(panel.querySelectorAll(':hover')).pop();
+      e.preventDefault();
+      e.stopPropagation();
+      scrollTargetAt(hovered).scrollBy({ top: e.key === 'ArrowUp' ? -ARROW_STEP : ARROW_STEP });
+    }, true);
 
     // Draft-Text aus localStorage wiederherstellen
     const savedDraft = loadDraft();
