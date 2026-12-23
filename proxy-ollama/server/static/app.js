@@ -450,7 +450,7 @@ function syncAllTools() {
 }
 
 // copyOf: a key whose settings the new key starts with ("Copy"); the copy gets its own folder (a custom folder
-// cannot be shared) and the source's CLAUDE.md / WORKSPACE.md, no files, sessions, skills or temporary tools
+// cannot be shared) and the source's CLAUDE.md / WORKSPACE.md and .skills/, no files, sessions or temporary tools
 function openEditor(k, copyOf) {
   state.editing = k || null;
   state.copyOf = !k && copyOf ? copyOf : null;
@@ -467,7 +467,7 @@ function openEditor(k, copyOf) {
   if (state.copyOf) {
     $("f-copy-note").textContent = `Starts with the settings of “${state.copyOf.name}”. The copy gets its own folder`
       + (state.copyOf.rights.folder ? ` (the custom folder “/${state.copyOf.rights.folder}” cannot be shared)` : "")
-      + " and its CLAUDE.md / WORKSPACE.md; files, sessions, skills and temporary tools are not copied.";
+      + " and its CLAUDE.md / WORKSPACE.md and skills (.skills/); files, sessions and temporary tools are not copied.";
   }
   $("f-fm-directory").checked = r.file_mode !== "session";
   $("f-fm-session").checked = r.file_mode === "session";
@@ -870,6 +870,7 @@ function serverCard(s) {
       s.enabled ? el("span", { class: "badge ok" }, "enabled") : el("span", { class: "badge off" }, "disabled"),
       el("span", { class: "spacer" }),
       iconButton("plug", "Test – connect and list the tools now", { onclick: () => testServer(s) }),
+      iconButton("copy", "Copy – a new MCP server with the same settings", { onclick: () => openServerEditor(null, s) }),
       iconButton("edit", "Edit", { onclick: () => openServerEditor(s) })),
     s.description ? el("div", { class: "muted small" }, s.description) : null,
     el("div", { class: "server-kv" },
@@ -938,29 +939,50 @@ async function testServer(s) {
   }
 }
 
-function headerRow(h) {
+// copied: a header of the source server whose stored value the copy keeps unless a new one is typed
+function headerRow(h, copied) {
   const row = el("div", { class: "header-row" },
     el("input", { placeholder: "Authorization", value: h ? h.name : "", "data-role": "name", "aria-label": "Header name" }),
     el("input", { type: "password", autocomplete: "new-password", "data-role": "value",
       "aria-label": "Header value",
-      placeholder: h ? (h.env ? "value from environment – type to replace" : "stored – type to replace") : "Bearer <access key>" }),
+      placeholder: h ? (h.env ? "value from environment – type to replace" : copied ? "copied – type to replace"
+        : "stored – type to replace") : "Bearer <access key>" }),
     el("button", { type: "button", onclick: () => row.remove() }, "Remove"));
   return row;
 }
 
-function openServerEditor(s) {
+// copyOf: a server whose settings the new one starts with ("Copy"); its stored header values come along
+// (copy_of, the browser never sees them), the keys that use the source are not granted the copy
+function openServerEditor(s, copyOf) {
   state.editingServer = s || null;
-  $("s-title").textContent = s ? `Edit MCP server “${s.name}”` : "New MCP server";
-  $("s-name").value = s ? s.name : "";
+  state.copyServer = !s && copyOf ? copyOf : null;
+  const src = s || state.copyServer;
+  $("s-title").textContent = s ? `Edit MCP server “${s.name}”` : copyOf ? `Copy of MCP server “${copyOf.name}”` : "New MCP server";
+  $("s-name").value = s ? s.name : copyOf ? copyName(copyOf.name) : "";
   $("s-name").readOnly = !!s;
-  $("s-url").value = s ? s.url : "";
-  $("s-description").value = s ? s.description : "";
-  $("s-timeout").value = s ? s.timeout : 60;
-  $("s-enabled").checked = s ? s.enabled : true;
-  $("s-headers").replaceChildren(...(s ? s.headers.map(headerRow) : [headerRow(null)]));
+  $("s-url").value = src ? src.url : "";
+  $("s-description").value = src ? src.description : "";
+  $("s-timeout").value = src ? src.timeout : 60;
+  $("s-enabled").checked = src ? src.enabled : true;
+  $("s-headers").replaceChildren(...(src && src.headers.length ? src.headers.map((h) => headerRow(h, !s)) : [headerRow(null)]));
+  $("s-copy-note").hidden = !state.copyServer;
+  if (state.copyServer) {
+    $("s-copy-note").textContent = `Starts with the settings of “${copyOf.name}”, stored header values included; `
+      + "no key is granted the copy.";
+  }
   $("s-danger").hidden = !s;
   $("s-error").textContent = "";
   show("server-edit");
+}
+
+// a free name "<name>-copy", "<name>-copy-2", … within the 30 characters a name may have
+function copyName(name) {
+  const taken = new Set((state.servers || []).map((x) => x.name));
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? "-copy" : `-copy-${i}`;
+    const n = name.slice(0, 30 - suffix.length).replace(/-+$/, "") + suffix;
+    if (!taken.has(n)) return n;
+  }
 }
 
 async function saveServer(ev) {
@@ -975,7 +997,8 @@ async function saveServer(ev) {
     timeout: Number($("s-timeout").value) || 60, enabled: $("s-enabled").checked, headers };
   try {
     if (state.editingServer) await api("PATCH", `/api/mcp-servers/${encodeURIComponent(state.editingServer.name)}`, data);
-    else await api("POST", "/api/mcp-servers", { name: $("s-name").value.trim(), ...data });
+    else await api("POST", "/api/mcp-servers", { name: $("s-name").value.trim(), ...data,
+      ...(state.copyServer ? { copy_of: state.copyServer.name } : {}) });
     await loadServers();
     show("servers");
     testServer(state.servers.find((x) => x.name === (state.editingServer ? state.editingServer.name : $("s-name").value.trim())));

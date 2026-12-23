@@ -101,7 +101,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
     def prepare_folder(row: dict) -> None:
         """Create the key's default folder (and workspace/ in workspace mode) if the key uses it."""
         try:
-            folders.prepare_key(settings, context_for(row, settings))
+            folders.prepare_key(settings, context_for(row, settings), row)
         except (OSError, ToolError) as e:
             raise ApiError(500, f"could not create the key's folder: {e}")
 
@@ -274,10 +274,10 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                                expires_at=_parse_expiry(data.get("expires_at")),
                                enabled=bool(data.get("enabled", True)), folder=prefix)
         prepare_folder(db.get_key(key_id))
-        copied = copy_context(source, db.get_key(key_id)) if source else []
         out: dict[str, Any] = {"key": db.get_key(key_id), "secret": key}
         if source:
-            out["copied_context"] = copied
+            out["copied_context"] = copy_context(source, db.get_key(key_id))
+            out["copied_skills"] = await asyncio.to_thread(copy_skills, source, db.get_key(key_id))
         return JSONResponse(out, status_code=201)
 
     def copy_context(source: dict, row: dict) -> list[str]:
@@ -295,6 +295,41 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                     copied.append(name)
                 except OSError as e:
                     log.warning("copy of key %s: could not copy %s: %s", source["id"], name, e)
+        return copied
+
+    def copy_skills(source: dict, row: dict) -> list[str]:
+        """The source key's skill folders (<key folder>/.skills/<name>/) into the new key's .skills/. Symlinks are
+        left out (as the skill tools ignore them); a skill folder the new key has already is kept. Returns the
+        names copied."""
+        try:
+            src = folders.key_dir(settings, context_for(source, settings).folder) / folders.SKILLS_DIR
+        except ToolError:
+            return []
+        if not src.is_dir() or src.is_symlink():
+            return []
+        names = sorted(p.name for p in src.iterdir()
+                       if p.is_dir() and not p.is_symlink() and not p.name.startswith("."))
+        if not names:
+            return []
+        try:
+            dest = folders.ensure_server_dir(settings, context_for(row, settings).folder, folders.SKILLS_DIR)
+        except (OSError, ToolError) as e:
+            log.warning("copy of key %s: no .skills folder for the copy: %s", source["id"], e)
+            return []
+
+        def no_links(d: str, entries: list[str]) -> list[str]:
+            return [e for e in entries if os.path.islink(os.path.join(d, e))]
+
+        copied = []
+        for name in names:
+            if (dest / name).exists():
+                continue
+            try:
+                shutil.copytree(src / name, dest / name, ignore=no_links)
+                os.chmod(dest / name, 0o700)
+                copied.append(name)
+            except OSError as e:
+                log.warning("copy of key %s: could not copy skill %s: %s", source["id"], name, e)
         return copied
 
     async def get_key(request: Request) -> Response:
@@ -337,6 +372,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         key_or_404(key_id)
         key = generate_key()
         db.update_key(key_id, key_hash=hash_key(key), prefix=display_prefix(key))
+        prepare_folder(db.get_key(key_id))      # the README names the current prefix
         return JSONResponse({"key": db.get_key(key_id), "secret": key})
 
     async def test_session(request: Request) -> Response:
@@ -376,6 +412,9 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         if kc.custom_folder:
             moved = [n for n in (folders.SESSIONS_DIR, folders.SKILLS_DIR, folders.TOOLS_DIR)
                      if (base / n).is_dir() and not (base / n).is_symlink()]
+            readme = base / folders.README_CUSTOM
+            if readme.is_file() and not readme.is_symlink():
+                moved.append(folders.README_CUSTOM)
             if not moved:
                 return None
             dest.mkdir(mode=0o700)
@@ -695,7 +734,13 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         return JSONResponse({"servers": [server_out(r) for r in db.list_mcp_servers()]})
 
     async def create_server(request: Request) -> Response:
-        s = upstream.normalize_server(await body(request))
+        data = await body(request)
+        source = None
+        if isinstance(data, dict) and "copy_of" in data:   # a copy: headers without a value take the source's
+            if not isinstance(data["copy_of"], str):
+                raise ApiError(400, "'copy_of' must be the name of an MCP server")
+            source = server_or_404(data.pop("copy_of"))
+        s = upstream.normalize_server(data, copy_of=source)
         if db.get_mcp_server(s["name"]):
             raise ApiError(409, f"an MCP server named '{s['name']}' already exists")
         db.insert_mcp_server(s)

@@ -16,7 +16,7 @@ docker compose exec mcp-server python -m app.cli list-keys
 | `name`, `description` | Labels |
 | `enabled` | Disabled keys get 401 immediately |
 | `expires_at` | Optional; expired keys get 401 |
-| `folder` | The key's **default folder** `<data root>/<prefix>/` (the display prefix at creation, unique also ignoring case). Fixed: rotating the key or renaming it does not change it. Created (mode 0700, with `workspace/` in workspace mode) when the key is created; see [dir-structure.md](dir-structure.md) |
+| `folder` | The key's **default folder** `<data root>/<prefix>/` (the display prefix at creation, unique also ignoring case). Fixed: rotating the key or renaming it does not change it. Created (mode 0700, with `workspace/` in workspace mode) when the key is created, with an admin-only `README.md` naming the key; see [dir-structure.md](dir-structure.md) |
 
 ## Rights (`rights` object)
 
@@ -53,7 +53,7 @@ All endpoints need `Authorization: Bearer <MCP_ADMIN_TOKEN>`.
 | `GET /api/overview` | Start page: `areas` (summaries of keys, MCP servers, sessions, logs of the last 24 h), `mcp` (version, start time `started_at`, counts), `runner`, `proxy` (status of the services) |
 | `GET /api/config` | Effective server config, tool catalog, default rights |
 | `GET /api/keys` | Keys incl. `calls_24h`, `failures_24h`, `last_used_at` |
-| `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?, copy_of?}` → `{key, secret}`. `copy_of` (a key id, 404 if unknown): the new key is a copy – the frontend sends that key's settings, and the server copies its `CLAUDE.md` / `WORKSPACE.md` into the new default folder (`copied_context` lists them); files, sessions, skills and temporary tools are not copied |
+| `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?, copy_of?}` → `{key, secret}`. `copy_of` (a key id, 404 if unknown): the new key is a copy – the frontend sends that key's settings, and the server copies its `CLAUDE.md` / `WORKSPACE.md` into the new default folder (`copied_context` lists them) and its skill folders `.skills/<name>/` into the new key's `.skills/` (`copied_skills`; symlinks are left out, a skill folder the new key has already is kept); files, sessions and temporary tools are not copied |
 | `GET /api/keys/{id}` | One key |
 | `PATCH /api/keys/{id}` | Any of the fields above; `rights` is merged with the current rights |
 | `POST /api/keys/{id}/rotate` | New secret (old one stops working; also ends its test sessions) → `{key, secret}` |
@@ -76,7 +76,7 @@ All endpoints need `Authorization: Bearer <MCP_ADMIN_TOKEN>`.
 | `POST /api/dirs` | `{"path": "a"}` or `{"path": "a/b"}`: creates an empty folder on the first level of the data root or one level below (201). Names: no leading dot, not `mcpk_…` at the top, none of `/ \ : * ? " < > \|`, max. 100 characters; excluded names are refused; 409 if it exists, 404 if the parent is missing |
 | `DELETE /api/dirs?path=` | Deletes an **empty** folder (any level; hidden/excluded entries count as content → 409). Refused (409) if it is or contains the folder of a key |
 | `GET /api/mcp-servers` | Other MCP servers: `{servers: [{name, description, url, headers: [{name, set, env}], enabled, timeout, keys: [{id, name}], …}]}` – header values are never returned |
-| `POST /api/mcp-servers` | `{name, url, description?, headers?: [{name, value}], enabled?, timeout?}`; `name`: 1–30 of `a-z 0-9 -`, starting with a letter (409 if taken) |
+| `POST /api/mcp-servers` | `{name, url, description?, headers?: [{name, value}], enabled?, timeout?, copy_of?}`; `name`: 1–30 of `a-z 0-9 -`, starting with a letter (409 if taken); `copy_of`: name of an existing server (404 if unknown) – a header with `value: null` takes that server's stored value |
 | `PATCH /api/mcp-servers/{name}` | Any field but `name`; `headers` replaces the list, a header with `value: null` keeps its stored value |
 | `DELETE /api/mcp-servers/{name}` | Delete; the server is removed from the `mcp_servers` right of all keys |
 | `POST /api/mcp-servers/{name}/test` | Connect and list the tools now: `{ok, server_info, duration_ms, tools: [{name, description, read_only, exposed_as}]}` or `{ok: false, error}` |

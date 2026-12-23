@@ -23,12 +23,12 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   Ollama data are also available when the proxy runs on another host – set `MCP_OLLAMA_PROXY_URL` there.
 - **Access keys**: list with mode, folder (the default `mcpk_…` folder or the custom one, marked "(custom)"; "session mode" plus the key's session lifetime if set), tools (+ skills, + models for the proxy, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
   Edit, Copy, Logs, Enable/Disable, *Test client* – icon buttons, the label appears on mouseover (also the reason
-  why *Test client* is disabled). The row actions of MCP servers (Test, Edit) and sessions (Open, Delete) are icon
+  why *Test client* is disabled). The row actions of MCP servers (Test, Copy, Edit) and sessions (Open, Delete) are icon
   buttons as well.
 - **Copy** (also "Copy key" in the editor): opens the new-key form with the settings of that key (name "… (copy)",
   same description, expiry, status and rights); the copy gets its own default folder (a custom folder cannot be
-  shared, so the folder field starts empty) and, on saving, the source's `CLAUDE.md` / `WORKSPACE.md`. Files,
-  sessions, skills and temporary tools are not copied. The new secret is shown once, as for a new key.
+  shared, so the folder field starts empty) and, on saving, the source's `CLAUDE.md` / `WORKSPACE.md` and its skills (`.skills/`). Files,
+  sessions and temporary tools are not copied. The new secret is shown once, as for a new key.
 - **Test client**: opens the proxy's test client (`proxy/static/client.html`) in a new tab with the rights of that key –
   no proxy key or MCP key has to be entered, and the key's secret is never revealed. The admin API issues a test
   session token (`POST /api/keys/{id}/test-session`, valid `MCP_TEST_SESSION_TTL`, at most until the key expires); it is
@@ -74,8 +74,10 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
 - **MCP servers**: other MCP servers whose tools are passed on to keys: name, URL, header names (values are never
   shown again; "from environment" for `${VAR}` values), status, its tools and the keys that use it. *Tools* lists the
   names of the server's tools (from the cached tool list, loaded after the table; the description on mouseover; red:
-  name too long, not offered; "not reachable" with the error on mouseover). Each server is a card (name, status, *Test*/*Edit*, URL, headers, keys, tools); the ▸ before its name
-  expands all its tools with their descriptions. In the key editor, every server checkbox has a “details ↗” link that
+  name too long, not offered; "not reachable" with the error on mouseover). Each server is a card (name, status, *Test*/*Copy*/*Edit*, URL, headers, keys, tools); the ▸ before its name
+  expands all its tools with their descriptions. *Copy* opens the new-server form with that server's settings (name
+  "<name>-copy", URL, description, timeout, status, headers – the stored values come along unless a new one is typed);
+  no key is granted the copy. In the key editor, every server checkbox has a “details ↗” link that
   opens this view with that server expanded. *Test* connects and lists the tools with
   the names the keys see (`<server>__<tool>`) or shows the error (unreachable, credentials rejected), and refreshes
   the *Tools* column.

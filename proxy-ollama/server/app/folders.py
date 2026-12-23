@@ -4,6 +4,7 @@
   .shared/            for all keys: .shared/.skills/<name>/ (skills), .shared/CLAUDE.md (context)
   .trash/             archived data of deleted keys
   mcpk_XXXXXX/        default key folder (named after the key's display prefix when it was created)
+    README.md         for the admin: which key the folder belongs to (written by the server, outside the tool root)
     CLAUDE.md, WORKSPACE.md   context, outside the tool root
     workspace/        tool root in workspace mode
     .sessions/<id>/   session mode: files/ (tool root) + transcript.jsonl
@@ -11,7 +12,8 @@
     .tools/<name>/    the key's temporary tools
   <custom folder>/    custom key folder (right 'folder'): the folder itself is the tool root in workspace mode,
                       every dot entry is hidden ('.*' is added to the excludes), CLAUDE.md / WORKSPACE.md are
-                      read-only there; .sessions/, .skills/, .tools/ as above
+                      read-only there; .sessions/, .skills/, .tools/ as above; the admin README is .README.md
+                      (hidden; the folder's own README.md belongs to the user)
 
 This module only computes and creates these folders; every file access still goes through paths.Resolver.
 """
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 
 from .paths import ALWAYS_EXCLUDED, Denied, Resolver, ToolError, is_excluded, split_rel
@@ -32,6 +35,8 @@ TOOLS_DIR = ".tools"
 SHARED_DIR = ".shared"
 TRASH_DIR = ".trash"
 CONTEXT_FILES = ("CLAUDE.md", "WORKSPACE.md")
+README_DEFAULT = "README.md"              # admin note of a default folder (outside the tool root)
+README_CUSTOM = ".README.md"              # admin note of a custom folder (a dot entry: hidden from the tools)
 HIDE_DOT = ".*"                           # exclude pattern of custom folders: every dot entry is hidden
 SERVER_TOP = (SHARED_DIR, TRASH_DIR)
 DEFAULT_RE = re.compile(r"^mcpk_[A-Za-z0-9_-]{1,40}$")
@@ -202,10 +207,56 @@ def new_key_with_folder(db, settings, generate, prefix_of) -> tuple[str, str]:
     raise FolderError("could not find a free key folder name")
 
 
-def prepare_key(settings, kc) -> None:
-    """Create the key's default folder (with workspace/ in workspace mode) if the key uses it."""
+def prepare_key(settings, kc, row: dict | None = None) -> None:
+    """Create the key's default folder (with workspace/ in workspace mode) if the key uses it, and write the admin
+    README of its key folder."""
     if not kc.custom_folder:
         ensure_default(settings, kc.folder, with_workspace=kc.directory_allowed)
+    write_readme(settings, kc, row)
+
+
+def readme_name(kc) -> str:
+    return README_CUSTOM if kc.custom_folder else README_DEFAULT
+
+
+def readme_text(kc, row: dict | None = None) -> str:
+    """The admin note of a key folder: which key it belongs to. No secrets (the prefix is shown in the admin panel
+    and the logs anyway)."""
+    row = row or {}
+    lines = [f"# Access key: {kc.name}", "",
+             "This folder belongs to an access key of the MCP server (Ollama proxy). The server writes this file;",
+             "it is for the admin only – no tool and no chat client can read it.", "",
+             f"- Name: {kc.name}", f"- Key id: {kc.id}", f"- Key prefix: {kc.prefix}…",
+             f"- Folder: {kc.folder}/ ({'custom folder' if kc.custom_folder else 'default folder'})",
+             f"- File mode: {kc.file_mode}"]
+    if row.get("description"):
+        lines.append("- Description: " + " ".join(str(row["description"]).split())[:500])
+    if row.get("created_at"):
+        lines.append("- Created: " + time.strftime("%Y-%m-%d %H:%M", time.localtime(row["created_at"])))
+    return "\n".join(lines) + "\n"
+
+
+def write_readme(settings, kc, row: dict | None = None) -> bool:
+    """Write the admin README of the key folder if its content changed (atomic). A missing custom folder is
+    skipped. Returns True if written."""
+    try:
+        base = key_dir(settings, kc.folder)
+    except ToolError:
+        return False
+    path = base / readme_name(kc)
+    text = readme_text(kc, row)
+    if path.is_symlink() or path.is_dir():
+        return False
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8") == text:
+            return False
+    except (OSError, UnicodeDecodeError):
+        pass
+    tmp = base / f".{readme_name(kc).lstrip('.')}.tmp"
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return True
 
 
 def admin_excludes(settings) -> list[str]:

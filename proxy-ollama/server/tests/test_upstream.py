@@ -109,6 +109,23 @@ def test_admin_api_hides_header_values_and_validates(stack):
     assert admin(stack["admin"], "POST", "/api/keys", json={"name": "k", "rights": {"mcp_servers": ["nope"]}})[0] == 400
 
 
+def test_copy_of_takes_the_stored_header_values_of_the_source(stack):
+    add_server(stack, description="Kanban board")
+    status, data = admin(stack["admin"], "POST", "/api/mcp-servers", json={
+        "name": "kanban-2", "url": stack["upstream"], "copy_of": "kanban",
+        "headers": [{"name": "Authorization", "value": None}, {"name": "X-Extra", "value": "1"}]})
+    assert status == 201, data
+    assert [h["name"] for h in data["server"]["headers"]] == ["Authorization", "X-Extra"]
+    assert admin(stack["admin"], "POST", "/api/mcp-servers/kanban-2/test")[1]["ok"] is True   # the token came along
+    # without copy_of a header needs a value; an unknown source is a 404, a wrong type a 400
+    assert admin(stack["admin"], "POST", "/api/mcp-servers", json={
+        "name": "kanban-3", "url": stack["upstream"], "headers": [{"name": "Authorization", "value": None}]})[0] == 400
+    assert admin(stack["admin"], "POST", "/api/mcp-servers", json={
+        "name": "kanban-3", "url": stack["upstream"], "copy_of": "nope"})[0] == 404
+    assert admin(stack["admin"], "POST", "/api/mcp-servers", json={
+        "name": "kanban-3", "url": stack["upstream"], "copy_of": 1})[0] == 400
+
+
 def test_test_endpoint_lists_tools_or_reports_errors(stack):
     add_server(stack)
     add_server(stack, name="wrong", token="bad")

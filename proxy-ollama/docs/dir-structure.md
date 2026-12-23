@@ -57,7 +57,7 @@ Rules for both kinds:
 - Changing a key from default to custom (or between two custom folders) does not move any data.
 - When a key is deleted, its folder is kept by default. The admin option "move data to `.trash`" moves a default
   folder to `<data root>/.trash/<folder name>-<time>/`. For a custom folder only the dot folders `.sessions/`,
-  `.skills/` and `.tools/` move there. The user files stay in place, because they may be shared with people outside
+  `.skills/`, `.tools/` and `.README.md` move there. The user files stay in place, because they may be shared with people outside
   this server.
 - Test sessions of the admin frontend use the folder of the key they were issued for.
 
@@ -80,6 +80,7 @@ changed back.
 
 | Entry | Owner | Purpose |
 |---|---|---|
+| `README.md` (custom folder: `.README.md`) | server | For the admin: which key the folder belongs to (name, id, prefix, folder, file mode, description, created). Written at key creation and startup, updated on rename, rotate and rights changes. Never reachable by a tool or chat client: outside the tool root of a default folder, a hidden dot entry in a custom folder (whose own `README.md` belongs to the user) |
 | `CLAUDE.md` / `WORKSPACE.md` | admin | Per-key context for every request (see below); read-only for the tools |
 | `workspace/` (default folder, workspace mode only) | user | Tool root in workspace mode |
 | `<tool root>/uploads/` | user | Files uploaded through the proxy (`/upload`, attachments) |
@@ -175,6 +176,7 @@ skill. It lives in `.tools/` until it is made a skill or has not been used for 3
 ├── .trash/
 │   └── mcpk_Zx81Qp-2026-12-01-101500/  data of a deleted key
 ├── mcpk_a1B2c3/                        key "n8n sales": default folder, workspace mode
+│   ├── README.md                       admin note: key "n8n sales", id, prefix, mode (hidden from the model)
 │   ├── CLAUDE.md                       hidden from the model
 │   ├── WORKSPACE.md                    hidden from the model
 │   ├── workspace/                      ← the model sees this as "."
@@ -208,6 +210,8 @@ skill. It lives in `.tools/` until it is made a skill or has not been used for 3
 └── projects/
     └── games/                          key "game dev": custom folder "projects/games", workspace mode
         ├── CLAUDE.md                   context; visible to the model, read-only
+        ├── README.md                   the project's own README (user file)
+        ├── .README.md                  admin note of the key (hidden, dot entry)
         ├── Sudoku/
         ├── Tetris/
         ├── uploads/

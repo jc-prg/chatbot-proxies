@@ -101,13 +101,19 @@ def test_copy_of_a_key(servers, data_root):
     _, src = admin(admin_url, "POST", "/api/keys", json={"name": "src", "description": "d", "rights": rights})
     src_dir = data_root / src["key"]["folder"]
     (src_dir / "CLAUDE.md").write_text("be brief")
-    (src_dir / ".skills").mkdir()
+    (src_dir / ".skills" / "brief" / "scripts").mkdir(parents=True)
+    (src_dir / ".skills" / "brief" / "SKILL.md").write_text("---\ndescription: d\n---\nbody")
+    (src_dir / ".skills" / "brief" / "scripts" / "run.py").write_text("print(1)")
+    (src_dir / ".skills" / "brief" / "link").symlink_to(src_dir / "CLAUDE.md")
     status, cp = admin(admin_url, "POST", "/api/keys", json={"name": "src (copy)", "rights": src["key"]["rights"],
                                                            "copy_of": src["key"]["id"]})
     assert status == 201 and cp["copied_context"] == ["CLAUDE.md"] and cp["secret"] != src["secret"]
     new_dir = data_root / cp["key"]["folder"]
     assert cp["key"]["folder"] != src["key"]["folder"] and (new_dir / "CLAUDE.md").read_text() == "be brief"
-    assert not (new_dir / ".skills").exists()
+    assert cp["copied_skills"] == ["brief"]
+    assert (new_dir / ".skills" / "brief" / "scripts" / "run.py").read_text() == "print(1)"
+    assert not (new_dir / ".skills" / "brief" / "link").exists()          # symlinks are not copied
+    assert (src_dir / ".skills" / "brief" / "SKILL.md").exists()          # the source keeps its skills
     assert cp["key"]["rights"]["skills"] == ["a"] and cp["key"]["rights"]["file_mode"] == "session"
     assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "copy_of": 99999})[0] == 404
     assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "copy_of": "1"})[0] == 400

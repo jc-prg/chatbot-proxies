@@ -241,3 +241,39 @@ def test_old_key_rows_get_their_prefix_as_folder(settings):
     with sqlite3.connect(settings.db_path) as c:
         c.execute("UPDATE keys SET folder = '' WHERE id = ?", (key_id,))
     assert Database(settings.db_path).get_key(key_id)["folder"] == "mcpk_oldkey"
+
+
+def test_admin_readme_of_key_folders(servers, data_root, project):
+    mcp_url, admin_url = servers
+    _, d = admin(admin_url, "POST", "/api/keys", json={"name": "Readme key", "description": "for n8n"})
+    key, secret = d["key"], d["secret"]
+    readme = data_root / key["folder"] / "README.md"
+    text = readme.read_text()
+    assert "# Access key: Readme key" in text and key["prefix"] in text and "for n8n" in text
+    assert "File mode: workspace" in text and secret not in text
+    # renamed, rotated, switched to session mode: the README follows
+    admin(admin_url, "PATCH", f"/api/keys/{key['id']}", json={"name": "Renamed", "rights": {"file_mode": "session"}})
+    _, rot = admin(admin_url, "POST", f"/api/keys/{key['id']}/rotate")
+    text = readme.read_text()
+    assert "Renamed" in text and "File mode: session" in text and rot["key"]["prefix"] in text
+    # the model cannot reach it (it is outside workspace/ / outside the session folder)
+    _, w = admin(admin_url, "POST", "/api/keys", json={"name": "ws", "rights": {"mode": "read_write"}})
+
+    async def body(s):
+        return (await s.call_tool("read_file", {"path": "../README.md"}),
+                await s.call_tool("list_dir", {"path": "."}))
+    r, listing = run(mcp_url, w["secret"], body)
+    assert r.isError and "README" not in listing.content[0].text
+    # a custom folder: .README.md (hidden), the user's own README.md stays
+    (project / "README.md").write_text("my project")
+    _, c = admin(admin_url, "POST", "/api/keys", json={"name": "custom", "rights": {"folder": "proj"}})
+    assert (project / "README.md").read_text() == "my project"
+    assert "# Access key: custom" in (project / ".README.md").read_text()
+
+    async def hidden(s):
+        return (await s.call_tool("read_file", {"path": ".README.md"}),
+                await s.call_tool("list_dir", {"path": "."}))
+    r, listing = run(mcp_url, c["secret"], hidden)
+    assert r.isError and ".README.md" not in listing.content[0].text
+    status, out = admin(admin_url, "DELETE", f"/api/keys/{c['key']['id']}?delete_data=1")
+    assert not (project / ".README.md").exists() and (data_root / out["trash"] / ".README.md").exists()

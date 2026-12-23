@@ -41,7 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         folders.check_custom(db, settings, rights)
         key, prefix = folders.new_key_with_folder(db, settings, generate_key, display_prefix)
         key_id = db.insert_key(args.name, "", prefix, hash_key(key), rights, None, folder=prefix)
-        folders.prepare_key(settings, context_for(db.get_key(key_id), settings))
+        row = db.get_key(key_id)
+        folders.prepare_key(settings, context_for(row, settings), row)
     except (RightsError, ToolError, folders.FolderError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

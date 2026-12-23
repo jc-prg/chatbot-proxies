@@ -18,6 +18,7 @@ from . import __version__, folders, sessions, tools_temp
 from .admin_api import build_admin_app
 from .config import Settings
 from .db import Database
+from .keys import context_for
 from .mcp_app import McpService
 from .paths import ToolError
 
@@ -83,8 +84,18 @@ async def session_cleanup_loop(db: Database, settings: Settings) -> None:
         await asyncio.sleep(3600)
 
 
+def prepare_key_folders(db: Database, settings: Settings) -> None:
+    """At start: every key's default folder and the admin README of every key folder (name, prefix, mode)."""
+    for row in db.list_keys():
+        try:
+            folders.prepare_key(settings, context_for(row, settings), row)
+        except (OSError, ToolError) as e:
+            log.warning("key %s: cannot prepare its folder: %s", row["id"], e)
+
+
 async def serve(settings: Settings) -> None:
     db = Database(settings.db_path)
+    await asyncio.to_thread(prepare_key_folders, db, settings)
     service = McpService(settings, db)
     mcp_app = build_mcp_app(service)
     admin_app = build_admin_app(settings, db, upstreams=service.upstreams)

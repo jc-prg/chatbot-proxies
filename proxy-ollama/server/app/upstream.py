@@ -38,9 +38,10 @@ class ServerError(ValueError):
     """Invalid upstream server definition (admin API → 400)."""
 
 
-def normalize_server(raw: Any, current: Optional[dict] = None) -> dict:
+def normalize_server(raw: Any, current: Optional[dict] = None, copy_of: Optional[dict] = None) -> dict:
     """Validate a server definition from the admin API. With current (update), the name cannot change and a header
-    whose value is null/absent keeps its stored value."""
+    whose value is null/absent keeps its stored value. With copy_of (a new server copied from another), such a
+    header takes the source's stored value instead."""
     if not isinstance(raw, dict):
         raise ServerError("body must be a JSON object")
     known = {"name", "description", "url", "headers", "enabled", "timeout"}
@@ -71,7 +72,7 @@ def normalize_server(raw: Any, current: Optional[dict] = None) -> dict:
     if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= 600:
         raise ServerError("'timeout' must be an integer between 1 and 600 (seconds)")
     if "headers" in raw:
-        out["headers"] = _headers(raw["headers"], (current or {}).get("headers") or {})
+        out["headers"] = _headers(raw["headers"], (current or copy_of or {}).get("headers") or {})
     return out
 
 
