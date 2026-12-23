@@ -160,6 +160,18 @@ def test_mcp_check_without_internal_url_is_neutral(kanban):
     assert c["ok"] is None and "127.0.0.1:3000" in c["detail"]
 
 
+def test_mcp_check_reports_rest_error_string(kanban, monkeypatch):
+    """Kanban answers 401/429 with {"error": "<text>"} — the check must show it, not crash on .get()."""
+    import httpx
+    kanban.mcp_state["key"] = KEY
+    monkeypatch.setattr(kanban, "MCP_URL_INTERNAL", "http://mcp.test/api/mcp")
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda req: httpx.Response(429, json={"error": "Too many unauthorized requests."}))
+    monkeypatch.setattr(kanban.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    c = asyncio.run(kanban._check_mcp())
+    assert c["ok"] is False and c["detail"] == "HTTP 429: Too many unauthorized requests."
+
+
 # ── widget delivery ───────────────────────────────────────────────────────────
 
 def test_widget_served_with_etag(kanban):

@@ -1727,10 +1727,15 @@ async def _check_mcp() -> dict:
                                   headers={"Authorization": f"Bearer {mcp_state['key']}",
                                            "Accept": "application/json, text/event-stream"})
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-        tools = (data.get("result") or {}).get("tools")
+        if not isinstance(data, dict):
+            data = {}
+        result = data.get("result")
+        tools = result.get("tools") if isinstance(result, dict) else None
         if r.status_code == 200 and isinstance(tools, list):
             return {**check, "ok": True, "detail": _t("mcp_ok", n=len(tools), url=url)}
-        detail = (data.get("error") or {}).get("message") or f"HTTP {r.status_code}"
+        err = data.get("error")   # JSON-RPC: {"message": …}; the app's REST errors (401/429): a string
+        msg = err.get("message") if isinstance(err, dict) else err if isinstance(err, str) else None
+        detail = f"HTTP {r.status_code}" + (f": {msg}" if msg else "")
     except Exception as e:
         detail = str(e) or type(e).__name__
     return {**check, "ok": False, "detail": detail, "hint": _t("mcp_hint", url=url)}
