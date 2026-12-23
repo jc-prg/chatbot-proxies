@@ -2,6 +2,13 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
+## v0.1.5 — 2026-12-23
+
+- `GET /health?deep=1` checks the MCP server with the key a run would use: the client's `X-MCP-Key` (or test
+  session), else `MCP_ACCESS_KEY`. Before, the apps' connection test failed with "MCP server rejected the access key"
+  whenever the proxy's default key was invalid, even though the app's own key worked. A too long `X-MCP-Key` is
+  reported in the `mcp` result instead of failing the request.
+
 ## v0.1.4 — 2026-12-22
 
 - `GET /sessions/info` of the MCP server also returns the key's name (`key_name`), its own MCP name (`server`) and the
