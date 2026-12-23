@@ -325,6 +325,14 @@ def test_proxy_health_lists_features(proxy):
 
 # ── URL in the context line ───────────────────────────────────────────────────
 
+def test_context_line_mail_details(kanban):
+    line = kanban._context_line({"area": "Today › Mail", "record": {"type": "mail", "id": "4711", "title": "Offer"},
+                                 "details": ["mail account Work (id work)", "mail folder INBOX", "", "x[\n]y"] + ["d"] * 5})
+    assert line == '[View: Area Today › Mail · Record mail 4711 "Offer" · mail account Work (id work) · mail folder INBOX · x y · d · d]'
+    assert kanban._context_line({"details": "not a list"}) == ""
+    assert len(kanban._context_line({"details": ["a" * 1000]})) < 420
+
+
 def test_context_line_url(kanban):
     line = kanban._context_line({"board": "jobs", "record": {"type": "card", "id": "id-0a1b2c3d4e5f", "title": "Call"},
                                  "url": "http://kanban.local/board/jobs#card:id-0a1b2c3d4e5f"})

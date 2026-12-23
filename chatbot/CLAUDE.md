@@ -97,7 +97,9 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   folder of the conversation — already gone = fine, any other error leaves the chat untouched —, then the reset);
   every reset (`_chat_reset()`) also clears the log. `POST /api/chat/message` → 409 while a request runs; result / error appended by `_chat_finish()`.
 - **View context**: the widget sends `context` from `ChatbotHost.viewContext()`; `_context_line()` sanitises it
-  (no brackets / control chars, length limits) → `[Ansicht: …]` / `[View: …]` before the prompt.
+  (no brackets / control chars, length limits) → `[Ansicht: …]` / `[View: …]` before the prompt. Besides
+  `area` / `view` / `board` / `record` / `tabs` / `note` / `url`, `details` (≤ 6 free strings, 400 chars each) are
+  appended as parts — e.g. Kanban's mail view: account, folder, marked uids.
 - **Config** `data/chatbot-config.json` (`{enabled, proxy, timeout, mcp_url?}`), `GET/PUT /api/chat/config`;
   `POST /api/chat/config/test`, `GET /api/chat/status` (stages container / proxy / claude / mcp, each with a hint:
   one step per line, `- ` sub items, `` `commands` `` rendered with a copy icon by `window.cvChatHintHtml`).

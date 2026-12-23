@@ -9,7 +9,7 @@
  *   brandHtml      header title (HTML), default 'CV<span>AI</span>'; bubbleSvg: icon of the round button
  *   classes        {panel, header, title, bubble}: extra classes, so the app's own panel styles / skins apply
  *   appUrl()       base URL of the app (links into it open in the same window; sent as app_url)
- *   viewContext()  what is open right now → {view, area, board?, record?: {type, id, title}, tabs?, note?, url?}
+ *   viewContext()  what is open right now → {view, area, board?, record?: {type, id, title}, tabs?, note?, details?: [string], url?}
  *                  (url: deep link of the open object; the widget adds location.href when it is missing)
  *   lookupIds(ids) → {id: {route, type, label, block_type?}} for record ids in answers (idPattern: RegExp)
  *   idTypeLabels   {type: label} for the link titles
@@ -1047,7 +1047,7 @@
     div.showSlowHint = (onCancel) => {
       const hint = document.createElement('div');
       hint.className = 'cv-msg cv-slow-hint';
-      hint.innerHTML = `${escapeHtml(t('slow'))} <button class="cv-cancel-btn">${escapeHtml(t('cancel'))}</button>`;
+      hint.innerHTML = `<span>⏳ ${escapeHtml(t('slow'))}</span><button type="button" class="cv-cancel-btn">${escapeHtml(t('cancel'))}</button>`;
       hint.querySelector('.cv-cancel-btn').addEventListener('click', onCancel);
       container.appendChild(hint);
       stick(container);
@@ -1140,6 +1140,7 @@
           if (c.record && c.record.id) ctxl.push(t('ctxRecord') + [c.record.type, c.record.id, c.record.title && '„' + flat(c.record.title) + '“'].filter(Boolean).map(flat).join(' '));
           if (Array.isArray(c.tabs) && c.tabs.length) ctxl.push(t('ctxTabs') + c.tabs.slice(0, 3).map(flat).join(' › '));
           if (c.note) ctxl.push(t('ctxNote') + flat(c.note).slice(0, 200));
+          if (Array.isArray(c.details)) c.details.slice(0, 6).forEach(d => { if (flat(d)) ctxl.push(flat(d).slice(0, 400)); });
           if (c.url) ctxl.push(t('ctxUrl') + flat(c.url));
         }
         lines.push('', t('ctxHead'), ...(ctxl.length ? ctxl.map(l => '  ' + l) : ['  ' + t('ctxNone')]));

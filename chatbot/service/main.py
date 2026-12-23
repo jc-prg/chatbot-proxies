@@ -1033,7 +1033,7 @@ class ChatRequest(BaseModel):
     app_url: Optional[str] = None   # Seite, aus der gechattet wird (Basis für {{app_url}}/{{api_url}})
     location: Optional[dict] = None     # Ollama: Standort des Browsers (nur mit Zustimmung; wird nie gespeichert oder geloggt)
     attachments: Optional[list] = None  # Ollama: zuvor per POST /api/chat/upload hochgeladene Dateien [{path, name, size}]
-    context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note, url
+    context: Optional[dict] = None  # geöffnete Ansicht im Frontend: view, area, board, record{type,id,title}, tabs, note, details[], url
 
 
 def _ctx_text(value, limit: int) -> str:
@@ -1082,6 +1082,9 @@ def _context_line(ctx: Optional[dict]) -> str:
     note = _ctx_text(ctx.get("note"), 200)
     if note:
         parts.append(f"{w['note']} {note}")
+    # Freie Zusatzangaben der App (z. B. Mail-Konto / Ordner / markierte UIDs), je ein Teil
+    details = ctx.get("details") if isinstance(ctx.get("details"), list) else []
+    parts.extend(d for d in (_ctx_text(d, 400) for d in details[:6]) if d)
     # URL der Seite bzw. des offenen Objekts (Deep Link mit dessen ID); nur http(s), ohne Leerzeichen
     # zu lange URLs ganz weglassen statt abschneiden (ein abgeschnittener Link führt ins Leere)
     url = _ctx_text(ctx.get("url"), 301)

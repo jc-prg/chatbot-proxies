@@ -22,7 +22,7 @@
   --chat-link: var(--chat-primary);
   --chat-code-fg: #e8edf2;
   --chat-disabled: #ccc;
-  --chat-error-bg: #FFEBEE; --chat-error-fg: #C62828;
+  --chat-error-bg: #FFEBEE; --chat-error-fg: #C62828; --chat-error-accent: #E53935;
   --chat-warn-bg: #FFF8E1;  --chat-warn-fg: #7A5A00; --chat-warn-accent: #F6A623;
   --chat-hint-bg: #FFF3E0;  --chat-hint-fg: #7A2E1D;
   --chat-ok-bg: #E8F5E9;    --chat-ok-fg: #1B5E20; --chat-ok-border: #66BB6A;
@@ -407,19 +407,9 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 }
 #cv-chat-timeout.expiring { opacity: 0.85; color: var(--chat-warn-accent); }
 #cv-chat-timeout.expired  { opacity: 0.85; color: var(--chat-warn-accent); }
-.cv-session-warn {
-  background: var(--chat-warn-bg);
-  color: var(--chat-warn-fg);
-  align-self: center;
-  text-align: center;
-  font-size: 12px;
-  border-radius: 6px;
-  font-variant-numeric: tabular-nums;
-}
-.cv-session-warn.expired {
-  background: var(--chat-error-bg);
-  color: var(--chat-error-fg);
-}
+.cv-session-warn { align-self: flex-start; font-variant-numeric: tabular-nums; }
+.cv-session-warn::before { content: '⚠ '; }
+.cv-session-warn.expired::before { content: '✖ '; }
 
 #cv-chat-messages {
   flex: 1;
@@ -519,12 +509,8 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 .cv-msg.user .cv-copy-btn:hover { color: var(--chat-on-primary); background: color-mix(in srgb, var(--chat-on-primary) 15%, transparent); }
 .cv-msg.assistant .cv-copy-btn { color: color-mix(in srgb, var(--chat-primary) 40%, transparent); }
 .cv-msg.assistant .cv-copy-btn:hover { color: color-mix(in srgb, var(--chat-primary) 85%, transparent); background: color-mix(in srgb, var(--chat-primary) 8%, transparent); }
-.cv-msg.error {
-  background: var(--chat-error-bg);
-  color: var(--chat-error-fg);
-  align-self: flex-start;
-  font-size: 12px;
-}
+.cv-msg.error { align-self: flex-start; }
+.cv-msg.error::before { content: '✖ '; }
 .cv-msg.typing {
   background: var(--chat-assistant-bg);
   color: var(--chat-muted);
@@ -571,12 +557,10 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 }
 .cv-model-hint-icon { font-size: 16px; line-height: 1; }
 .cv-model-hint > span:nth-child(2) { flex: 1 1 180px; }
-.cv-model-hint.done {
-  background: var(--chat-ok-bg);
-  color: var(--chat-ok-fg);
-  border-color: var(--chat-ok-border);
-  font-size: 12px;
-}
+/* Done (the recommended model is active): a success notice — see "Notices" below */
+.cv-model-hint.done { align-self: flex-start; white-space: normal; }
+.cv-model-hint.done .cv-model-hint-icon { font-size: inherit; }
+.cv-model-hint.done > span:nth-child(2) { flex: 0 1 auto; }
 .cv-model-hint-btn {
   background: var(--chat-accent);
   color: var(--chat-on-accent);
@@ -589,29 +573,35 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 }
 .cv-model-hint-btn:hover { background: var(--chat-accent-hover); }
 .cv-model-hint-btn:disabled { opacity: 0.6; cursor: default; }
-.cv-slow-hint {
-  background: var(--chat-warn-bg);
-  color: var(--chat-warn-fg);
-  align-self: flex-start;
-  font-style: normal;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.cv-cancel-btn {
+.cv-slow-hint { align-self: flex-start; font-style: normal; white-space: normal; }
+.cv-cancel-btn {   /* = .cv-model-hint-btn */
   background: var(--chat-accent);
   color: var(--chat-on-accent);
   border: none;
-  border-radius: 4px;
-  padding: 3px 10px;
+  border-radius: 5px;
+  padding: 5px 10px;
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
 }
 .cv-cancel-btn:hover { background: var(--chat-accent-hover); }
+
+/* ── Notices: one look for hints (amber), errors (red) and successes (green) — tinted box, 3px bar on the left,
+   icon + text, buttons beside / below. Hints: "answer may be incomplete", "taking longer", session closing;
+   errors: .cv-msg.error, session ended; successes: recommended model active. ── */
+.cv-unfinished, .cv-slow-hint, .cv-session-warn, .cv-msg.error, .cv-model-hint.done {
+  padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 1.45;
+  background: var(--chat-warn-bg); color: var(--chat-warn-fg);
+  border: none; border-left: 3px solid var(--chat-warn-accent);
+}
+.cv-unfinished, .cv-slow-hint, .cv-model-hint.done { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cv-msg.error, .cv-session-warn.expired {
+  background: var(--chat-error-bg); color: var(--chat-error-fg); border-left-color: var(--chat-error-accent);
+}
+.cv-model-hint.done {
+  background: var(--chat-ok-bg); color: var(--chat-ok-fg); border-left-color: var(--chat-ok-border);
+}
 
 #cv-chat-input-row {
   display: flex;
@@ -896,12 +886,8 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 .cv-live-partial { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--chat-fg); }
 .cv-steps-details { margin-top: 6px; font-size: 12px; color: var(--chat-muted); }
 .cv-steps-details > summary { cursor: pointer; user-select: none; }
-.cv-unfinished {
-  margin-top: 8px; padding: 6px 8px; border-radius: 6px; display: flex; gap: 8px; align-items: center;
-  flex-wrap: wrap; background: var(--chat-warn-bg); color: var(--chat-warn-fg);
-  border-left: 3px solid var(--chat-warn-accent); font-size: 12px;
-}
-.cv-error-actions { margin-top: 6px; display: flex; gap: 6px; }
+.cv-unfinished { margin-top: 8px; }   /* look: "Notices" above */
+.cv-error-actions { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ── Ollama: Workspace-Dateien, SVG, Anhänge ── */
 a.cv-ws-link { text-decoration: none; padding: 1px 8px; border-radius: 10px; background: var(--chat-surface-2); color: var(--chat-link); border: 1px solid var(--chat-border); white-space: normal; word-break: normal; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
