@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.4 — 2026-12-23
+
+- Confirmations (delete session, cancel request, backend switch) now always appear inside the chat panel, over the
+  chat — also when it floats instead of being docked (the app's own dialog could be hidden behind it)
+
 ## v0.3.3 — 2026-12-23
 
 - Settings › Claude proxy / Ollama proxy: an „(i)“ behind „MCP-Server“ explains where the MCP server and key are set up
