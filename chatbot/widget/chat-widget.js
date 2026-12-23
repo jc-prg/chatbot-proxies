@@ -58,7 +58,7 @@
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
       exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsSearching: 'Suche', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: heute', sessionsFull: '{n} Nachrichten', sessionsFullDel: 'gelöscht in {n} Tagen', sessionsFullDelToday: 'wird heute gelöscht', sessionsWhere: { prompt: 'Frage', answer: 'Antwort', error: 'Fehler', id: 'ID' }, sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
       attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
-      stepsTitle: '{n} Schritte', thinkingTitle: 'Gedanken', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
+      boxThinking: 'DENKT', boxThoughts: 'GEDANKEN', boxWorking: 'ARBEITET', boxWriting: 'SCHREIBT', sumThoughts: 'Gedanken', sumTools: '{n} Werkzeuge', sumTool: '1 Werkzeug', boxTools: '{n} WERKZEUGE', boxTool: '1 WERKZEUG', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (Einstellungen › Ollama-Proxy)',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
       finishPrompt: 'Bitte stelle den offenen Teil deiner letzten Antwort fertig.',
@@ -101,7 +101,7 @@
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
       exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsSearching: 'Searching', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: today', sessionsFull: '{n} messages', sessionsFullDel: 'deleted in {n} days', sessionsFullDelToday: 'deleted today', sessionsWhere: { prompt: 'Question', answer: 'Answer', error: 'Error', id: 'ID' }, sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
       attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
-      stepsTitle: '{n} steps', thinkingTitle: 'Thoughts', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
+      boxThinking: 'THINKING', boxThoughts: 'THOUGHTS', boxWorking: 'WORKING', boxWriting: 'WRITING', sumThoughts: 'Thoughts', sumTools: '{n} Tools', sumTool: '1 Tool', boxTools: '{n} TOOLS', boxTool: '1 TOOL', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (settings › Ollama proxy)',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
       finishPrompt: 'Please finish the open part of your last answer.',
@@ -796,91 +796,143 @@
   // Ollama answers again (last models check): "server is switched off" errors are obsolete — not shown any more
   let ollamaReachable = false;
 
-  // Zeitleiste der Schritte (Ollama): Denken, Werkzeugaufrufe, Hinweise. live = mit Auszügen und Denktext.
-  function renderSteps(steps, { live = false, mode = 'steps' } = {}) {
+  // Zeitleiste der Schritte (Ollama): Werkzeugaufrufe und Hinweise (Denktext steht in den 💭-Boxen).
+  // live = mit Auszügen der Ergebnisse.
+  function toolLine(s) {
+    if (s.kind !== 'tool') return 'ℹ ' + (s.text || '');
+    const state = s.ok === undefined ? '…' : (s.ok ? '✓' : '✗');
+    return `${state} ${s.name}${s.args_short ? ' ' + s.args_short : ''}${s.ms != null ? ` (${s.ms} ms)` : ''}`;
+  }
+  function renderSteps(steps, { live = false } = {}) {
     const ul = document.createElement('div');
     ul.className = 'cv-steps';
     (steps || []).forEach(s => {
-      if (s.kind === 'thinking' && !live) return;
-      if (mode === 'thinking' && s.kind !== 'thinking') return;
+      if (s.kind === 'thinking') return;
       const row = document.createElement('div');
       row.className = 'cv-step cv-step-' + s.kind + (s.ok === false ? ' failed' : '');
-      if (s.kind === 'thinking') {
-        row.textContent = '💭 ' + (s.text || '').slice(-400);
-      } else if (s.kind === 'tool') {
-        const state = s.ok === undefined ? '…' : (s.ok ? '✓' : '✗');
-        row.textContent = `${state} ${s.name}${s.args_short ? ' ' + s.args_short : ''}${s.ms != null ? ` (${s.ms} ms)` : ''}`;
-        if (live && s.excerpt) {
-          const ex = document.createElement('div');
-          ex.className = 'cv-step-excerpt';
-          ex.textContent = s.excerpt;
-          row.appendChild(ex);
-        }
-      } else {
-        row.textContent = 'ℹ ' + (s.text || '');
+      row.textContent = toolLine(s);
+      if (live && s.kind === 'tool' && s.excerpt) {
+        const ex = document.createElement('div');
+        ex.className = 'cv-step-excerpt';
+        ex.textContent = s.excerpt;
+        row.appendChild(ex);
       }
       ul.appendChild(row);
     });
     return ul;
   }
 
-  // Live-Ansicht: nur der aktuelle Schritt ist offen sichtbar, abgeschlossene stehen eingeklappt unter einer kleinen
-  // Überschrift. Welche der eingeklappten der Nutzer geöffnet hat, merkt sich liveOpen (die Ansicht wird oft neu gezeichnet).
-  const liveOpen = new Set();
-
-  function stepHeading(s) {
-    if (s.kind === 'thinking') return '💭 ' + t('thinkingTitle') + ' – ' + (s.text || '').trim().replace(/\s+/g, ' ').slice(0, 50);
-    if (s.kind === 'tool') return (s.ok === false ? '✗ ' : '✓ ') + s.name + (s.ms != null ? ` (${s.ms} ms)` : '');
-    return 'ℹ ' + (s.text || '').slice(0, 60);
+  // Aufeinanderfolgende Schritte gleicher Art bilden eine Box: 💭 Denken bzw. 🔧 Werkzeuge (+ Hinweise).
+  // key = Index des ersten Schritts + Art — stabil, weil der Dienst Schritte nur anhängt.
+  function stepGroups(steps) {
+    const groups = [];
+    (steps || []).forEach((s, i) => {
+      const kind = s.kind === 'thinking' ? 'think' : 'tools';
+      let g = groups[groups.length - 1];
+      if (!g || g.kind !== kind) { g = { kind, steps: [], key: i + ':' + kind }; groups.push(g); }
+      g.steps.push(s);
+    });
+    return groups;
+  }
+  const groupText = g => g.steps.map(s => (s.text || '').trim()).filter(Boolean).join('\n\n');
+  const oneLine = txt => String(txt || '').trim().replace(/\s+/g, ' ');
+  function toolsLabel(steps) {
+    const tools = steps.filter(s => s.kind === 'tool');
+    const n = tools.length || steps.length;
+    return { label: '🔧 ' + (n === 1 ? t('boxTool') : t('boxTools', { n })),
+             count: n === 1 ? t('sumTool') : t('sumTools', { n }),
+             summary: (tools.length ? tools : steps).map(s => s.kind === 'tool' ? (s.ok === false ? '✗ ' : '') + s.name : oneLine(s.text)).join(', ') };
   }
 
+  // Laufende Box: Kopfzeile „💭 THINKING …“ / „🔧 WORKING …“, darunter die letzten Zeilen (9 bzw. 5), die
+  // durchlaufen — der Inhalt sitzt unten (column-reverse), was oben herausläuft, wird abgeschnitten.
+  // g.kind 'write' = die Antwort im Aufbau (g.text, Modus „Schritte“): „✍️ WRITING …“, letzte 9 Zeilen
+  const LIVE_HEAD = { think: ['💭', 'boxThinking'], tools: ['🔧', 'boxWorking'], write: ['✍️', 'boxWriting'] };
+  function liveBox(g) {
+    const box = document.createElement('div');
+    box.className = 'cv-sbox cv-sbox-live cv-sbox-' + g.kind;
+    const head = document.createElement('div');
+    head.className = 'cv-sbox-head';
+    const [icon, label] = LIVE_HEAD[g.kind];
+    head.innerHTML = `${icon} ${escapeHtml(t(label))} <span class="cv-sbox-dots">…</span>`;
+    box.appendChild(head);
+    const body = document.createElement('div');
+    body.className = 'cv-sbox-body';
+    const inner = document.createElement('div');
+    if (g.kind === 'write') inner.textContent = g.text.slice(-2000);
+    else if (g.kind === 'think') inner.textContent = groupText(g);
+    else g.steps.forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'cv-step cv-step-' + s.kind + (s.ok === false ? ' failed' : '');
+      row.textContent = toolLine(s);
+      inner.appendChild(row);
+    });
+    body.appendChild(inner);
+    box.appendChild(body);
+    return box;
+  }
+
+  // Abgeschlossene Box: eine Zeile „💭 THOUGHTS – …“ / „🔧 3 TOOLS – a, b, c“, aufklappbar.
+  // openSet merkt sich aufgeklappte Boxen über das häufige Neuzeichnen hinweg.
+  // flat (under the answer): the summary line stands outside, the expanded content is the box; `sub` = a nested
+  // box inside it (the tools inside the thoughts)
+  function doneBox(kind, { text = '', steps = [], key = null, openSet = null, live = false, flat = false, sub = null } = {}) {
+    const d = document.createElement('details');
+    d.className = (flat ? 'cv-sbox-flat' : 'cv-sbox') + ' cv-sbox-done cv-sbox-' + kind;
+    // flat (unter der Antwort): nur „Thoughts“ / „3 Tools“, ohne Emoji und ohne Zusammenfassung
+    const { label, summary } = flat
+      ? { label: kind === 'think' ? t('sumThoughts') : toolsLabel(steps).count, summary: '' }
+      : kind === 'think' ? { label: '💭 ' + t('boxThoughts'), summary: oneLine(text) } : toolsLabel(steps);
+    const sum = document.createElement('summary');
+    sum.innerHTML = `<span class="cv-sbox-label">${escapeHtml(label)}</span>` +
+      (summary ? `<span class="cv-sbox-sum">– ${escapeHtml(summary)}</span>` : '');
+    d.appendChild(sum);
+    const content = flat ? document.createElement('div') : d;
+    if (flat) { content.className = 'cv-sbox cv-sbox-content'; d.appendChild(content); }
+    if (kind === 'think') {
+      const full = document.createElement('div');
+      full.className = 'cv-sbox-full';
+      full.textContent = text;
+      content.appendChild(full);
+    } else {
+      content.appendChild(renderSteps(steps, { live }));
+    }
+    if (sub) content.appendChild(sub);
+    if (openSet && key) {
+      d.open = openSet.has(key);
+      d.addEventListener('toggle', () => { d.open ? openSet.add(key) : openSet.delete(key); });
+    }
+    return d;
+  }
+
+  // Live-Ansicht: die aktuelle Gruppe läuft offen mit, abgeschlossene stehen eingeklappt darüber.
+  const liveOpen = new Set();
+
   function renderLiveSteps(steps, mode, answering) {
-    const shown = steps.map((s, i) => ({ s, key: i + ':' + s.kind + ':' + (s.call ?? '') }))
-      .filter(x => mode !== 'thinking' || x.s.kind === 'thinking');
+    const groups = stepGroups(steps).filter(g => mode !== 'thinking' || g.kind === 'think');
     const wrap = document.createElement('div');
-    wrap.className = 'cv-steps';
-    // die Antwort wird schon geschrieben → alle Schritte sind abgeschlossen; sonst ist der letzte der aktuelle
-    const current = answering ? null : shown[shown.length - 1];
-    shown.forEach(x => {
-      if (x === current) { wrap.appendChild(renderSteps([x.s], { live: true, mode })); return; }
-      const d = document.createElement('details');
-      d.className = 'cv-step-done';
-      d.open = liveOpen.has(x.key);
-      d.addEventListener('toggle', () => { d.open ? liveOpen.add(x.key) : liveOpen.delete(x.key); });
-      const sum = document.createElement('summary');
-      sum.textContent = stepHeading(x.s);
-      d.appendChild(sum);
-      const body = renderSteps([x.s], { live: true, mode: 'steps' });
-      d.appendChild(body);
-      wrap.appendChild(d);
+    wrap.className = 'cv-sboxes';
+    // die Antwort wird schon geschrieben → alle Gruppen sind abgeschlossen; sonst läuft die letzte noch
+    const current = answering ? null : groups[groups.length - 1];
+    groups.forEach(g => {
+      if (g === current) { wrap.appendChild(liveBox(g)); return; }
+      wrap.appendChild(g.kind === 'think'
+        ? doneBox('think', { text: groupText(g), key: g.key, openSet: liveOpen })
+        : doneBox('tools', { steps: g.steps, key: g.key, openSet: liveOpen, live: true }));
     });
     return wrap;
   }
 
-  // Unter einer fertigen Ollama-Antwort: eingeklappte Zeitleiste, Gedanken, Hinweis „unvollständig“
+  // Unter einer fertigen Ollama-Antwort: Zeile „💭 THOUGHTS – …“ (aufklappbar, darin die Werkzeuge), Hinweis „unvollständig“
   function appendAnswerExtras(div, extra) {
     if (!extra) return;
     const steps = (extra.steps || []).filter(s => s.kind !== 'thinking');
-    const stepsDetails = () => {
-      const d = document.createElement('details');   // eingeklappt
-      d.className = 'cv-steps-details';
-      d.innerHTML = `<summary>${escapeHtml(t('stepsTitle', { n: steps.length }))}</summary>`;
-      d.appendChild(renderSteps(steps));
-      return d;
-    };
-    if (extra.thinking) {
-      // Gedanken eingeklappt; die Schritte stehen darin unter dem Denktext, ebenfalls eingeklappt
-      const d = document.createElement('details');
-      d.className = 'cv-steps-details';
-      d.innerHTML = `<summary>${escapeHtml(t('thinkingTitle'))}</summary>`;
-      const pre = document.createElement('div');
-      pre.className = 'cv-step-excerpt cv-thinking-full';
-      pre.textContent = extra.thinking;
-      d.appendChild(pre);
-      if (steps.length) d.appendChild(stepsDetails());
-      div.appendChild(d);
-    } else if (steps.length) {
-      div.appendChild(stepsDetails());
+    if (extra.thinking || steps.length) {
+      const wrap = document.createElement('div');
+      wrap.className = 'cv-sboxes cv-sboxes-final';
+      const tools = steps.length ? doneBox('tools', { steps, flat: true }) : null;
+      wrap.appendChild(extra.thinking ? doneBox('think', { text: extra.thinking, flat: true, sub: tools }) : tools);
+      div.appendChild(wrap);
     }
     if (extra.generated && extra.generated.length) {   // erzeugte Bilder, die die Antwort nicht selbst verlinkt
       const g = document.createElement('div');
@@ -2007,6 +2059,23 @@
     let slowTimer = null;
 
     let liveEl = null;
+    let liveAnswerEl = null;   // Modus „nur Denken“: die Antwort im Aufbau als eigene Blase
+    // Modus „nur Denken“: die fertige Antwort löst die wachsende Blase ab → grüner Haken unten rechts für ~3 s
+    // (until = Ende, len = Verlaufslänge; übersteht das Neuzeichnen, die Animation läuft mit negativem Delay weiter)
+    const DONE_CHECK_MS = 3000;
+    let doneCheck = null;
+    function addDoneCheck() {
+      if (!doneCheck || Date.now() >= doneCheck.until || history.length !== doneCheck.len) return;
+      const bubbles = messagesEl.querySelectorAll('.cv-msg.assistant:not(.cv-live-answer)');
+      const last = bubbles[bubbles.length - 1];
+      if (!last) return;
+      const mark = document.createElement('span');
+      mark.className = 'cv-done-check';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.textContent = '✓';
+      mark.style.animationDelay = (Date.now() - doneCheck.until + DONE_CHECK_MS) * -1 + 'ms';
+      last.appendChild(mark);
+    }
     let pendingFiles = [];   // gewählte Dateien, werden mit der nächsten Nachricht hochgeladen
     const attachList = panel.querySelector('#cv-chat-attach-list');
     const attachBtn  = panel.querySelector('#cv-chat-attach');
@@ -2018,7 +2087,8 @@
       if (typingEl) typingEl.remove();
       typingEl = null;
       if (liveEl) liveEl.remove();
-      liveEl = null;
+      if (liveAnswerEl) liveAnswerEl.remove();
+      liveEl = liveAnswerEl = null;
     }
 
     // Live-Ansicht der laufenden Ollama-Anfrage (Schritte / nur Denken / aus): Einstellung des Dienstes
@@ -2039,17 +2109,21 @@
       head.textContent = '⏱ ' + modeLabel;
       head.title = t('liveMode', { mode: modeLabel });
       box.appendChild(head);
+      // Antwort im Aufbau: „Schritte“ → Box ✍️ WRITING, „nur Denken“ → wachsende Antwort-Blase (Markdown), „aus“ → nichts
       if (mode !== 'off') {
-        box.appendChild(renderLiveSteps(steps, mode, !!partial));
-        if (partial && mode === 'steps') {
-          const p = document.createElement('div');
-          p.className = 'cv-live-partial';
-          p.textContent = partial.slice(-600);
-          box.appendChild(p);
-        }
+        const groups = renderLiveSteps(steps, mode, !!partial);
+        if (partial && mode === 'steps') groups.appendChild(liveBox({ kind: 'write', text: partial }));
+        box.appendChild(groups);
       }
       typingEl.after(box);
       liveEl = box;
+      if (partial && mode === 'thinking') {
+        const ans = document.createElement('div');
+        ans.className = 'cv-msg assistant cv-live-answer';
+        ans.innerHTML = renderMarkdown(partial);
+        box.after(ans);
+        liveAnswerEl = ans;
+      }
     }
 
     function showTyping(startMs) {
@@ -2310,6 +2384,7 @@
           : m.role === 'error' ? { actions: i === history.length - 1 && !pending, powerOff: !!(m.meta && m.meta.power_off) }
           : m.role === 'user' && m.attachments ? { attachments: m.attachments } : undefined));
       if (pending) { showTyping(pending.started); renderLive(); }
+      addDoneCheck();
       if (warnMsgEl) messagesEl.appendChild(warnMsgEl);
       if (keepTop != null) messagesEl.scrollTop = keepTop; else stick(messagesEl);
     }
@@ -2345,6 +2420,7 @@
         try { HOST.onAiActivity({ pending: !!pending, answered }); } catch (_) {}
       }
       if (d.features && d.features.live) liveSetting = d.features.live;
+      if (answered && liveAnswerEl) doneCheck = { until: Date.now() + DONE_CHECK_MS, len: history.length };
       renderChat();
       exportBtn.hidden = !history.length;
       byId('cv-chat-delete').hidden = !history.length && !pending;

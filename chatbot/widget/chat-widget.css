@@ -30,6 +30,7 @@
   --chat-radius: 10px;
   --chat-font: inherit;
   --chat-mono: 'Fira Code', 'Consolas', monospace;
+  --chat-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;   /* thoughts / tool summaries */
   --chat-shadow: 0 8px 24px rgba(0,0,0,0.15);
   --chat-dock-top: 52px;            /* docked column starts below the app's top bar */
   --chat-bubble-radius: 50%;
@@ -895,14 +896,10 @@ body.cv-chat-left #cv-chat-dock-resizer { left: auto; right: 0; }
 .cv-steps { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .cv-step { overflow-wrap: anywhere; font-family: var(--chat-mono); }
 .cv-step.failed { color: var(--chat-error-fg); }
-.cv-step-thinking { font-family: var(--chat-font); font-style: italic; opacity: .8; }
 .cv-step-excerpt {
   margin-top: 2px; padding: 3px 6px; max-height: 6em; overflow: auto; white-space: pre-wrap;
   background: var(--chat-bg); border-radius: 4px; color: var(--chat-muted);
 }
-.cv-live-partial { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--chat-fg); }
-.cv-steps-details { margin-top: 6px; font-size: 12px; color: var(--chat-muted); }
-.cv-steps-details > summary { cursor: pointer; user-select: none; }
 .cv-unfinished { margin-top: 8px; }   /* look: "Notices" above */
 .cv-error-actions { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 
@@ -924,13 +921,51 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 #cv-chat-export[hidden] { display: none; }
 .cv-user-files { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
 .cv-msg.user a.cv-ws-link { background: rgba(255,255,255,.18); color: inherit; border-color: rgba(255,255,255,.4); }
-.cv-steps-details .cv-steps-details { margin-left: 10px; }
-/* Kompletter Denkprozess unter der Antwort: nicht auf 6 Zeilen begrenzen, nur bei sehr langem Text scrollen */
-.cv-step-excerpt.cv-thinking-full { max-height: 70vh; font-size: 12px; line-height: 1.45; }
-/* Live-Ansicht: abgeschlossene Schritte eingeklappt unter kleiner Überschrift */
-.cv-step-done { font-size: 11px; color: var(--chat-muted); }
-.cv-step-done > summary { cursor: pointer; user-select: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-step-done > .cv-steps { margin: 2px 0 4px 10px; }
+.cv-sboxes { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
+.cv-sboxes-final { margin-top: 16px; }   /* "Thoughts" line: clear gap below the answer text */
+.cv-sbox { font-size: 12px; color: var(--chat-muted); border: 1px solid var(--chat-border); border-radius: 6px;
+  background: var(--chat-bg); padding: 3px 8px; min-width: 0; }
+/* first line: "💭 THINKING …" / "🔧 WORKING …" (live) or "💭 THOUGHTS – …" / "🔧 3 TOOLS – …" (done) */
+.cv-sbox-head, .cv-sbox-label { font-weight: 600; letter-spacing: .04em; white-space: nowrap; }
+.cv-sbox-dots { display: inline-block; animation: cv-sbox-pulse 1.2s ease-in-out infinite; }
+@keyframes cv-sbox-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .cv-sbox-dots { animation: none; } }
+/* live: the newest lines stay at the bottom (column-reverse), older ones run out at the top */
+.cv-sbox-body { display: flex; flex-direction: column-reverse; overflow: hidden; line-height: 1.4;
+  font-family: var(--chat-sans); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.4em); mask-image: linear-gradient(to bottom, transparent, #000 1.4em); }
+/* a blank line above the content: with fewer lines than the box holds it stays (and the top fade dims only it),
+   with more it scrolls out like the older lines */
+.cv-sbox-body > div { padding-top: 1.4em; }
+.cv-sbox-think .cv-sbox-body, .cv-sbox-write .cv-sbox-body { max-height: calc(9 * 1.4em); }
+.cv-sbox-tools .cv-sbox-body { max-height: calc(5 * 1.4em); white-space: normal; }
+.cv-sbox-tools .cv-sbox-body .cv-step { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* done: one line, the summary in sans-serif cut with an ellipsis; click expands */
+.cv-sbox-done > summary { display: flex; align-items: baseline; gap: 0; cursor: pointer; user-select: none; list-style: none; }
+.cv-sbox-done > summary::-webkit-details-marker { display: none; }
+.cv-sbox-done > summary::before { content: '▸'; margin-right: 5px; flex: none; }
+.cv-sbox-done[open] > summary::before { content: '▾'; }
+.cv-sbox-done .cv-sbox-label { flex: none; }
+.cv-sbox-sum { flex: 1 1 auto; min-width: 0; margin-left: .35em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--chat-sans); }
+.cv-sbox-full { margin: 4px 0 2px; max-height: 70vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.45; font-family: var(--chat-sans); }
+.cv-sbox-done > .cv-steps { margin: 4px 0 2px; }
+.cv-sbox-flat { font-size: 12px; color: var(--chat-muted); min-width: 0; }   /* under the answer: line without a box */
+.cv-sbox-content { margin-top: 3px; }
+.cv-sbox-flat > summary .cv-sbox-label { letter-spacing: 0; }
+/* "thinking only" live mode: the answer is complete — green check at the bubble's lower right for ~3 s */
+.cv-done-check { position: absolute; right: 6px; bottom: 5px; width: 18px; height: 18px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; line-height: 1;
+  background: var(--chat-ok-border); color: #fff; pointer-events: none; opacity: 0;
+  animation: cv-done-check 3s ease-in-out forwards; }
+@keyframes cv-done-check { 0% { opacity: 0; transform: scale(.6); } 12% { opacity: 1; transform: scale(1); }
+  80% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cv-done-check { animation-name: cv-done-check-plain; } }
+@keyframes cv-done-check-plain { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+.cv-sbox-flat .cv-step { font-family: var(--chat-sans); }   /* under the answer: tool calls in sans-serif too */
+.cv-sbox-content > .cv-sbox-full:first-child { margin-top: 2px; }
+.cv-sbox-content > .cv-sbox-flat { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--chat-border); }
 
 /* Liste früherer Sessions im Chatbereich */
 .cv-sess-top { position: sticky; top: -14px; z-index: 2; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin: -14px -14px 0; padding: 14px 14px 8px; background: var(--chat-bg); border-bottom: 1px solid var(--chat-border); }
