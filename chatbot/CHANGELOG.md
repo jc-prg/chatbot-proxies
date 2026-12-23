@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.6 — 2026-12-23
+
+- Ollama backend: only a 401 from the Ollama proxy counts as a rejected key. A 403 (the MCP key lacks a right,
+  e.g. its file mode) now shows the proxy's own message instead of "rejects the key"
+
 ## v0.3.5 — 2026-12-23
 
 - Settings › MCP check: when Kanban rejects the key (401/429 with a plain error text), the check now shows
