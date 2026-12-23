@@ -966,6 +966,7 @@ a.cv-ws-link.failed { color: var(--chat-error-fg); text-decoration: line-through
 .cv-sbox-flat .cv-step { font-family: var(--chat-sans); }   /* under the answer: tool calls in sans-serif too */
 .cv-sbox-content > .cv-sbox-full:first-child { margin-top: 2px; }
 .cv-sbox-content > .cv-sbox-flat { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--chat-border); }
+.cv-msg.user a.cv-ws-link.failed { text-decoration: line-through; }
 
 /* Liste früherer Sessions im Chatbereich */
 .cv-sess-top { position: sticky; top: -14px; z-index: 2; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin: -14px -14px 0; padding: 14px 14px 8px; background: var(--chat-bg); border-bottom: 1px solid var(--chat-border); }

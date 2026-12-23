@@ -345,6 +345,19 @@ async def fetch_file(client_factory, url: str, path: str, session_id: Optional[s
     return await _raw(client_factory, url, "GET", "/file", params=params)
 
 
+async def fetch_file_info(client_factory, url: str, path: str, session_id: Optional[str]) -> dict:
+    """Whether a workspace file exists (proxy GET /file?info=1, no download): {path, type, size?, modified?}."""
+    params = {"path": path, "info": "1", **({"session_id": session_id} if session_id else {})}
+    r = await _raw(client_factory, url, "GET", "/file", params=params)
+    try:
+        data = r.json()
+    except ValueError as e:
+        raise OllamaError("invalid", r.text[:200]) from e
+    if not isinstance(data, dict):
+        raise OllamaError("invalid", str(data)[:200])
+    return {k: data[k] for k in ("path", "type", "size", "modified") if k in data}
+
+
 async def upload_file(client_factory, url: str, name: str, body: bytes, session_id: Optional[str]) -> dict:
     params = {"name": name, **({"session_id": session_id} if session_id else {})}
     r = await _raw(client_factory, url, "POST", "/upload", params=params, content=body)

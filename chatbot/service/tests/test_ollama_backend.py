@@ -355,6 +355,27 @@ def test_file_endpoint(svc, monkeypatch):
     svc.chat_state["ollama_session"] = None
 
 
+def test_file_info_endpoint(svc, monkeypatch):
+    svc.active_model = "ollama:qwen:35b"
+    svc.chat_state["ollama_session"] = {"id": "sess-1"}
+
+    def answer(r):
+        if r.url.params["path"] == "gone.md":
+            return httpx.Response(404, json={"error": "not found: gone.md", "code": "file_not_found"})
+        return httpx.Response(200, json={"path": "a.md", "type": "file", "size": 3, "extra": 1})
+    seen = mock(svc, monkeypatch, answer)
+    c = TestClient(svc.app)
+    r = c.get("/api/chat/file/info", params={"path": "a.md"})
+    assert r.status_code == 200 and r.json() == {"path": "a.md", "type": "file", "size": 3}
+    assert seen[0].url.path == "/file" and seen[0].url.params["info"] == "1"
+    assert seen[0].url.params["session_id"] == "sess-1"
+    assert c.get("/api/chat/file/info", params={"path": "gone.md"}).status_code == 404
+    assert c.get("/api/chat/file/info", params={"path": "../x"}).status_code == 400
+    svc.active_model = "sonnet"
+    assert c.get("/api/chat/file/info", params={"path": "a.md"}).status_code == 400
+    svc.chat_state["ollama_session"] = None
+
+
 def test_upload_creates_session_and_forwards(svc, monkeypatch):
     svc.active_model = "ollama:qwen:35b"
     calls = []

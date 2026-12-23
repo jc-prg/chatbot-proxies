@@ -31,7 +31,7 @@ from typing import Optional
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 HERE = Path(__file__).parent
@@ -2068,6 +2068,24 @@ async def get_file(path: str, x_api_key: Optional[str] = Header(default=None)):
         "Content-Disposition": r.headers.get("content-disposition") or 'attachment; filename="file"',
         "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"})
+
+
+@app.get("/api/chat/file/info")
+async def get_file_info(path: str, x_api_key: Optional[str] = Header(default=None)):
+    """Ob eine Workspace-Datei des Ollama-Gesprächs existiert (ohne Download): das Widget markiert Links auf fehlende
+    Dateien. 404 = nicht vorhanden."""
+    _check_auth(x_api_key)
+    _ollama_files_ready()
+    try:
+        clean = ollama_backend.clean_path(path)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=_t("file_path_invalid"))
+    try:
+        info = await ollama_backend.fetch_file_info(_ollama_client, _ollama_url(), clean,
+                                                    (chat_state["ollama_session"] or {}).get("id"))
+    except ollama_backend.OllamaError as e:
+        raise HTTPException(status_code=404 if e.status == 404 else 502, detail=_ollama_error_text(e, 60))
+    return JSONResponse(info, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/chat/upload")

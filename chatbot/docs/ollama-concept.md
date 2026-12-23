@@ -100,7 +100,8 @@ Payload ohne `mcp_key` und `location`.
 - Neue env-Variablen je App-Container: `OLLAMA_PROXY_URL` (Default, per Einstellung überschreibbar),
   `OLLAMA_PROXY_KEY`, `OLLAMA_MCP_KEY`. Schlüssel nur im Speicher und im Header; `/api/chat/config` meldet nur
   `key_set: true/false`.
-- Datei-Endpunkte des Service (`GET /api/chat/file`, `POST /api/chat/upload`) laufen hinter dem App-Login, prüfen
+- Datei-Endpunkte des Service (`GET /api/chat/file`, `GET /api/chat/file/info` — nur ob die Datei existiert, das
+  Widget zeigt Links auf fehlende Dateien rot und durchgestrichen —, `POST /api/chat/upload`) laufen hinter dem App-Login, prüfen
   den Pfad (relativ, kein `..`) und leiten mit Content-Disposition `attachment` + `nosniff` weiter, wie der Proxy
   selbst. Die eigentliche Rechteprüfung leistet der MCP-Key.
 - SVG wird nur als `<img src="data:image/svg+xml…">` angezeigt (keine Skripte, keine externen Loads), so wie im

@@ -81,7 +81,9 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   Proceed on the last error. Phase 3 (files): payload `rich_output` + `file_mode` (config `ollama.file_mode`,
   default `session`) + `session_id`; `chat_state.ollama_session` (id from `information.session`, cleared by
   `_chat_reset()`; created by `POST /sessions` when an upload comes first). `GET /api/chat/file?path=` (path via
-  `clean_path()`: relative, no `..`; attachment + nosniff + CSP sandbox) and `POST /api/chat/upload?name=` (raw body,
+  `clean_path()`: relative, no `..`; attachment + nosniff + CSP sandbox), `GET /api/chat/file/info?path=` (exists? proxy
+  `/file?info=1`, 404 = missing; the widget marks links to missing files `.failed`, red + struck through, like missing
+  images) and `POST /api/chat/upload?name=` (raw body,
   `CHATBOT_UPLOAD_MAX_BYTES`, default 20 MB — the apps' nginx / Express body limits must allow it) pass through to
   the proxy; `attachments` of `/api/chat/message` only `uploads/…` paths. Widget: ```` ```svg ```` blocks as
   `<img data:>`, `[x](workspace:path)` → `a.cv-ws-link` chip + image thumb (blob via `chat/file`), overlay, 📎 +

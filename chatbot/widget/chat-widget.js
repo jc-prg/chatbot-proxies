@@ -57,7 +57,7 @@
       serverDown: 'Der Server der App ist nicht erreichbar.', serverDownHint: 'Netzwerkverbindung prüfen oder die Seite neu laden.',
       modelClick: 'Klicken zum Modellwechsel', modelSwitched: 'Modell gewechselt zu {label}',
       exportTitle: 'Gespräch als Markdown speichern', menuSessions: 'Frühere Session laden', sessionsTitle: 'Frühere Sessions', sessionsBack: '← Zurück zum Chat', sessionsEmpty: 'Keine früheren Sessions vorhanden.', sessionsSearch: 'Sessions durchsuchen …', sessionsNoMatch: 'Keine Session gefunden.', sessionsSearching: 'Suche', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: heute', sessionsFull: '{n} Nachrichten', sessionsFullDel: 'gelöscht in {n} Tagen', sessionsFullDelToday: 'wird heute gelöscht', sessionsWhere: { prompt: 'Frage', answer: 'Antwort', error: 'Fehler', id: 'ID' }, sessionsFailed: 'Sessions konnten nicht geladen werden ({status}).', sessionsNoTitle: '(ohne Titel)', sessionsTurns: '{n} Nachr.', sessionDelete: 'Session löschen', sessionDeleteOk: 'Löschen', sessionDeleteConfirm: 'Session „{title}“ wirklich löschen? Verlauf und Dateien gehen verloren.', sessionDeleteFailed: 'Session konnte nicht gelöscht werden ({status}).', locToggle: 'Standort teilen',
-      attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}',
+      attach: 'Datei anhängen', uploading: 'Lade {name} hoch …', uploadFailed: 'Upload fehlgeschlagen: {error}', fileMissing: 'Datei nicht vorhanden',
       boxThinking: 'DENKT', boxThoughts: 'GEDANKEN', boxWorking: 'ARBEITET', boxWriting: 'SCHREIBT', sumThoughts: 'Gedanken', sumTools: '{n} Werkzeuge', sumTool: '1 Werkzeug', boxTools: '{n} WERKZEUGE', boxTool: '1 WERKZEUG', liveSteps: 'Schritte', liveThinking: 'Denken', liveOff: 'aus',
       liveMode: 'Live-Ansicht: {mode} (Einstellungen › Ollama-Proxy)',
       unfinished: 'Die Antwort ist möglicherweise unvollständig.', finishOpen: 'Offenes fertigstellen',
@@ -100,7 +100,7 @@
       serverDown: 'The app server is not reachable.', serverDownHint: 'Check the network connection or reload the page.',
       modelClick: 'Click to switch the model', modelSwitched: 'Model switched to {label}',
       exportTitle: 'Save conversation as Markdown', menuSessions: 'Load earlier session', sessionsTitle: 'Earlier sessions', sessionsBack: '← Back to chat', sessionsEmpty: 'No earlier sessions available.', sessionsSearch: 'Search sessions …', sessionsNoMatch: 'No session found.', sessionsSearching: 'Searching', sessionsExpires: 'del: {n}d', sessionsExpiresToday: 'del: today', sessionsFull: '{n} messages', sessionsFullDel: 'deleted in {n} days', sessionsFullDelToday: 'deleted today', sessionsWhere: { prompt: 'Question', answer: 'Answer', error: 'Error', id: 'ID' }, sessionsFailed: 'Could not load sessions ({status}).', sessionsNoTitle: '(untitled)', sessionsTurns: '{n} msgs', sessionDelete: 'Delete session', sessionDeleteOk: 'Delete', sessionDeleteConfirm: 'Really delete session “{title}”? History and files will be lost.', sessionDeleteFailed: 'Could not delete the session ({status}).', locToggle: 'Share location',
-      attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}',
+      attach: 'Attach file', uploading: 'Uploading {name} …', uploadFailed: 'Upload failed: {error}', fileMissing: 'File not found',
       boxThinking: 'THINKING', boxThoughts: 'THOUGHTS', boxWorking: 'WORKING', boxWriting: 'WRITING', sumThoughts: 'Thoughts', sumTools: '{n} Tools', sumTool: '1 Tool', boxTools: '{n} TOOLS', boxTool: '1 TOOL', liveSteps: 'steps', liveThinking: 'thinking', liveOff: 'off',
       liveMode: 'Live view: {mode} (settings › Ollama proxy)',
       unfinished: 'The answer may be incomplete.', finishOpen: 'Finish the open part',
@@ -745,6 +745,23 @@
     return wsBlobs.get(path);
   }
 
+  // Existenz einer Workspace-Datei ohne Download (GET chat/file/info): true / false (404) / null (unbekannt)
+  const wsExists = new Map();   // path → Promise<boolean|null>
+  function checkWorkspaceFile(path) {
+    if (!wsExists.has(path)) {
+      wsExists.set(path, fetch(API + 'chat/file/info?path=' + encodeURIComponent(path))
+        .then(r => (r.ok ? true : r.status === 404 ? false : null))
+        .catch(() => null)
+        .then(v => { if (v !== false) wsExists.delete(path); return v; }));   // nur "fehlt" bleibt gemerkt
+    }
+    return wsExists.get(path);
+  }
+
+  function markMissing(a, path) {
+    a.classList.add('failed');
+    a.title = path + ': ' + t('fileMissing');
+  }
+
   function showImageOverlay(src) {
     const ov = document.createElement('div');
     ov.className = 'cv-img-overlay';
@@ -778,6 +795,9 @@
           dl.remove();
         } catch (err) { a.classList.add('failed'); a.title = path + ': ' + err.message; }
       });
+      if (!isImg) {   // Links auf fehlende Dateien sofort rot und durchgestrichen, wie fehlende Bilder
+        checkWorkspaceFile(path).then(ok => { if (ok === false) markMissing(a, path); });
+      }
       if (isImg) {   // Vorschau unter dem Link
         loadWorkspaceFile(path).then(f => {
           const img = document.createElement('img');
@@ -786,7 +806,7 @@
           img.alt = path;
           img.addEventListener('click', () => showImageOverlay(f.url));
           a.after(img);
-        }).catch(() => { a.classList.add('failed'); });
+        }).catch(err => { a.classList.add('failed'); a.title = path + ': ' + err.message; });
       }
     });
   }
