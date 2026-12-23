@@ -78,7 +78,7 @@ Browser (Widget) → App (/api/chat/*, Login der App) → Chatbot-Service ─┬
   bzw. aus dem `start`-Event). Bei Claude gilt weiter `claude_session_id`.
 - Modellwechsel innerhalb desselben Backends ändert nur das Modell. Bei Claude wie heute, bei Ollama ohne Bruch
   (der Verlauf wird ohnehin mitgeschickt). Ein **Backendwechsel** bei nicht leerem Verlauf fragt im Widget nach
-  (`HOST.confirm`) und ruft dann `_chat_reset()` auf.
+  (Dialog im Panel, `askConfirm()`) und ruft dann `_chat_reset()` auf.
 - Verlauf → `history`: die letzten N Einträge innerhalb der Proxy-Limits (100 Nachrichten / 200k Zeichen, älteste
   zuerst kürzen), ohne die Kontextzeile früherer Fragen, mit Tool-Notizzeile. Die Kontextzeile `[Ansicht: …]` geht
   wie heute nur vor den aktuellen `prompt`.

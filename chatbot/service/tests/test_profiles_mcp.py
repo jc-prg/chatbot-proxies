@@ -185,6 +185,16 @@ def test_settings_form_served_with_etag(kanban):
     assert client.get("/api/chat/settings.js", headers={"If-None-Match": etag}).status_code == 304
 
 
+def test_widget_confirms_inside_panel(kanban):
+    """Every confirmation is the panel's own dialog (over the chat, docked or floating) — never the host's dialog,
+    which would sit behind the floating panel."""
+    from fastapi.testclient import TestClient
+    js = TestClient(kanban.app).get("/api/chat/widget.js").text
+    body = js.split("function askConfirm(", 1)[1].split("\n    }\n", 1)[0]
+    assert "panelConfirm(" in body
+    assert "showConfirm" not in js and "HOST.confirm" not in js and "window.confirm" not in js
+
+
 def test_widget_route_has_no_other_files(kanban):
     from fastapi.testclient import TestClient
     client = TestClient(kanban.app)

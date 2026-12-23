@@ -14,7 +14,7 @@
  *   lookupIds(ids) → {id: {route, type, label, block_type?}} for record ids in answers (idPattern: RegExp)
  *   idTypeLabels   {type: label} for the link titles
  *   onAiActivity({pending, answered})  the AI may have changed data (refresh / poll records)
- *   confirm(msg)   → Promise<boolean>, default window.showConfirm or window.confirm
+ *   confirm(msg)   no longer used — confirmations are always a dialog inside the chat panel
  *   dock           {minViewport, reserve, extraReserve(), changeEvent, maxFraction} — docked column
  *                  (maxFraction: at most this share of the window width, e.g. 1/3)
  *   settingsUrl    URL (or function) of the chatbot settings page, target of the burger menu entry (default: appUrl())
@@ -2231,14 +2231,10 @@
         no.focus();
       });
     }
-    // Docked (column) or compact (full screen / phone): dialog inside the panel, over the chat itself.
-    // Otherwise (floating overlay): the host's dialog in the middle of the window.
+    // Every confirmation (docked, floating, compact) is a dialog inside the panel, over the chat itself —
+    // the host's dialog would sit behind the floating panel too.
     function askConfirm(msg, okLabel) {
-      if (panel.classList.contains('cv-docked') || panel.classList.contains('cv-compact')) {
-        return panelConfirm(msg, okLabel || t('ok'), t('cancel'));
-      }
-      const ask = HOST.confirm || window.showConfirm || (m => Promise.resolve(window.confirm(m)));
-      return ask(msg);
+      return panelConfirm(msg, okLabel || t('ok'), t('cancel'));
     }
     async function deleteSession(id, title) {
       if (!await askConfirm(t('sessionDeleteConfirm', { title }), t('sessionDeleteOk'))) return;

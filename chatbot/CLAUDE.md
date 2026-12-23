@@ -109,7 +109,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
 Classic script, no build. The host app sets `window.ChatbotHost` **before** loading it (see the header comment of
 `chat-widget.js`): `apiBase`, `storagePrefix`, `lang` + `strings`, `brandHtml`, `bubbleSvg`, `classes` (the app's own
 panel classes — Kanban `.panel` / `.panel-hdr`, so its skins apply), `appUrl()`, `viewContext()`, `idPattern` +
-`lookupIds()` + `idTypeLabels` (record ids in answers become links), `onAiActivity()`, `confirm()`, `dock`
+`lookupIds()` + `idTypeLabels` (record ids in answers become links), `onAiActivity()`, `dock`
 (`minViewport`, `reserve`, `extraReserve()`, `changeEvent`, `maxFraction` — share of the window width), `settingsPath`, `composeDir`,
 page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVisible` (`hostSync()` watches the whole
 `<body>`, so later added modals count too, and sets `body.cv-chat-host-hidden` / `-modal` / `-overlap`; hide rules for hidden, phones + modal and print in
@@ -145,6 +145,8 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
   `--chat-dock-top` = where the column starts. Phones: `layoutPanel()` keeps the panel inside the visual viewport
   and below the safe area. Markdown: `renderMarkdown()` / `renderLists()` / tables with `.cv-nw` / `.cv-table-wrap`.
   Session timer (`timeout_s` from the service), slow-request hint with cancel after 120 s, ESC cancels (confirm).
+- Confirmations (delete session, cancel request, backend switch) are always `panelConfirm()` — a dialog inside the
+  panel over the chat, docked or floating (a host dialog would sit behind the floating panel); `HOST.confirm` is unused.
 - Header: burger, title, icons, close. Icons New (+) and Delete current session (trash, only with a history) give way
   to the burger menu when the panel is narrower than 500 px (Delete) / 455 px (New) — `ICON_MIN` in `placeActions()`,
   host override `headerIconMin {id: px}`, re-checked on panel resize; phone: always in the menu.
