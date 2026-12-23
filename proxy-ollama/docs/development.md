@@ -11,7 +11,7 @@ docker compose logs -f mcp-server     # access log as JSON lines
 
 Server tests (`server/tests/`): path resolution (traversal, symlinks, excludes), file tools, web tools against a
 local HTTP server (SSRF, redirects, size caps, Markdown), and end-to-end tests that start the MCP and admin apps
-with uvicorn and use the official MCP client (auth, read-only, subdir, disable/rotate/expire, per-key logs).
+with uvicorn and use the official MCP client (auth, read-only, key folders, disable/rotate/expire, per-key logs).
 
 Proxy tests (`proxy/tests/`): a scripted fake Ollama (real HTTP) and a fake MCP bridge; cover the original API,
 the tool loop, round cap, JSON mode with tools, key override, busy (429).

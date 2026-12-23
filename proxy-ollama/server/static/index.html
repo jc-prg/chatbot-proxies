@@ -27,13 +27,22 @@
 
 <main>
   <!-- login -->
-  <section id="view-login" class="card narrow">
-    <h2>Sign in</h2>
+  <section id="view-login" class="card narrow login">
+    <div class="login-head">
+      <svg class="login-logo" viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 11V7a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <h2>Sign in</h2>
+      <p class="muted">Administration of the MCP server, its access keys and the Ollama proxy.</p>
+    </div>
     <form id="login-form">
-      <label>Admin token <input type="password" id="login-token" autocomplete="current-password" required></label>
-      <button type="submit" class="primary">Sign in</button>
-      <p id="login-error" class="error"></p>
+      <label>Admin token <input type="password" id="login-token" autocomplete="current-password"
+        placeholder="MCP_ADMIN_TOKEN from .env" required autofocus></label>
+      <p id="login-error" class="error" role="alert"></p>
+      <button type="submit" class="primary block">Sign in</button>
     </form>
+    <div class="login-foot small muted">
+      <span id="login-version">MCP Workspace</span>
+      <span id="login-status" class="login-status"></span>
+    </div>
   </section>
 
   <!-- overview: this server, code runner, proxy and its Ollama servers -->
@@ -120,17 +129,17 @@
                 <label>Mode
                   <select id="f-mode"><option value="read_only">read-only</option><option value="read_write">read &amp; write</option></select>
                 </label>
-                <label class="span-2">Subdirectory <span class="muted small">(key root; empty = whole workspace)</span>
+                <label class="span-2">Custom folder <span class="muted small">(empty = the key's own folder <code>mcpk_…/</code> with <code>workspace/</code>; a custom folder is the workspace itself, its dot entries are hidden and <code>CLAUDE.md</code> / <code>WORKSPACE.md</code> are read-only)</span>
                   <div class="picker"><input id="f-subdir" placeholder="e.g. projects/alpha"><button type="button" id="pick-subdir">Browse…</button></div>
                 </label>
               </div>
               <p id="f-subdir-hint" class="hint warn-text" hidden></p>
               <div class="file-modes">
                 <span>File mode</span>
-                <label class="check flat"><input type="checkbox" id="f-fm-directory"> Directory <span class="muted small">(the key root above)</span></label>
-                <label class="check flat"><input type="checkbox" id="f-fm-session"> Session <span class="muted small">(an own, empty directory per conversation, kept for 1–30 days; see tab “Sessions”)</span></label>
+                <label class="check flat"><input type="radio" name="f-fm" id="f-fm-directory"> Workspace <span class="muted small">(the key's workspace)</span></label>
+                <label class="check flat"><input type="radio" name="f-fm" id="f-fm-session"> Session <span class="muted small">(an own, empty directory per conversation in <code>.sessions/</code>, kept for 1–30 days; see tab “Sessions”)</span></label>
               </div>
-              <p id="f-fm-hint" class="hint warn-text" hidden>Choose at least one file mode.</p>
+              <p id="f-fm-hint" class="hint warn-text" hidden>Choose a file mode.</p>
               <label id="f-ttl-wrap" class="session-ttl">Sessions are deleted after
                 <select id="f-session-ttl"></select>
                 <span class="muted small">for new sessions of this key; a request or the test client may choose its own, and an admin can change it per session (tab “Sessions”)</span>
@@ -143,7 +152,7 @@
                   <input id="dir-new-name" placeholder="New folder in this directory" maxlength="100">
                   <button type="button" id="dir-create">Create folder</button>
                 </div>
-                <p id="dir-new-off" class="hint" hidden>New folders can only be created on the first level of the workspace and one level below.</p>
+                <p id="dir-new-off" class="hint" hidden>New folders can only be created on the first level of the data root and one level below.</p>
                 <p id="dir-error" class="error"></p>
               </div>
             </div>
@@ -197,11 +206,11 @@
               <div id="f-skills-warn" class="card notice small" hidden></div>
               <label class="check flat"><input type="checkbox" id="f-createskills"> Allow creating skills
                 (<code>create_skill</code>)</label>
-              <p class="hint">The model may write new skills into <code>.claude/skills/</code> of the key's subdirectory and update them
+              <p class="hint">The model may write new skills into <code>.skills/</code> of the key's folder and update them
                 (only names the key may use; needs mode “read &amp; write”). Later runs follow these instructions – grant it only to trusted use.</p>
               <details class="help"><summary>About skills</summary>
-                <p>Skills are folders with a <code>SKILL.md</code> in <code>.claude/skills/</code> or <code>.skills/</code> of the key's
-                  subdirectory and of the workspace root (the most specific one wins). They are read-only for the file tools and only reachable
+                <p>Skills are folders with a <code>SKILL.md</code> in <code>.skills/</code> of the key's folder and in
+                  <code>.shared/.skills/</code> of the data root (for all keys; the key's own one wins). They are read-only for the file tools and only reachable
                   through the skill tools; running their scripts also needs “Allow running code”, creating them “Allow creating skills”.
                   Never included in “all tools”.</p></details>
             </div>
@@ -213,7 +222,7 @@
               <div id="f-servers" class="tools"></div>
               <details class="help"><summary>About other MCP servers</summary>
                 <p>Tools of the selected servers are offered as <code>&lt;server&gt;__&lt;tool&gt;</code>. What is allowed there is decided by
-                  the credentials stored for the server (tab “MCP servers”) – the mode, tool list and subdirectory of this key do not apply.
+                  the credentials stored for the server (tab “MCP servers”) – the mode, tool list and folder of this key do not apply.
                   Never included in “all tools”.</p></details>
             </div>
           </section>

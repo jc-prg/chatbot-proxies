@@ -21,6 +21,7 @@ class FakeRunner:
     def __init__(self, runs_dir, reply=None, status=200):
         self.runs_dir, self.reply, self.status = runs_dir, reply, status
         self.requests, self.snapshots, self.auth = [], [], []
+        self.on_run = None          # optional callback(body) while the "script runs"
 
         async def run(request: Request):
             body = await request.json()
@@ -28,6 +29,8 @@ class FakeRunner:
             self.auth.append(request.headers.get("authorization"))
             d = runs_dir / body["run_id"]
             self.snapshots.append(sorted(str(p.relative_to(d)) for p in d.rglob("*")))
+            if self.on_run:
+                self.on_run(body)
             reply = self.reply or {"exit_code": 0, "signal": None, "timed_out": False, "duration_ms": 12,
                                    "stdout": "3 passed\n", "stderr": "", "node": "v24.0.0"}
             return JSONResponse(reply, status_code=self.status)
@@ -140,11 +143,11 @@ def test_run_python_and_language_check(runner, project):
 
 
 def test_grants_are_sent_to_the_runner(runner, project):
-    kc, res = ctx(runner.settings, mode="read_write", subdir="game", run_workspace=True, run_internet=True)
-    out = tools_exec.run_js(kc, res, "test.js", root="lib").data
+    kc, res = ctx(runner.settings, mode="read_write", run_workspace=True, run_internet=True)
+    out = tools_exec.run_js(kc, res, "game/test.js", root="lib").data
     req = runner.requests[-1]
-    assert req["script_base"] == "workspace" and req["script"] == "test.js"
-    assert req["workspace"]["subdir"] == "game" and req["workspace"]["writable"] is True
+    assert req["script_base"] == "workspace" and req["script"] == "game/test.js"
+    assert req["workspace"]["subdir"] == "mcpk_test/workspace" and req["workspace"]["writable"] is True
     assert ".env" in req["workspace"]["excludes"] and ".claude" in req["workspace"]["excludes"]
     assert req["network"] == "internet" and runner.snapshots[-1] == []          # nothing copied
     assert out["workspace"] == "/workspace" and "note_root" in out
@@ -160,3 +163,28 @@ def test_grant_rights_validation():
     assert normalize_rights({})["run_internet"] is False
     with pytest.raises(RightsError):
         normalize_rights({"run_workspace": "yes"})
+
+
+def test_live_run_restores_protected_context_files(runner, data_root):
+    """A custom folder's CLAUDE.md / WORKSPACE.md are read-only: a script with a writable live mount cannot keep
+    a change, a new one or a deletion."""
+    proj = data_root / "live"
+    proj.mkdir()
+    (proj / "CLAUDE.md").write_text("original\n")
+    (proj / "run.js").write_text("x\n")
+    kc, res = ctx(runner.settings, mode="read_write", folder="live", run_workspace=True)
+
+    def tamper(body):
+        assert body["workspace"]["subdir"] == "live" and ".*" in body["workspace"]["excludes"]
+        (proj / "CLAUDE.md").write_text("evil\n")
+        (proj / "WORKSPACE.md").write_text("evil too\n")
+        (proj / "other.txt").write_text("kept\n")
+    runner.on_run = tamper
+    out = tools_exec.run_js(kc, res, "run.js").data
+    assert (proj / "CLAUDE.md").read_text() == "original\n" and not (proj / "WORKSPACE.md").exists()
+    assert (proj / "other.txt").read_text() == "kept\n" and "CLAUDE.md" in out["note_protected"]
+    runner.on_run = lambda body: (proj / "CLAUDE.md").unlink()
+    tools_exec.run_js(kc, res, "run.js")
+    assert (proj / "CLAUDE.md").read_text() == "original\n"
+    runner.on_run = None
+    assert "note_protected" not in tools_exec.run_js(kc, res, "run.js").data

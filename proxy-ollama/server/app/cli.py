@@ -6,10 +6,11 @@ import argparse
 import json
 import sys
 
-from .config import Settings
+from . import folders
+from .config import FILE_MODES, Settings
 from .db import Database
-from .keys import RightsError, display_prefix, generate_key, hash_key, normalize_rights
-from .paths import Resolver, ToolError
+from .keys import RightsError, context_for, display_prefix, generate_key, hash_key, normalize_rights
+from .paths import ToolError
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,7 +19,9 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("create-key", help="create an access key and print its secret once")
     c.add_argument("--name", required=True)
     c.add_argument("--mode", default="read_only", choices=["read_only", "read_write"])
-    c.add_argument("--subdir", default="")
+    c.add_argument("--folder", default="", help="custom key folder relative to the data root (default: the key's "
+                                                 "own folder mcpk_…)")
+    c.add_argument("--file-mode", default="workspace", choices=list(FILE_MODES))
     c.add_argument("--tools", default="", help="comma-separated tool names (default: all)")
     c.add_argument("--models", default="", help="comma-separated Ollama models the key may use via the proxy "
                                                  "(default: all)")
@@ -32,16 +35,18 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({x: k[x] for x in ("id", "name", "prefix", "enabled", "rights")}))
         return 0
     try:
-        rights = normalize_rights({"mode": args.mode, "subdir": args.subdir,
+        rights = normalize_rights({"mode": args.mode, "folder": args.folder, "file_mode": args.file_mode,
                                    "tools": [t for t in args.tools.split(",") if t.strip()] or None,
                                    "models": [m for m in args.models.split(",") if m.strip()] or None})
-        Resolver(settings.workspace, rights["subdir"], settings.exclude_names, settings.follow_symlinks)
-    except (RightsError, ToolError) as e:
+        folders.check_custom(db, settings, rights)
+        key, prefix = folders.new_key_with_folder(db, settings, generate_key, display_prefix)
+        key_id = db.insert_key(args.name, "", prefix, hash_key(key), rights, None, folder=prefix)
+        folders.prepare_key(settings, context_for(db.get_key(key_id), settings))
+    except (RightsError, ToolError, folders.FolderError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    key = generate_key()
-    key_id = db.insert_key(args.name, "", display_prefix(key), hash_key(key), rights, None)
-    print(f"key id {key_id} ({args.name}, {rights['mode']}, subdir '{rights['subdir'] or '/'}'):")
+    where = rights["folder"] or prefix
+    print(f"key id {key_id} ({args.name}, {rights['mode']}, {rights['file_mode']} mode, folder '{where}'):")
     print(key)
     return 0
 

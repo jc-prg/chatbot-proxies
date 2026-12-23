@@ -9,17 +9,25 @@
   key revokes them; disabling, expiring or deleting the key does too. Only the admin (admin token) can issue them; the
   token travels in the URL fragment, which browsers do not send to servers.
 - **Path containment** (`server/app/paths.py`): relative paths only; no `..`, `~`, drive letters, NUL; result must
-  equal its `realpath` (no symlinks) unless `MCP_FOLLOW_SYMLINKS`, in which case the target must stay inside the key root
-  and not be excluded. Keys can be confined to a `subdir`.
+  equal its `realpath` (no symlinks) unless `MCP_FOLLOW_SYMLINKS`, in which case the target must stay inside the tool root
+  and not be excluded. Every key works only in its own key folder ([dir-structure.md](dir-structure.md)); no two keys
+  can share or nest folders, and the data root itself is never a tool root.
 - **Excludes**: `MCP_EXCLUDE_NAMES` + per-key `extra_excludes` are matched against every path component, case-insensitive.
   Excluded entries are hidden and reported as "not found". Note: `delete_dir` refuses directories that contain
   hidden/excluded entries ("not empty").
-- **Session folders** (`<workspace>/sessions`, file mode "session"): the name `sessions` at the workspace root does
-  not exist for keys in directory mode (also with the whole workspace as key root), for the admin folder picker and
-  for live mounts of the code runner (masked); no key `subdir` may lie in it. A session folder is reachable only with
+- **Server folders** (`.sessions`, `.skills`, `.tools` of a key folder; `.shared`, `.trash` of the data root): in a
+  default key folder they lie outside the tool root (`workspace/`); in a custom folder every dot entry is hidden
+  (pattern `.*`), and they are always excluded by name as well. The admin folder picker never shows dot folders or
+  default key folders; live mounts of the code runner mask them.
+- **Context files** (`CLAUDE.md`, `WORKSPACE.md` of the key folder, `.shared/CLAUDE.md`): their text goes into the
+  system prompt of every proxy request of the key, so whoever can write them controls part of the prompt. In a
+  default folder they are outside the tool root; in a custom folder they are visible but read-only for every tool
+  (`Resolver.check_write`), and a live run that changes them is undone afterwards. Users with host access to a
+  custom folder can still edit them.
+- **Session folders** (`<key folder>/.sessions`; files only in file mode "session", the transcript in both modes): a session folder is reachable only with
   the header `X-MCP-Session` of the key that created it; ids are random (50 bits) and bound to the key, so guessing
-  one does not help another key. `sessions/` and every session folder are created with mode 0700 (`chmod` again at
-  start), so other users of the host – e.g. a file share of the workspace running as another user – cannot read
+  one does not help another key. `.sessions/` and every session folder are created with mode 0700 (`chmod` again),
+  so other users of the host – e.g. a file share of the workspace running as another user – cannot read
   them; root and processes running as `MCP_RUN_UID` still can. Each session stores its conversation (prompts, answers,
   names and paths of the tools used) in `transcript.jsonl` next to its files, outside the tool root, until it
   expires (1–30 days); it is readable in the admin frontend and by the key that owns it. It is not part of the
@@ -40,17 +48,18 @@
   interfaces. Use a TLS reverse proxy before exposing anything beyond the host.
 - **Prompt injection**: tool output can contain instructions. The guard/tool prompts tell the model to treat it as
   data, but the real protection is the key's rights – give LLM-facing keys the least rights possible (read-only,
-  subdir, tool list, URL allow list).
-- **Skills**: opt-in per key (`skills`, never part of "all tools"). Skill folders (`.claude`, `.skills`) are always
+  own folder, tool list, URL allow list).
+- **Skills**: opt-in per key (`skills`, never part of "all tools"). Skill folders (`.skills`) are always
   hidden from the file tools, so a model cannot plant or alter skills (persistent prompt injection) even with a
   write key; only the read-only skill tools can read them, and only the container names themselves are exempt from
   the excludes. Skill text is still instructions for the model: whoever can write skill folders on the host
-  controls part of the prompt. Keys with a `subdir` also see the skills at the workspace root – use a skill list
-  if that is not wanted. Skill scripts run only in the `code-runner` sandbox and need `run_code` as well.
+  controls part of the prompt. Every key also sees the shared skills in `.shared/.skills` – use a skill list if that
+  is not wanted. Skill scripts run only in the `code-runner` sandbox and need `run_code` as well.
   `create_skill` (own right `create_skills`, off by default, needs `read_write`) deliberately lets a model write
-  skills – i.e. instructions later runs follow – but only into `<key root>/.claude/skills/`, only for names its
-  `skills` right covers, never at the workspace root of a `subdir` key (a key copy may shadow a workspace skill
-  for that key only), and never overwriting without `overwrite`. Grant it only where the model's input is trusted.
+  skills – i.e. instructions later runs follow – but only into `<key folder>/.skills/`, only for names its
+  `skills` right covers, never into `.shared` (a key copy may shadow a shared skill for that key only), and never
+  overwriting without `overwrite`. Temporary tools (`.tools`, need `run_code`) are code, not instructions: they run
+  only in the sandbox, and only their name and description reach the system prompt. Grant it only where the model's input is trusted.
 - **Proxy file endpoints** (`/mcp/tools`, `/file`, `/upload`, used by the test client): they need the proxy key and
   reach the workspace only through the MCP tools `read_file` / `write_file` with the MCP key of the request (or
   `MCP_ACCESS_KEY`), so the key's rights, excludes and access log apply as for the model. Uploads go only to new
@@ -70,7 +79,7 @@
   (PNG, JPEG, WebP) and limited in size and number. Text inside an image can carry instructions like any tool
   output; the proxy tells the model that it is data, but the key's rights remain the real protection.
 - **Other MCP servers** (admin-defined, right `mcp_servers`): calls are forwarded with the credentials stored for
-  the server, so every key with the grant acts with those rights – the key's mode, tool list, subdir and limits
+  the server, so every key with the grant acts with those rights – the key's mode, tool list, folder and limits
   do not restrict them. Grant them only where that is intended, and give the stored credentials the least rights
   needed. Header values are stored in SQLite (`/data`, readable by whoever can read the data directory) and never
   returned by the admin API; prefer `${VAR}` references to environment variables. Their tool results are untrusted
@@ -89,7 +98,7 @@
     shares the container's network and iptables rules on a marker group decide what it may reach (private / public
     addresses), always rejecting the stack's own networks, its published ports (`RUNNER_BLOCK_PORTS`) and other
     local services in the container;
-  - with `run_workspace` the key root is bind-mounted at `/workspace` (read-only unless the key is in `read_write`
+  - with `run_workspace` the tool root is bind-mounted at `/workspace` (read-only unless the key is in `read_write`
     mode), with excluded names masked by empty mounts. Such writes bypass the MCP tools: no per-file access log, no
     `MCP_MAX_WRITE_BYTES`, no atomic writes. Excluded files created *after* the run started are not masked.
   - the timeout kills the whole sandbox (the PID namespace dies with its first process).

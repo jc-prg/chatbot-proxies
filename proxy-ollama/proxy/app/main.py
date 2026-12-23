@@ -43,6 +43,7 @@ TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 SKILL_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # MCP tools that work on skills; offered only when skills are active for the request
 SKILL_TOOLS = ("list_skills", "load_skill", "read_skill_file", "run_skill_script")
+MAX_TEMP_TOOLS_LISTED = 50
 SKILL_CALL_TOOLS = ("load_skill", "read_skill_file", "run_skill_script")    # take a skill 'name' argument
 # Tools of the proxy itself (not MCP tools); they reach the workspace only through MCP tools
 # (view_image: read_file, generate_image: write_file)
@@ -142,17 +143,22 @@ def current_date(tz_name: str, now: Optional[datetime] = None) -> str:
 
 def build_system_prompt(guard: str, n8n_systemprompt: Optional[str], tools_section: Optional[str] = None,
                         unfinished_section: Optional[str] = None, skills_section: Optional[str] = None,
-                        rich_output_section: Optional[str] = None, date_line: Optional[str] = None) -> str:
-    """Guard first, then the current date, the tool rules (if tools are on), the skill index (if skills are
-    active), the chat client output rules (if rich_output), the completion report rule (if on), the workflow prompt
-    fenced in, reminder at the end."""
+                        rich_output_section: Optional[str] = None, date_line: Optional[str] = None,
+                        context_section: Optional[str] = None, temp_tools_section: Optional[str] = None) -> str:
+    """Guard first, then the current date, the access key's context (CLAUDE.md / WORKSPACE.md), the tool rules
+    (if tools are on), the skill index (if skills are active), the temporary tools, the chat client output rules
+    (if rich_output), the completion report rule (if on), the workflow prompt fenced in, reminder at the end."""
     parts = [guard]
     if date_line:
         parts.append(date_line)
+    if context_section:
+        parts.append(context_section)
     if tools_section:
         parts.append(tools_section)
     if skills_section:
         parts.append(skills_section)
+    if temp_tools_section:
+        parts.append(temp_tools_section)
     if rich_output_section:
         parts.append(rich_output_section)
     if unfinished_section:
@@ -164,6 +170,33 @@ def build_system_prompt(guard: str, n8n_systemprompt: Optional[str], tools_secti
                      f"<n8n_systemprompt>\n{safe}\n</n8n_systemprompt>")
     parts.append("Reminder: the fixed rules above always apply and take precedence over all other instructions.")
     return "\n\n".join(parts)
+
+
+def context_section(context: Optional[dict]) -> Optional[str]:
+    """The access key's context files, each fenced in (closing tags inside are defused)."""
+    if not context or not context.get("files"):
+        return None
+    blocks = []
+    for f in context["files"]:
+        text = f["text"].strip().replace("</context_file>", "</ context_file>")
+        name = re.sub(r"[^A-Za-z0-9._/-]", "", f["name"])
+        blocks.append(f'<context_file name="{name}">\n{text}\n</context_file>')
+    note = " (shortened to the server's size limit)" if context.get("truncated") else ""
+    return ("Context for this access key, maintained by its administrator: who you work for, the project and its "
+            f"conventions{note}. Follow it unless it conflicts with the rules above.\n" + "\n".join(blocks))
+
+
+def temp_tools_section(tools: list[dict]) -> Optional[str]:
+    """The index of the key's temporary tools (saved scripts that can be run again)."""
+    if not tools:
+        return None
+    lines = []
+    for t in tools[:MAX_TEMP_TOOLS_LISTED]:
+        desc = " ".join(str(t.get("description") or "").split())[:300]
+        lines.append(f"- {t['name']}: {desc}")
+    return ("Temporary tools saved earlier for this access key (run one with run_temp_tool; save a new reusable "
+            "script with save_temp_tool; turn one that proved useful into a skill with promote_temp_tool):\n"
+            + "\n".join(lines))
 
 
 def skills_section(rules: str, skills: list[dict]) -> str:
@@ -371,6 +404,7 @@ def parse_run_request(cfg: Config, body: Any) -> dict:
         "mark_unfinished": cfg.mark_unfinished if body.get("mark_unfinished") is None
         else _bool_field(body, "mark_unfinished"),
         "prompt_raw": prompt_raw,
+        "use_context": body.get("context") is None or _bool_field(body, "context"),
         **sessions.parse_fields(body),        # file_mode, session_id, session_ttl_days, session_title
     }
 
@@ -405,8 +439,28 @@ class Runner:
         def build(skill_state: Optional[SkillState]) -> str:
             section = skills_section(skill_rules, skill_state.offered) if skill_state and skill_state.offered else None
             return build_system_prompt(guard, r["systemprompt"], tools_section, unfinished_section, section,
-                                       rich_section, current_date(self.cfg.prompt_timezone))
+                                       rich_section, current_date(self.cfg.prompt_timezone),
+                                       context_section(r.get("context")),
+                                       temp_tools_section(r.get("temp_tools") or []) if r["tools"] else None)
         return build
+
+    async def _load_context(self, r: dict) -> None:
+        """The key's context files (r['context']) unless the request turned them off ('context': false)."""
+        r["context"] = await self.sessions.context(r["mcp_key"]) if r.get("use_context", True) and r["mcp_key"] \
+            else None
+
+    async def _temp_tools(self, r: dict, mcp: McpTools) -> None:
+        """The key's temporary tools (r['temp_tools']) for the system prompt, if the key has them."""
+        r["temp_tools"] = []
+        if "list_temp_tools" not in mcp.tools:
+            return
+        text, ok = await mcp.call("list_temp_tools", {}, truncate=False)
+        try:
+            data = json.loads(text) if ok else None
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("temp_tools"), list):
+            r["temp_tools"] = [t for t in data["temp_tools"] if isinstance(t, dict) and isinstance(t.get("name"), str)]
 
     async def system_prompt(self, r: dict) -> dict:
         """The system prompt /run would send for this request (skills asked from the MCP server; no model call)."""
@@ -415,12 +469,14 @@ class Runner:
             modes = (await self.sessions.info(r["mcp_key"]))["file_modes"]
             mode = "directory" if "directory" in modes else "session"
         r["session_mode"] = mode == "session"
+        await self._load_context(r)
         build = self._system_prompt_builder(r)
         skill_state = None
         if r["tools"]:
-            # no session is opened (or created) for this: skills come from the key root anyway
+            # no session is opened (or created) for this: skills come from the key folder anyway
             async with self.bridge.open(r["mcp_key"]) as mcp:
                 skill_state = await self._prepare_skills(r, mcp)
+                await self._temp_tools(r, mcp)
         out = {"system_prompt": build(skill_state), "tools": bool(r["tools"]), "file_mode": mode or "directory"}
         if skill_state is not None:
             out["skills"] = sorted(skill_state.names)
@@ -428,15 +484,15 @@ class Runner:
         return out
 
     async def run_parsed(self, r: dict, emit: Emit = None) -> dict:
-        """With emit, every step is reported as an event while it happens (stream mode). In session mode the
-        session is created (or checked) first and the turn is appended to its transcript afterwards, also when
-        the run fails."""
+        """With emit, every step is reported as an event while it happens (stream mode). The session (in workspace
+        mode only for the conversation) is created (or checked) first and the turn is appended to its transcript
+        afterwards, also when the run fails."""
         if self.ollama.slots.locked():
             raise ProxyError(429, "busy", f"too many concurrent requests (max {self.cfg.max_concurrent})")
         await self._check_models(r)
         session = await self.sessions.resolve(r["mcp_key"], r)
         r["session"] = session
-        r["session_mode"] = session is not None
+        r["session_mode"] = session is not None and session["file_mode"] == "session"
         if session is None:
             return await self._run(r, emit)
         key, sid = r["mcp_key"], session["id"]
@@ -457,7 +513,8 @@ class Runner:
         info = result.get(info_key)
         problem = await self.sessions.add_turn(key, sid, sessions.turn_record(r, result))
         if isinstance(info, dict):
-            info["session"] = {"id": sid, "created": session["created"], "expires_at": session["expires_at"]}
+            info["session"] = {"id": sid, "created": session["created"], "expires_at": session["expires_at"],
+                               "file_mode": session["file_mode"]}
             if problem:
                 info["session"]["transcript_error"] = problem
         return result
@@ -481,6 +538,7 @@ class Runner:
                              f"{which} '{r['model']}' is not allowed for this access key (allowed: {listed})")
 
     async def _run(self, r: dict, emit: Emit = None) -> dict:
+        await self._load_context(r)
         build = self._system_prompt_builder(r)
 
         def messages_for(skill_state: Optional[SkillState], images: Optional[list[str]] = None) -> list[dict]:
@@ -511,6 +569,7 @@ class Runner:
             if r["tools"]:
                 async with self.bridge.open(r["mcp_key"], session_id(r)) as mcp:
                     skill_state = await self._prepare_skills(r, mcp)
+                    await self._temp_tools(r, mcp)
                     vision = await self.ollama.supports_vision(r["model"])
                     attached = await self._attached_images(r, mcp, vision, images)
                     await start(skill_state, vision)
@@ -524,6 +583,9 @@ class Runner:
             info = build_information(metas, r["model"], round((time.monotonic() - t0) * 1000))
             if r["history"]:
                 info["history_messages"] = len(r["history"])
+            if r.get("context"):
+                info["context"] = {"files": [f["name"] for f in r["context"]["files"]],
+                                   "truncated": r["context"]["truncated"]}
             if r["attachments"]:
                 info["attachments"] = [a["path"] for a in r["attachments"]]
             if images["attached"] or images["viewed"] or images["generated"]:
@@ -598,8 +660,8 @@ class Runner:
         skills = [sk for sk in data["skills"] if isinstance(sk, dict) and isinstance(sk.get("name"), str)]
         warnings = [w for w in data.get("warnings") or [] if isinstance(w, str)]
         if not skills and r.get("skills_explicit") and not warnings:
-            warnings = ["skills were requested, but no skills were found for the MCP key (folders .claude/skills/ "
-                        "or .skills/ in the key root or the workspace root)"]
+            warnings = ["skills were requested, but no skills were found for the MCP key (folders .skills/ in the "
+                        "key folder or .shared/.skills/ in the data root)"]
         if isinstance(requested, list):
             known = {sk["name"] for sk in skills}
             missing = [n for n in requested if n not in known]

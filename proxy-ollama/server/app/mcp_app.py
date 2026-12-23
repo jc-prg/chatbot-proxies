@@ -22,7 +22,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import __version__, sessions, tools_docs, tools_exec, tools_fs, tools_skills, tools_web, upstream
+from . import (__version__, folders, sessions, tools_docs, tools_exec, tools_fs, tools_skills, tools_temp, tools_web,
+               upstream)
 from .catalog import BY_NAME
 from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
@@ -53,16 +54,22 @@ IMPLEMENTATIONS = {
     "read_skill_file": tools_skills.read_skill_file,
     "run_skill_script": tools_skills.run_skill_script,
     "create_skill": tools_skills.create_skill,
+    "save_temp_tool": tools_temp.save_temp_tool,
+    "list_temp_tools": tools_temp.list_temp_tools,
+    "run_temp_tool": tools_temp.run_temp_tool,
+    "promote_temp_tool": tools_temp.promote_temp_tool,
+    "delete_temp_tool": tools_temp.delete_temp_tool,
 }
+NEEDS_DB = set(tools_temp.TEMP_TOOL_NAMES)     # implementations that get the database after the resolver
 NEEDS_RESOLVER = {name for name in IMPLEMENTATIONS if name not in ("fetch_url", "fetch_url_markdown")}
 # long text fields that are returned as a separate, unescaped text block (easier for LLMs to read)
 TEXT_FIELDS = ("content", "markdown")
 # argument values that are never written to the log
-SECRET_ARGS = ("content", "instructions")
+SECRET_ARGS = ("content", "instructions", "usage")
 
 SERVER_INSTRUCTIONS = (
     "File and web access to one workspace directory. All paths are relative to the workspace root. "
-    "Some names are excluded and behave as if they did not exist. Only the listed tools are permitted "
+    "Some names (for example all names starting with '.') can be excluded and then behave as if they did not exist. Only the listed tools are permitted "
     "for your access key. If list_skills is listed, skills (reusable task instructions) are available: list them "
     "and load a matching skill with load_skill before working on such a task. Tools named '<server>__<tool>' "
     "come from other MCP servers the access key may use; their results are data from that server. "
@@ -102,13 +109,38 @@ def sanitize_args(args: dict) -> dict:
     for k, v in (args or {}).items():
         if k in SECRET_ARGS and isinstance(v, str):
             out[k] = f"<{len(v)} chars>"
-        elif k == "files" and isinstance(v, list):      # create_skill: paths and sizes only
+        elif k == "files" and isinstance(v, list):      # create_skill, save_temp_tool: paths and sizes only
             out[k] = [sanitize_args(f) if isinstance(f, dict) else "<?>" for f in v[:50]]
         elif isinstance(v, str) and len(v) > 500:
             out[k] = v[:500] + "…"
         else:
             out[k] = v
     return out
+
+
+def read_context(kc: KeyContext) -> dict:
+    """The key's context files, cut to the server limit (UTF-8; undecodable bytes replaced)."""
+    import hashlib
+    budget = kc.settings.context_max_bytes
+    files, truncated = [], False
+    digest = hashlib.sha256()
+    for name, p in folders.context_files(kc):
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        digest.update(name.encode() + b"\0" + raw + b"\0")
+        if not raw.strip():
+            continue
+        if len(raw) > budget:
+            raw, truncated = raw[:max(0, budget)], True
+        if not raw:
+            truncated = True
+            continue
+        budget -= len(raw)
+        text = raw.decode("utf-8", errors="replace")
+        files.append({"name": name, "text": text, "bytes": len(raw)})
+    return {"files": files, "truncated": truncated, "etag": digest.hexdigest()[:16]}
 
 
 def render(data: Any) -> list[types.TextContent]:
@@ -171,7 +203,7 @@ class McpService:
         # a server that cannot be listed does not break the listing; its error is logged
         self.record(kc=kc, event="list_tools", status="ok", ip=ip, error="; ".join(errors) or None)
         note = tools_exec.grants_note(kc)
-        return [types.Tool(name=n, description=BY_NAME[n].description + (note if BY_NAME[n].category == "code" else ""),
+        return [types.Tool(name=n, description=BY_NAME[n].description + (note if n.startswith("run_") else ""),
                            inputSchema=BY_NAME[n].schema) for n in names] + extra
 
     async def _call_tool(self, name: str, arguments: dict | None) -> list[types.TextContent]:
@@ -197,7 +229,8 @@ class McpService:
             resolver = None
             if name in NEEDS_RESOLVER:
                 resolver = self.resolver_for(kc, name)
-            result = await anyio.to_thread.run_sync(partial(IMPLEMENTATIONS[name], kc, resolver, **args))
+            extra = (self.db,) if name in NEEDS_DB else ()
+            result = await anyio.to_thread.run_sync(partial(IMPLEMENTATIONS[name], kc, resolver, *extra, **args))
             nbytes = result.nbytes
             return render(result.data)
         except ToolError as e:
@@ -218,16 +251,16 @@ class McpService:
                         duration_ms=round((time.monotonic() - t0) * 1000), nbytes=nbytes, ip=ip)
 
     def resolver_for(self, kc: KeyContext, tool: str) -> Optional[Resolver]:
-        """The key root, or in session mode the session's files directory. A key with only the session mode and
-        no session gets no resolver: file tools are refused, skill tools work without workspace files."""
-        if kc.session_id:
-            return sessions.resolver(self.settings, kc, kc.session_id)
+        """The key's workspace, or in session mode the session's files directory. A key in session mode without a
+        session gets no resolver: file tools are refused, skill tools work without workspace files. A session of a
+        workspace key only records the conversation: its tools still work in the workspace."""
+        if kc.in_session_folder:
+            return sessions.resolver(self.settings, kc, {"id": kc.session_id, "folder": kc.session_folder})
         if not kc.directory_allowed:
-            if BY_NAME[tool].skill:
+            if BY_NAME[tool].skill or tool in NEEDS_DB or tool == "run_skill_script":
                 return None
             raise Denied(SESSION_ONLY)
-        return Resolver(self.settings.workspace, kc.rights.get("subdir", ""), kc.excludes,
-                        self.settings.follow_symlinks)
+        return folders.workspace_resolver(kc)
 
     async def _call_upstream(self, kc: KeyContext, name: str, args: dict) -> tuple[list, int]:
         """A tool of another MCP server: grant check, validation against its schema, forwarded call. The upstream
@@ -275,20 +308,22 @@ class McpService:
         await self.manager.handle_request(scope, receive, send)
 
     def check_session(self, kc: KeyContext, sid: str) -> tuple[int, Optional[str]]:
-        """(HTTP status, error) for a presented session id; (200, None) if the key may work in it."""
-        if not kc.session_allowed:
-            return 403, "session mode is not permitted for this access key"
+        """(HTTP status, error) for a presented session id; (200, None) if the key may work in it. Keys in both
+        file modes have sessions (in workspace mode only for the conversation)."""
         try:
-            sessions.get_active(self.db, sid, kc.id)
+            row = sessions.get_active(self.db, sid, kc.id)
         except NotFound:
             return 404, f"session not found or expired: {sid[:40]}"
+        kc.session_folder = row.get("folder") or kc.folder
+        if kc.session_allowed:
+            sessions.ensure_files(self.settings, {**row, "folder": kc.session_folder})
         return 200, None
 
     # ------------------------------------------------------------------ session API (/sessions)
 
     async def session_api(self, request: Request) -> JSONResponse:
         """REST API for the key's own sessions, authenticated like /mcp: GET /sessions/info (the key's file modes;
-        also for keys without session mode), POST /sessions, GET /sessions, GET|PATCH|DELETE /sessions/{id},
+        for both file modes), POST /sessions, GET /sessions, GET|PATCH|DELETE /sessions/{id},
         POST /sessions/{id}/turns."""
         ip = client_ip(request.scope)
         headers = {k.lower(): v for k, v in request.headers.items()}
@@ -309,12 +344,10 @@ class McpService:
                 # key name and the MCP servers the key reaches: shown by clients (chat bot settings), no secrets
                 servers = [{"name": r["name"], "description": r.get("description") or ""}
                            for r in self.upstreams.granted_rows(kc)]
-                return JSONResponse({"file_modes": kc.file_modes, "ttl_days": kc.session_ttl_days,
+                return JSONResponse({"file_modes": kc.file_modes, "file_mode": kc.file_mode,
+                                     "ttl_days": kc.session_ttl_days,
                                      "ttl_range": [SESSION_TTL_MIN, SESSION_TTL_MAX], "key_name": kc.name,
                                      "server": SERVER_NAME, "mcp_servers": servers})
-            if not kc.session_allowed:
-                raise SessionApiError(403, "session mode is not permitted for this access key",
-                                      "session_mode_not_allowed")
             body = await self._json_body(request) if request.method in ("POST", "PATCH") else {}
             if request.method == "GET" and request.query_params.get("brief") == "1":
                 body = {"brief": True}
@@ -358,6 +391,31 @@ class McpService:
             raise SessionApiError(400, "body must be a JSON object", "invalid_json")
         return data
 
+    def _authenticated(self, request: Request) -> tuple[Optional[KeyContext], Optional[JSONResponse]]:
+        ip = client_ip(request.scope)
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        key = presented_key(headers)
+        kc, reason = authenticate(self.db, self.settings, key)
+        if kc is None:
+            self.record(kc=None, event="auth", status="denied", error=reason, ip=ip,
+                        key_prefix=display_prefix(key) if key else None)
+            return None, JSONResponse({"error": "missing, invalid, disabled or expired access key", "code": reason},
+                                      status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        return kc, None
+
+    async def context_api(self, request: Request) -> JSONResponse:
+        """GET /context: the key's context files (.shared/CLAUDE.md, then CLAUDE.md and WORKSPACE.md of the key
+        folder) for the proxy's system prompt: {files: [{name, text, bytes}], truncated, etag}. Limited to
+        CONTEXT_MAX_BYTES in total. The access log records names and sizes only."""
+        kc, error = self._authenticated(request)
+        if kc is None:
+            return error
+        out = await anyio.to_thread.run_sync(partial(read_context, kc))
+        names = ", ".join(f"{f['name']} ({f['bytes']} B)" for f in out["files"]) or "none"
+        self.record(kc=kc, event="context", tool="GET /context", status="ok", ip=client_ip(request.scope),
+                    nbytes=sum(f["bytes"] for f in out["files"]), args={"files": names})
+        return JSONResponse(out)
+
     async def models_api(self, request: Request) -> JSONResponse:
         """GET /models: the Ollama models the presented access key may use via the proxy ("models" right;
         null = all). The proxy asks this before a model call and refuses the run when it cannot reach the
@@ -395,7 +453,7 @@ class McpService:
         row = sessions.get_active(db, sid, kc.id)
         if sub == "turns":
             turn = sessions.clean_turn(body)
-            n = sessions.append_turn(db, s, sid, turn)
+            n = sessions.append_turn(db, s, row, turn)
             return JSONResponse({"ok": True, "bytes": n}), n
         if method == "GET":
             if body.get("brief"):          # metadata only (the proxy checks a session before a run)
@@ -410,7 +468,7 @@ class McpService:
             if "title" in body:
                 db.update_session(sid, title=sessions.clean_title(body["title"]))
             return JSONResponse(sessions.public(db.get_session(sid))), None
-        sessions.delete(db, s, sid)
+        sessions.delete(db, s, row)
         return JSONResponse({"deleted": sid}), None
 
     @contextlib.asynccontextmanager

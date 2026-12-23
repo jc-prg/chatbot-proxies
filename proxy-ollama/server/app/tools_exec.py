@@ -5,7 +5,9 @@ so excluded names (.env, .git, …), symlinks and paths outside the key root nev
 that copy and has no network; the copy is deleted afterwards, so whatever the script writes is discarded.
 Key grants (rights run_workspace, run_local_network, run_internet) change that: with run_workspace the key root is
 mounted live at /workspace (read-write only in read_write mode, excluded names masked by the runner) and workspace
-scripts run there directly. Script output is returned to the caller but never logged.
+scripts run there directly. The read-only context files of a custom key folder (CLAUDE.md, WORKSPACE.md) are
+restored after a run with a writable live mount if a script changed, created or removed them.
+Script output is returned to the caller but never logged.
 """
 
 from __future__ import annotations
@@ -18,9 +20,9 @@ from typing import Callable
 
 import httpx
 
-from . import sessions
+from . import folders, sessions
 from .keys import KeyContext
-from .paths import RESERVED_TOP, Denied, Invalid, NotFound, Resolver, ToolError
+from .paths import Denied, Invalid, NotFound, Resolver, ToolError
 from .tools_fs import Result
 
 LANGUAGES = {"js": (".js", ".cjs", ".mjs"), "python": (".py",)}
@@ -76,21 +78,66 @@ def network_grant(kc: KeyContext) -> str:
 
 
 def workspace_grant(kc: KeyContext) -> dict | None:
-    """The key root (in session mode: the session's files directory) for a live mount in the sandbox, or None.
-    Read-write only for keys in read_write mode. 'hide' = top-level names the runner masks as well (the session
-    directories, when the mount is the workspace root)."""
+    """The tool root (workspace, in session mode the session's files directory) for a live mount in the sandbox,
+    or None. Read-write only for keys in read_write mode. A custom key folder masks every dot entry ('.*')."""
     if not kc.rights.get("run_workspace"):
         return None
-    if kc.session_id:
-        sub = sessions.subdir(kc.session_id)
-    elif kc.directory_allowed:
-        sub = kc.rights.get("subdir", "") or ""
-    else:
+    if kc.in_session_folder:
+        return {"subdir": sessions.subdir(kc.session_folder or kc.folder, kc.session_id), "writable": kc.can_write,
+                "excludes": kc.excludes}
+    if kc.directory_allowed and kc.folder:
+        return {"subdir": folders.workspace_subdir(kc), "writable": kc.can_write,
+                "excludes": folders.workspace_excludes(kc)}
+    return None
+
+
+PROTECTED_SNAPSHOT_MAX = 10_000_000
+
+
+def _protected_snapshot(kc: KeyContext, grant: dict | None) -> dict[Path, bytes | None] | None:
+    """Contents of the read-only context files before a run with a writable live mount (None = nothing to keep)."""
+    names = folders.protected_names(kc)
+    if not grant or not grant.get("writable") or kc.in_session_folder or not names:
         return None
-    grant = {"subdir": sub, "writable": kc.can_write, "excludes": kc.excludes}
-    if sub == "":
-        grant["hide"] = list(RESERVED_TOP)
-    return grant
+    base = folders.key_dir(kc.settings, kc.folder)
+    snap: dict[Path, bytes | None] = {}
+    for name in names:
+        p = base / name
+        if p.is_file() and not p.is_symlink():
+            if p.stat().st_size > PROTECTED_SNAPSHOT_MAX:
+                raise ToolError(f"{name} is too large to protect during a live run")
+            snap[p] = p.read_bytes()
+        else:
+            snap[p] = None if not os.path.lexists(p) else b""   # b"" + not a file: leave it alone
+    return snap
+
+
+def _protected_restore(snap: dict[Path, bytes | None] | None) -> list[str]:
+    """Undo changes of a script to the read-only context files. Returns the names restored."""
+    restored = []
+    for p, before in (snap or {}).items():
+        try:
+            if before is None:
+                if p.is_symlink() or p.is_file():
+                    p.unlink()
+                    restored.append(p.name)
+                elif p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                    restored.append(p.name)
+            elif before == b"" and not (p.is_file() and not p.is_symlink()):
+                continue
+            elif p.is_symlink() or not p.is_file() or p.read_bytes() != before:
+                if p.is_symlink() or p.is_file():
+                    p.unlink()
+                elif p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                tmp = p.with_name(f".mcp-tmp-{secrets.token_hex(6)}")
+                tmp.write_bytes(before)
+                os.replace(tmp, p)
+                restored.append(p.name)
+        except OSError:
+            restored.append(p.name + " (failed)")
+    return restored
 
 
 def grants_note(kc: KeyContext) -> str:
@@ -101,7 +148,7 @@ def grants_note(kc: KeyContext) -> str:
            "all": "access to the local network and the internet"}[network_grant(kc)]
     if ws:
         mode = "read-write" if ws["writable"] else "read-only"
-        where = (f"The workspace (your key root, in session mode the session directory) is mounted live and {mode} at /workspace inside the sandbox "
+        where = (f"The workspace (in session mode the session directory) is mounted live and {mode} at /workspace inside the sandbox "
                  "(environment variable MCP_WORKSPACE); workspace scripts run there directly, not on a copy")
     else:
         where = "Scripts see only their copied files"
@@ -118,17 +165,23 @@ def execute(kc: KeyContext, prepare: Callable[[Path], int], script: str, args: l
         raise ToolError("running code is not available: no runner is configured")
     run_id = secrets.token_hex(12)
     run_dir = s.runs_dir / run_id
+    grant = workspace_grant(kc)
+    snap = None
+    restored: list[str] = []
     try:
         run_dir.mkdir(parents=True)
         files = prepare(run_dir)
+        snap = _protected_snapshot(kc, grant)
         try:
             resp = httpx.post(f"{s.runner_url}/run", timeout=secs + 15,
                               headers={"Authorization": f"Bearer {s.runner_token}"},
                               json={"run_id": run_id, "lang": lang, "script": script, "script_base": script_base,
                                     "args": list(args or []), "timeout": secs,
-                                    "workspace": workspace_grant(kc), "network": network_grant(kc)})
+                                    "workspace": grant, "network": network_grant(kc)})
         except httpx.HTTPError as e:
             raise ToolError(f"the code runner is not reachable: {type(e).__name__}")
+        finally:
+            restored = _protected_restore(snap)
         try:
             data = resp.json()
         except ValueError:
@@ -139,6 +192,8 @@ def execute(kc: KeyContext, prepare: Callable[[Path], int], script: str, args: l
             raise ToolError(f"the code runner failed: {data.get('error') or f'HTTP {resp.status_code}'}")
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
+    if restored:
+        data = {**data, "note_protected": f"restored read-only file(s) the script changed: {', '.join(restored)}"}
     return data, files
 
 
@@ -153,6 +208,8 @@ def run_result(data: dict, secs: int, **head) -> Result:
         out["output_truncated"] = True
     if out["timed_out"]:
         out["note"] = f"stopped after the timeout of {secs} s"
+    if data.get("note_protected"):
+        out["note_protected"] = data["note_protected"]
     return Result(out, nbytes=len(out["stdout"]) + len(out["stderr"]))
 
 

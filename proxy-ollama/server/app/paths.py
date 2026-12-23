@@ -1,15 +1,17 @@
 """Safe path resolution. Every file system access of a tool must go through resolve().
 
 Rules:
-- paths are relative to the key root (workspace + the key's subdir); absolute paths, '..' and NUL are refused
-- every path component is checked against the exclude patterns (fnmatch, case-insensitive; for skill folders only
-  the container names .claude/skills and .skills are exempt, see for_skills); excluded paths
-  are reported as "not found" so their existence is not revealed
-- symlinks are refused unless FOLLOW_SYMLINKS is on; then the target must stay inside the key root and must
-  not be excluded either
-- the session directories (<workspace>/sessions, RESERVED_TOP) are hidden like excluded names for every resolver
-  whose root is the workspace root, and no key subdir may lie in them; only a session resolver (session=True,
-  root <workspace>/sessions/<id>/files, see sessions.py) works inside
+- paths are relative to the resolver's root (a key's tool root, see folders.py: <data root>/<key folder>/workspace,
+  a custom key folder, a session's files directory, or a server folder such as <key folder>/.skills/<name>);
+  absolute paths, '..' and NUL are refused
+- every path component is checked against the exclude patterns (fnmatch, case-insensitive); excluded paths are
+  reported as "not found" so their existence is not revealed. A custom key folder adds the pattern '.*', so every
+  dot entry is hidden there. The server-built components of a root (e.g. '.sessions', '.skills') are exempt
+  (_exempt, see for_container)
+- symlinks are refused unless FOLLOW_SYMLINKS is on; then the target must stay inside the root and must not be
+  excluded either
+- 'protected' names directly in the root (CLAUDE.md / WORKSPACE.md of a custom key folder) can be read but never
+  written, replaced, renamed or deleted (check_write)
 """
 
 from __future__ import annotations
@@ -39,18 +41,8 @@ class Invalid(ToolError):
 
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 TMP_PREFIX = ".mcp-tmp-"   # temporary files of atomic writes, hidden from listings
-# skill folders, in precedence order inside one root; only the skill tools may enter them (see skills.py)
-SKILL_CONTAINERS = (".claude/skills", ".skills")
-# names that are hidden from the regular tools whatever EXCLUDE_NAMES says, so skills cannot be read or changed
-# through the file tools
-ALWAYS_EXCLUDED = (".claude", ".skills")
-# top-level names of the workspace that belong to the server itself (session directories, see sessions.py)
-RESERVED_TOP = ("sessions",)
-
-
-def is_reserved_top(name: str) -> bool:
-    return name.lower() in RESERVED_TOP
-
+# names that are hidden from the regular tools whatever EXCLUDE_NAMES says (server folders, see folders.py)
+ALWAYS_EXCLUDED = (".claude", ".skills", ".sessions", ".tools")
 
 def is_excluded(name: str, patterns: list[str]) -> bool:
     low = name.lower()
@@ -73,55 +65,57 @@ def split_rel(rel: str) -> list[str]:
 
 
 class Resolver:
-    """Resolves tool paths inside one key root."""
+    """Resolves tool paths inside one root (<workspace>/<subdir>)."""
 
     def __init__(self, workspace: Path, subdir: str, excludes: list[str], follow_symlinks: bool = False,
-                 _exempt: tuple[int, int] = (0, 0), session: bool = False):
+                 _exempt: tuple[int, int] = (0, 0), protected: tuple[str, ...] = ()):
         self.workspace = Path(os.path.realpath(workspace))
         self.excludes = excludes
         self.follow_symlinks = follow_symlinks
+        self.protected = tuple(n.lower() for n in protected)
         sub_parts = split_rel(subdir or "")
-        if bool(sub_parts and is_reserved_top(sub_parts[0])) != session:
-            raise Denied("the key's subdirectory is reserved for session directories" if not session
-                         else "a session resolver must be rooted in the session directories")
         for i, p in enumerate(sub_parts):
             if _exempt[0] <= i < _exempt[1]:
-                continue        # the skill container components (.claude, skills / .skills), see for_skills()
+                continue        # server-built components (.sessions, .skills, …), see for_container()
             if is_excluded(p, excludes):
-                raise Denied("the key's subdirectory is excluded")
+                raise Denied("the key's folder is excluded")
         root = self.workspace.joinpath(*sub_parts)
         real_root = Path(os.path.realpath(root))
         if real_root != root or not root.is_dir():
-            raise Denied("the key's subdirectory does not exist or is not a plain directory")
+            raise Denied("the key's folder does not exist or is not a plain directory")
         self.root = root
 
     @classmethod
-    def for_skills(cls, workspace: Path, base_subdir: str, container: str, excludes: list[str],
-                   follow_symlinks: bool = False, skill_dir: str = "", create: bool = False) -> "Resolver":
-        """Resolver whose root is a skill container (<base>/.claude/skills or <base>/.skills) or, with
-        skill_dir, one skill folder in it. Only the container components are exempt from the exclude check;
-        the base, the skill folder and everything below it are checked as usual. Raises Denied if the root
-        does not exist or is not a plain directory. With create, missing container and skill folder
-        components are created first (the base must exist; no component may be a symlink)."""
-        if container not in SKILL_CONTAINERS:
-            raise Invalid(f"not a skill container: {container}")
-        base = split_rel(base_subdir or "")
-        cont = container.split("/")
-        extra = split_rel(skill_dir or "")
+    def for_container(cls, workspace: Path, base: str, container: str, excludes: list[str],
+                      follow_symlinks: bool = False, item: str = "", create: bool = False,
+                      trust_base: bool = False) -> "Resolver":
+        """Resolver whose root is a server folder <base>/<container> (e.g. <key folder>/.skills) or, with item, one
+        folder in it (a skill). Only the container component (with trust_base also the base, e.g. '.shared') is
+        exempt from the exclude check; the item and everything below it are checked as usual. Raises Denied if the
+        root does not exist or is not a plain directory. With create, missing container and item components are
+        created first (mode 0700; the base must exist; no component may be a symlink)."""
+        base_parts = split_rel(base or "")
+        cont = split_rel(container)
+        if len(cont) != 1 or not cont[0].startswith("."):
+            raise Invalid(f"not a server folder: {container}")
+        extra = split_rel(item or "")
         if len(extra) > 1:
-            raise Invalid("a skill folder is a single directory name")
+            raise Invalid("an item is a single folder name")
         if create:
-            cur = cls(workspace, "/".join(base), excludes, follow_symlinks).root   # checks the base
+            cur = Path(os.path.realpath(workspace)).joinpath(*base_parts)
+            if Path(os.path.realpath(cur)) != cur or not cur.is_dir():
+                raise Denied("the key's folder does not exist or is not a plain directory")
             if any(is_excluded(p, excludes) for p in extra):
-                raise Denied("the skill folder name is excluded")
+                raise Denied("the folder name is excluded")
             for p in cont + extra:
                 cur = cur / p
                 if os.path.islink(cur):
-                    raise Denied("the skill folder or its container is a symbolic link")
+                    raise Denied("the folder or its container is a symbolic link")
                 if not os.path.lexists(cur):
-                    cur.mkdir()
-        subdir = "/".join(base + cont + extra)
-        return cls(workspace, subdir, excludes, follow_symlinks, _exempt=(len(base), len(base) + len(cont)))
+                    cur.mkdir(mode=0o700)
+        subdir = "/".join(base_parts + cont + extra)
+        start = 0 if trust_base else len(base_parts)
+        return cls(workspace, subdir, excludes, follow_symlinks, _exempt=(start, len(base_parts) + 1))
 
     def resolve(self, rel: str) -> Path:
         """Absolute, checked path for a relative tool path. The target need not exist."""
@@ -129,8 +123,6 @@ class Resolver:
         for p in parts:
             if is_excluded(p, self.excludes):
                 raise NotFound(f"not found: {rel}")
-        if parts and self.root == self.workspace and is_reserved_top(parts[0]):
-            raise NotFound(f"not found: {rel}")
         candidate = self.root.joinpath(*parts)
         real = Path(os.path.realpath(candidate))
         if real != candidate:
@@ -142,8 +134,6 @@ class Resolver:
             for p in real_parts:
                 if is_excluded(p, self.excludes):
                     raise NotFound(f"not found: {rel}")
-            if real_parts and self.root == self.workspace and is_reserved_top(real_parts[0]):
-                raise NotFound(f"not found: {rel}")
             return real
         return candidate
 
@@ -157,6 +147,13 @@ class Resolver:
 
     def visible(self, name: str, parent: Path | None = None) -> bool:
         """Whether a directory entry is shown. parent = the directory it is in (None = the root)."""
-        if name.startswith(TMP_PREFIX) or is_excluded(name, self.excludes):
-            return False
-        return not (is_reserved_top(name) and (parent or self.root) == self.workspace)
+        return not (name.startswith(TMP_PREFIX) or is_excluded(name, self.excludes))
+
+    def is_protected(self, p: Path) -> bool:
+        return bool(self.protected) and p.parent == self.root and p.name.lower() in self.protected
+
+    def check_write(self, p: Path) -> Path:
+        """Refuses a write (create, replace, rename, delete) of a protected name; returns p."""
+        if self.is_protected(p):
+            raise Denied(f"{p.name} is read-only: it is the context file of this access key")
+        return p

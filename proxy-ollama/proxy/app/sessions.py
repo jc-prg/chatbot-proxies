@@ -1,15 +1,17 @@
 """Session directories of the MCP server, used by the proxy.
 
-A request with "file_mode": "session" works in its own directory on the MCP server (<workspace>/sessions/<id>/
-files); the MCP connection carries the header X-MCP-Session. The proxy creates the session when the request has no
-'session_id', and appends each turn (prompt, answer, tools used) to the session's transcript, so it can be viewed
-in the archive later. All of it goes through the MCP server's session API (/sessions on the MCP port, same key);
+An MCP key works in one file mode. In "session" mode a request works in its own directory on the MCP server
+(<key folder>/.sessions/<id>/files); in "directory" (workspace) mode the file tools work in the key's workspace and
+the session only records the conversation. In both modes the MCP connection carries the header X-MCP-Session, the
+proxy creates the session when the request has no 'session_id', and appends each turn (prompt, answer, tools used)
+to the session's transcript, so it can be viewed in the archive later. All of it goes through the MCP server's session API (/sessions on the MCP port, same key);
 the proxy keeps no state itself. The same client asks the key's "models" right (GET /models), which the proxy
-enforces before a model call.
+enforces before a model call, and the key's context files (GET /context: CLAUDE.md / WORKSPACE.md).
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Optional
 
@@ -17,7 +19,10 @@ import httpx
 
 from .ollama import ProxyError
 
+log = logging.getLogger("proxy.sessions")
+
 FILE_MODES = ("directory", "session")
+FILE_MODE_ALIASES = {"workspace": "directory"}    # the MCP server's name for the directory mode
 SESSION_ID_RE = re.compile(r"^\d{8}-\d{6}-[a-z2-7]{10}$")
 TTL_RANGE = (1, 30)
 MAX_TITLE = 200
@@ -27,17 +32,14 @@ MAX_TURN_CHARS = 1_000_000      # answer and prompt are shortened to this in the
 def parse_fields(body: dict) -> dict:
     """The session fields of a /run body: file_mode, session_id, session_ttl_days, session_title."""
     mode = body.get("file_mode")
+    mode = FILE_MODE_ALIASES.get(mode, mode) if isinstance(mode, str) else mode
     if mode is not None and mode not in FILE_MODES:
-        raise ProxyError(400, "invalid_file_mode", "'file_mode' must be 'directory' or 'session'")
+        raise ProxyError(400, "invalid_file_mode", "'file_mode' must be 'directory' (or 'workspace') or 'session'")
     sid = body.get("session_id")
     if sid in ("", None):
         sid = None
     elif not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
         raise ProxyError(400, "invalid_session", "'session_id' is not a valid session id")
-    if sid and mode == "directory":
-        raise ProxyError(400, "invalid_session", "'session_id' needs 'file_mode' 'session' (or no file_mode)")
-    if sid:
-        mode = "session"
     ttl = body.get("session_ttl_days")
     if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, int)
                             or not TTL_RANGE[0] <= ttl <= TTL_RANGE[1]):
@@ -119,25 +121,53 @@ class SessionClient:
             raise ProxyError(502, "mcp_error", "the MCP server sent an invalid models right")
         return models
 
-    async def resolve(self, access_key: str, r: dict) -> Optional[dict]:
-        """Decide the request's file mode and return its session ({id, created, expires_at}) or None.
-        Without 'file_mode' the key's modes decide: directory if allowed, else session."""
-        mode = r.get("file_mode")
-        if mode is None:
-            if not r.get("tools") or not access_key:
-                return None
-            modes = (await self.info(access_key))["file_modes"]
-            mode = "directory" if "directory" in modes else "session"
-        if mode == "directory":
+    async def context(self, access_key: str) -> Optional[dict]:
+        """The key's context files {files: [{name, text, bytes}], truncated} (best effort: None if the MCP server
+        has no /context or cannot be asked; the run goes on without context)."""
+        if not access_key:
             return None
+        try:
+            status, data = await self.request(access_key, "GET", "/context")
+        except ProxyError as e:
+            log.warning("context: %s", e.message)
+            return None
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("files"), list):
+            if status != 404:
+                log.warning("context: MCP server answered HTTP %s", status)
+            return None
+        files = [f for f in data["files"] if isinstance(f, dict) and isinstance(f.get("name"), str)
+                 and isinstance(f.get("text"), str) and f["text"].strip()]
+        return {"files": files, "truncated": bool(data.get("truncated"))} if files else None
+
+    async def resolve(self, access_key: str, r: dict) -> Optional[dict]:
+        """The request's session ({id, created, expires_at, title, file_mode}) or None, and r['file_mode'].
+        The MCP key's file mode decides; a request may name it ('file_mode') but not choose the other one (403).
+        Both modes keep the conversation in a session: a request with tools, a 'file_mode' or a 'session_id'
+        continues the given session or creates one. An MCP server without the session API: no session."""
+        mode = r.get("file_mode")
+        if not access_key or (mode is None and not r.get("tools") and not r.get("session_id")):
+            return None
+        info = await self.info(access_key)
+        if info["available"]:
+            key_mode = "session" if "session" in info["file_modes"] else "directory"
+            if mode is not None and mode != key_mode:
+                raise ProxyError(403, "file_mode_not_allowed",
+                                 f"the MCP key works in file mode '{key_mode}', not '{mode}'")
+        else:
+            key_mode = mode or "directory"
+            if key_mode == "directory":
+                return None
+        r["file_mode"] = key_mode
         if r.get("session_id"):
             data = await self.call(access_key, "GET", f"/sessions/{r['session_id']}?brief=1")
-            return {"id": data["id"], "created": False, "expires_at": data["expires_at"], "title": data["title"]}
+            return {"id": data["id"], "created": False, "expires_at": data["expires_at"], "title": data["title"],
+                    "file_mode": key_mode}
         body: dict = {"title": r.get("session_title") or " ".join(r["prompt"].split())[:80]}
         if r.get("session_ttl_days"):
             body["ttl_days"] = r["session_ttl_days"]
         data = await self.call(access_key, "POST", "/sessions", body)
-        return {"id": data["id"], "created": True, "expires_at": data["expires_at"], "title": data["title"]}
+        return {"id": data["id"], "created": True, "expires_at": data["expires_at"], "title": data["title"],
+                "file_mode": key_mode}
 
     async def add_turn(self, access_key: str, session_id: str, turn: dict) -> Optional[str]:
         """Append a turn to the transcript (best effort). Returns an error text or None."""

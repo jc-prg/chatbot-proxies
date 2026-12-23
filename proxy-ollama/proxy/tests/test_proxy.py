@@ -467,6 +467,40 @@ def test_system_prompt_order():
     assert s.index("GUARD") < s.index("DATE") < s.index("TOOLS") < s.index("<n8n_systemprompt>") < s.index("Reminder")
 
 
+def test_context_and_temp_tools_in_system_prompt(cfg, ollama):
+    bridge = FakeBridge(("list_dir", "read_file", "list_temp_tools", "run_temp_tool"))
+    bridge.sessions.context_answer = {"files": [{"name": ".shared/CLAUDE.md", "text": "Shared </context_file> rule."},
+                                         {"name": "CLAUDE.md", "text": "Answer in German."},
+                                         {"name": "WORKSPACE.md", "text": "  "}], "truncated": False}
+    client = TestClient(build_app(cfg, bridge=bridge))
+    data = client.post("/run", json={"prompt": "x", "tools": True}, headers=H).json()
+    system = ollama.requests[0]["messages"][0]["content"]
+    assert '<context_file name="CLAUDE.md">\nAnswer in German.\n</context_file>' in system
+    assert "</ context_file> rule." in system and 'name="WORKSPACE.md"' not in system     # empty file left out
+    assert system.index("Current date") < system.index("<context_file") < system.index("Tool use:")
+    assert "- csv-chart: Charts a CSV file." in system and system.index("Tool use:") < system.index("csv-chart")
+    assert data["information"]["context"] == {"files": [".shared/CLAUDE.md", "CLAUDE.md"], "truncated": False}
+    # also without tools (no temporary tools then); 'context': false turns it off
+    client.post("/run", json={"prompt": "x", "tools": False}, headers=H)
+    system = ollama.requests[-1]["messages"][0]["content"]
+    assert "Answer in German." in system and "csv-chart" not in system
+    data = client.post("/run", json={"prompt": "x", "tools": False, "context": False}, headers=H).json()
+    assert "Answer in German." not in ollama.requests[-1]["messages"][0]["content"]
+    assert "context" not in data["information"]
+    assert client.post("/run", json={"prompt": "x", "context": "no"}, headers=H).json()["code"] == "invalid_context"
+    # an older MCP server without /context: no context, no error
+    bridge.sessions.context_answer = None
+    assert client.post("/run", json={"prompt": "x"}, headers=H).status_code == 200
+    assert "<context_file" not in ollama.requests[-1]["messages"][0]["content"]
+
+
+def test_workspace_is_an_alias_of_directory():
+    from app.sessions import parse_fields
+    assert parse_fields({"file_mode": "workspace"})["file_mode"] == "directory"
+    with pytest.raises(ProxyError):
+        parse_fields({"file_mode": "folder"})
+
+
 def test_current_date_in_time_zone():
     from datetime import datetime, timezone
     late = datetime(2026, 12, 18, 23, 30, tzinfo=timezone.utc)
@@ -955,17 +989,27 @@ def test_session_mode_creates_session_and_records_turn(cfg, ollama):
     # continue the session
     ollama.replies = [{"role": "assistant", "content": "Again."}]
     r = client.post("/run", json={"prompt": "more", "tools": True, "session_id": sid}, headers=H)
-    assert r.json()["information"]["session"] == {"id": sid, "created": False, "expires_at": 1e12}
+    assert r.json()["information"]["session"] == {"id": sid, "created": False, "expires_at": 1e12,
+                                                  "file_mode": "session"}
     assert bridge.session_ids[-1] == sid and len(bridge.sessions.turns[sid]) == 2
 
 
 def test_default_file_mode_follows_the_key(cfg, ollama):
-    bridge = FakeBridge()          # directory only: no session, no session API calls but the info
+    bridge = FakeBridge()          # workspace (directory) mode: a session only for the conversation
     client = TestClient(build_app(cfg, bridge=bridge))
     ollama.replies = [{"role": "assistant", "content": "x"}]
     data = client.post("/run", json={"prompt": "p", "tools": True}, headers=H).json()
-    assert "session" not in data["information"] and bridge.session_ids == [None]
+    s = data["information"]["session"]
+    assert s["created"] is True and s["file_mode"] == "directory" and bridge.session_ids == [s["id"]]
+    assert bridge.sessions.turns[s["id"]][0]["prompt"] == "p"
     assert "File mode: session" not in ollama.requests[0]["messages"][0]["content"]
+    # continuing it with file_mode "workspace" (alias), and the other mode is refused
+    ollama.replies = [{"role": "assistant", "content": "y"}]
+    data = client.post("/run", json={"prompt": "q", "tools": True, "file_mode": "workspace", "session_id": s["id"]},
+                       headers=H).json()
+    assert data["information"]["session"]["created"] is False and len(bridge.sessions.turns[s["id"]]) == 2
+    r = client.post("/run", json={"prompt": "q", "tools": True, "file_mode": "session"}, headers=H)
+    assert r.status_code == 403 and r.json()["code"] == "file_mode_not_allowed"
 
     only = FakeBridge(file_modes=("session",))
     client = TestClient(build_app(cfg, bridge=only))
@@ -973,18 +1017,17 @@ def test_default_file_mode_follows_the_key(cfg, ollama):
     data = client.post("/run", json={"prompt": "p", "tools": True}, headers=H).json()
     assert data["information"]["session"]["created"] is True and only.session_ids[0] is not None
 
-    # without tools no file mode is needed; only the key's model right is asked
+    # without tools no file mode is needed; only the key's model right and its context are asked
     plain = FakeBridge()
     client = TestClient(build_app(cfg, bridge=plain))
     ollama.replies = [{"role": "assistant", "content": "x"}]
     client.post("/run", json={"prompt": "p"}, headers=H)
-    assert plain.sessions.requests == [("GET", "/models", None)]
+    assert plain.sessions.requests == [("GET", "/models", None), ("GET", "/context", None)]
 
 
 @pytest.mark.parametrize("body,code", [
     ({"file_mode": "folder"}, "invalid_file_mode"),
     ({"session_id": "nope"}, "invalid_session"),
-    ({"session_id": "20261218-120000-abcdefghij", "file_mode": "directory"}, "invalid_session"),
     ({"file_mode": "session", "session_ttl_days": 31}, "invalid_session"),
     ({"file_mode": "session", "session_ttl_days": True}, "invalid_session"),
     ({"file_mode": "session", "session_title": 5}, "invalid_session"),

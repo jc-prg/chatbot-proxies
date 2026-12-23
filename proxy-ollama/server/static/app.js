@@ -50,10 +50,26 @@ function show(view) {
   // remembered for a page reload; editors and detail views fall back to their list
   const parent = { edit: "keys", "server-edit": "servers", session: "sessions" }[view] || view;
   if (view !== "login") sessionStorage.setItem("adminView", parent);
+  else { loadLoginInfo(); setTimeout(() => $("login-token").focus(), 0); }
   for (const v of ["login", "overview", "keys", "edit", "servers", "server-edit", "sessions", "session", "logs", "config"]) $("view-" + v).hidden = v !== view;
   document.querySelectorAll("#nav .tab").forEach((b) =>
     b.classList.toggle("active", b.dataset.view === view || (view === "edit" && b.dataset.view === "keys")
       || (view === "server-edit" && b.dataset.view === "servers") || (view === "session" && b.dataset.view === "sessions")));
+}
+
+// the login dialog's footer: version and reachability from the public /health endpoint
+async function loadLoginInfo() {
+  const status = $("login-status");
+  try {
+    const res = await fetch("/health", { cache: "no-store" });
+    const data = await res.json();
+    $("login-version").textContent = data.version ? `MCP Workspace v${data.version}` : "MCP Workspace";
+    status.className = "login-status ok";
+    status.textContent = "server running";
+  } catch {
+    status.className = "login-status down";
+    status.textContent = "server not reachable";
+  }
 }
 
 function logout() {
@@ -98,9 +114,10 @@ async function loadKeys() {
       el("td", { class: "name" }, el("strong", {}, k.name), " ", el("code", { class: "muted small" }, k.prefix + "…"),
         k.description ? el("div", { class: "muted small" }, k.description) : null),
       el("td", {}, el("div", {}, k.rights.mode === "read_write" ? "read & write" : "read-only"),
-        el("div", { class: "small" }, el("span", { class: "muted" }, "Subdir: "),
-          k.rights.subdir ? el("code", {}, k.rights.subdir) : el("span", { class: "muted" }, "(all)")),
-        fileModesNote(k.rights.file_modes, k.rights.session_ttl_days)),
+        el("div", { class: "small" }, el("span", { class: "muted" }, "Folder: "),
+          el("code", {}, k.rights.folder || k.folder || "?"),
+          k.rights.folder ? el("span", { class: "muted" }, " (custom)") : null),
+        fileModesNote(k.rights.file_mode, k.rights.session_ttl_days)),
       el("td", {}, k.rights.tools === null ? "all" : `${k.rights.tools.length} selected`,
         k.rights.skills ? el("div", { class: "muted small" },
           (k.rights.skills === true ? "+ all skills" : `+ ${k.rights.skills.length} skill(s)`)
@@ -133,11 +150,9 @@ async function loadKeys() {
   ss.value = scur;
 }
 
-function fileModesNote(modes, ttl) {
-  modes = modes || ["directory"];
-  if (modes.length === 1 && modes[0] === "directory") return null;
-  return el("div", { class: "muted small" }, (modes.includes("directory") ? "+ sessions" : "sessions only")
-    + (ttl ? ` (${ttl} d)` : ""));
+function fileModesNote(mode, ttl) {
+  if (mode !== "session") return null;
+  return el("div", { class: "muted small" }, "session mode" + (ttl ? ` (${ttl} d)` : ""));
 }
 
 // "Test client": the proxy's test client in a new tab, acting with this key's rights (a short-lived test session
@@ -241,11 +256,13 @@ function sectionSummaries() {
   return {
     general: [[$("f-enabled").checked ? "enabled" : "disabled",
       exp ? "expires " + new Date(exp).toLocaleString() : "never expires"].join(" · "), !$("f-enabled").checked],
-    access: [(rw ? "read & write" : "read-only") + " · " + (!$("f-fm-directory").checked ? "" : $("f-subdir").value.trim() ? "/" + $("f-subdir").value.trim() : "whole workspace")
+    access: [(rw ? "read & write" : "read-only") + " · "
+      + ($("f-subdir").value.trim() ? "/" + $("f-subdir").value.trim() : "own folder"
+        + (state.editing && state.editing.folder ? " " + state.editing.folder : ""))
       + (state.subdirMissing ? " (missing!)" : "")
-      + ($("f-fm-session").checked ? ($("f-fm-directory").checked ? " · sessions" : "sessions only")
-        + ` (${$("f-session-ttl").value ? $("f-session-ttl").value + " d" : "default"})` : ""),
-      (rw && $("f-fm-directory").checked && !$("f-subdir").value.trim()) || !!state.subdirMissing || !collectFileModes().length],
+      + ($("f-fm-session").checked ? " · session mode"
+        + ` (${$("f-session-ttl").value ? $("f-session-ttl").value + " d" : "default"})` : " · workspace mode"),
+      !!state.subdirMissing || !collectFileModes().length],
     tools: [all ? "all tools" : `${tools.length} of ${$("f-tools").querySelectorAll("input").length} selected`
       + (selWrites.length ? (rw ? ` · ${selWrites.length} write` : " · write tools inactive (read-only)") : ""), false],
     code: [!$("f-runcode").checked ? "off" : !cfg.config.runner_enabled ? "on – runner not configured"
@@ -420,10 +437,9 @@ function openEditor(k) {
   $("f-expires").value = toLocalInput(k && k.expires_at);
   $("f-enabled").checked = k ? k.enabled : true;
   $("f-mode").value = r.mode;
-  $("f-subdir").value = r.subdir || "";
-  const fm = r.file_modes || ["directory"];
-  $("f-fm-directory").checked = fm.includes("directory");
-  $("f-fm-session").checked = fm.includes("session");
+  $("f-subdir").value = r.folder || "";
+  $("f-fm-directory").checked = r.file_mode !== "session";
+  $("f-fm-session").checked = r.file_mode === "session";
   $("f-fm-hint").hidden = true;
   fillSessionTtl(r.session_ttl_days);
   $("f-excludes").value = (r.extra_excludes || []).join("\n");
@@ -483,7 +499,7 @@ function collectForm() {
     expires_at: expires ? new Date(expires).getTime() / 1000 : null,
     rights: {
       mode: $("f-mode").value,
-      subdir: $("f-subdir").value.trim(),
+      folder: $("f-subdir").value.trim(),
       tools,
       extra_excludes: lines($("f-excludes").value),
       url_allow: lines($("f-urlallow").value),
@@ -498,7 +514,7 @@ function collectForm() {
       skills: collectSkills(),
       create_skills: $("f-createskills").checked,
       mcp_servers: [...$("f-servers").querySelectorAll("input:checked")].map((i) => i.value),
-      file_modes: collectFileModes(),
+      file_mode: collectFileModes()[0] === "session" ? "session" : "workspace",
       session_ttl_days: $("f-session-ttl").value ? Number($("f-session-ttl").value) : null,
       models,
     },
@@ -566,7 +582,12 @@ async function rotateKey() {
 
 async function deleteKey() {
   if (!confirm(`Delete key “${state.editing.name}”? Its log entries are kept.`)) return;
-  await api("DELETE", `/api/keys/${state.editing.id}`);
+  const custom = !!state.editing.rights.folder;
+  const trash = confirm(custom
+    ? `Also move its sessions, skills and temporary tools to .trash/? The files in “/${state.editing.rights.folder}” stay.`
+    : `Also move its folder “${state.editing.folder}” (workspace, sessions, skills, temporary tools) to .trash/?`
+      + " Cancel keeps the folder.");
+  await api("DELETE", `/api/keys/${state.editing.id}` + (trash ? "?delete_data=1" : ""));
   state.editorBaseline = null;
   await loadKeys();
   show("keys");
@@ -601,7 +622,7 @@ function renderSkills() {
   if (state.editing) {
     box.append(el("h4", {}, found.length ? `Skills found for this key (${found.length})` : "No skills found for this key"));
   } else {
-    box.append(el("h4", {}, "Save the key to see the skills found for its subdirectory"));
+    box.append(el("h4", {}, "Save the key to see the skills found for its folder"));
   }
   for (const s of found) {
     const checked = mode === "all" || (mode === "list" && (state.skillNames || []).includes(s.name));
@@ -693,7 +714,7 @@ function syncAllModels() {
   $("f-models-nonearn").hidden = all || selectedModelNames().length > 0;
 }
 
-// ---------------------------------------------------------------- subdir picker
+// ---------------------------------------------------------------- folder picker (custom key folder)
 
 async function loadDirs(path) {
   $("dir-error").textContent = "";
@@ -734,8 +755,8 @@ async function checkSubdir() {
       missing = true;
       notFound = e.message === "not found";
       text = notFound
-        ? `The folder “/${raw}” does not exist (or is excluded) – the key cannot be saved with it.`
-        : `Subdirectory: ${e.message}`;
+        ? `The folder “/${raw}” does not exist (or is excluded or reserved) – the key cannot be saved with it.`
+        : `Folder: ${e.message}`;
     }
   }
   if ($("f-subdir").value.trim().replace(/^\/+|\/+$/g, "") !== raw) return;   // changed meanwhile

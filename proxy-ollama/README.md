@@ -11,7 +11,7 @@ run the commands there.
 ```bash
 proxy-ollama/scripts/init-env.sh            # creates .env with generated secrets, proxy-ollama/data/ and workspace/
                                             # (--from <old .env> takes over an mcp.sicher .env)
-# edit .env: MCP_WORKSPACE_DIR, MCP_EXCLUDE_NAMES, OLLAMA_MODEL, …
+# edit .env: MCP_DATA_ROOT, MCP_EXCLUDE_NAMES, OLLAMA_MODEL, …  (data layout: docs/dir-structure.md)
 docker compose up -d --build
 proxy-ollama/scripts/init-keys.sh           # creates the proxy's MCP access key, writes it to .env, restarts the proxy
 ```

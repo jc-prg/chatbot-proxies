@@ -1,8 +1,8 @@
 """Skill tools: list_skills, load_skill, read_skill_file, run_skill_script, create_skill.
 
-Skills are found by skills.py and read through a Resolver rooted at the skill folder (paths.Resolver.for_skills).
-The regular file tools cannot see skill folders (.claude and .skills are always excluded for them), so skills are
-read-only for them; only create_skill (key right create_skills) writes, and only into <key root>/.claude/skills.
+Skills are found by skills.py and read through a Resolver rooted at the skill folder (Resolver.for_container).
+The regular file tools cannot see skill folders (.skills is outside the tool root or always excluded), so skills
+are read-only for them; only create_skill (key right create_skills) writes, and only into <key folder>/.skills.
 Skill contents are returned to the caller but never logged.
 """
 
@@ -15,9 +15,10 @@ import os
 
 import yaml
 
-from . import skills, tools_exec, tools_fs
+from . import folders, skills, tools_exec, tools_fs
+from .folders import SKILLS_DIR
 from .keys import KeyContext
-from .paths import SKILL_CONTAINERS, TMP_PREFIX, Denied, Invalid, NotFound, Resolver, ToolError, is_excluded, split_rel
+from .paths import TMP_PREFIX, Denied, Invalid, NotFound, Resolver, ToolError, is_excluded, split_rel
 from .tools_fs import Result
 
 
@@ -95,7 +96,7 @@ def run_skill_script(kc: KeyContext, res: Resolver, name: str, path: str, args: 
 
 # ---------------------------------------------------------------------------- create_skill
 
-CREATE_CONTAINER = SKILL_CONTAINERS[0]      # .claude/skills: the highest precedence inside the key root
+CREATE_CONTAINER = SKILLS_DIR      # <key folder>/.skills: the highest precedence
 
 
 def _skill_md(name: str, description: str, instructions: str, allowed_tools: list[str] | None) -> str:
@@ -115,7 +116,8 @@ def _skill_md(name: str, description: str, instructions: str, allowed_tools: lis
     return f"---\n{head}---\n\n{body}\n"
 
 
-def _supporting_files(kc: KeyContext, files: list[dict] | None, cap: int) -> list[tuple[str, bytes]]:
+def _supporting_files(kc: KeyContext, files: list[dict] | None, cap: int,
+                      reserved: str = skills.SKILL_FILE) -> list[tuple[str, bytes]]:
     out: list[tuple[str, bytes]] = []
     seen: set[str] = set()
     for f in files or []:
@@ -126,8 +128,8 @@ def _supporting_files(kc: KeyContext, files: list[dict] | None, cap: int) -> lis
         if any(is_excluded(p, kc.excludes) or p.startswith(TMP_PREFIX) for p in parts):
             raise Invalid(f"file name not allowed (excluded): {rel}")
         norm = "/".join(parts)
-        if norm.lower() == skills.SKILL_FILE.lower():
-            raise Invalid(f"{skills.SKILL_FILE} is written from 'instructions'; do not pass it in 'files'")
+        if norm.lower() == reserved.lower():
+            raise Invalid(f"{reserved} is written by the server; do not pass it in 'files'")
         if norm.lower() in seen:
             raise Invalid(f"file given twice: {norm}")
         seen.add(norm.lower())
@@ -148,7 +150,7 @@ def _supporting_files(kc: KeyContext, files: list[dict] | None, cap: int) -> lis
 def _folder_exists(kc: KeyContext, base: str, name: str) -> bool:
     s = kc.settings
     try:
-        res = Resolver.for_skills(s.workspace, base, CREATE_CONTAINER, kc.excludes, s.follow_symlinks)
+        res = Resolver.for_container(s.workspace, base, CREATE_CONTAINER, kc.excludes, s.follow_symlinks)
     except ToolError:
         return False
     return os.path.lexists(res.root / name)
@@ -167,7 +169,7 @@ def create_skill(kc: KeyContext, res: Resolver, name: str, description: str, ins
     extra = _supporting_files(kc, files, cap)
 
     s = kc.settings
-    base = kc.rights.get("subdir", "") or ""
+    base = kc.folder
     location = "/".join(p for p in (base, CREATE_CONTAINER, name) if p)
     existing = skills.discover(kc).skills.get(name)
     exists_here = _folder_exists(kc, base, name)
@@ -175,8 +177,10 @@ def create_skill(kc: KeyContext, res: Resolver, name: str, description: str, ins
         where = existing.location if existing else location
         raise Invalid(f"skill '{name}' already exists ({where}); set overwrite=true to replace it")
 
-    sres = Resolver.for_skills(s.workspace, base, CREATE_CONTAINER, kc.excludes, s.follow_symlinks,
-                               skill_dir=name, create=True)
+    if not kc.custom_folder:
+        folders.ensure_default(s, base, with_workspace=kc.directory_allowed)
+    sres = Resolver.for_container(s.workspace, base, CREATE_CONTAINER, kc.excludes, s.follow_symlinks,
+                                  item=name, create=True)
     written = []
     # supporting files first, SKILL.md last: a half-written skill is not discovered
     for rel, data in extra + [(skills.SKILL_FILE, md)]:

@@ -11,10 +11,11 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from .catalog import BY_NAME, TOOL_NAMES
-from .config import (FILE_MODE_DIRECTORY, FILE_MODE_SESSION, FILE_MODES, MODES, READ_ONLY, READ_WRITE,
-                     SESSION_TTL_MAX, SESSION_TTL_MIN, Settings)
+from .config import (FILE_MODE_SESSION, FILE_MODE_WORKSPACE, FILE_MODE_WORKSPACE_WIRE, FILE_MODES, MODES,
+                     READ_ONLY, READ_WRITE, SESSION_TTL_MAX, SESSION_TTL_MIN, Settings)
 from .db import Database
-from .paths import ALWAYS_EXCLUDED, is_reserved_top
+from .folders import FolderError, normalize_custom
+from .paths import ALWAYS_EXCLUDED
 from . import test_sessions
 
 KEY_PREFIX = "mcpk_"
@@ -43,7 +44,8 @@ def display_prefix(key: str) -> str:
 def default_rights() -> dict:
     return {
         "mode": READ_ONLY,
-        "subdir": "",
+        # custom key folder relative to the data root ("" = the key's default folder mcpk_…, see folders.py)
+        "folder": "",
         "tools": None,              # None = all tools (subject to mode)
         "extra_excludes": [],
         "url_allow": [],
@@ -59,11 +61,11 @@ def default_rights() -> dict:
         "run_local_network": False, # private address ranges (LAN, Docker host) – never the MCP stack itself
         "run_internet": False,      # public addresses
         # upstream MCP servers (names, see upstream.py) whose tools the key may use – never included in "all
-        # tools"; the server's own credentials decide what is allowed there (mode, tools, subdir do not apply)
+        # tools"; the server's own credentials decide what is allowed there (mode, tools, folder do not apply)
         "mcp_servers": [],
-        # where the file tools work: the key root ("directory") and/or a directory per session ("session",
-        # <workspace>/sessions/<id>/files, chosen per request with the X-MCP-Session header)
-        "file_modes": [FILE_MODE_DIRECTORY],
+        # where the file tools work (exactly one): the key's workspace ("workspace") or a directory per session
+        # ("session", <key folder>/.sessions/<id>/files, chosen per request with the X-MCP-Session header)
+        "file_mode": FILE_MODE_WORKSPACE,
         # default lifetime of the key's new sessions in days (1–30); None = the server's SESSION_TTL_DAYS. A request
         # may still choose its own (ttl_days)
         "session_ttl_days": None,
@@ -103,16 +105,10 @@ def normalize_rights(raw: Any) -> dict:
     r = {**default_rights(), **raw}
     if r["mode"] not in MODES:
         raise RightsError(f"'mode' must be one of {', '.join(MODES)}")
-    subdir = r["subdir"] or ""
-    if not isinstance(subdir, str):
-        raise RightsError("'subdir' must be a string")
-    subdir = subdir.replace("\\", "/").strip().strip("/")
-    parts = [p for p in subdir.split("/") if p not in ("", ".")]
-    if any(p == ".." for p in parts) or "\x00" in subdir:
-        raise RightsError("'subdir' must be a relative path inside the workspace")
-    if parts and is_reserved_top(parts[0]):
-        raise RightsError(f"'subdir' must not be in '{parts[0]}' (reserved for session directories)")
-    r["subdir"] = "/".join(parts)
+    try:
+        r["folder"] = normalize_custom(r["folder"], [])
+    except FolderError as e:
+        raise RightsError(str(e))
     if r["tools"] is not None:
         tools = _str_list(r["tools"], "tools")
         bad = [t for t in tools if t not in BY_NAME]
@@ -132,13 +128,8 @@ def normalize_rights(raw: Any) -> dict:
     if bad:
         raise RightsError(f"invalid MCP server names: {', '.join(bad)}")
     r["mcp_servers"] = sorted(set(servers))
-    modes = _str_list(r["file_modes"], "file_modes")
-    bad = [m for m in modes if m not in FILE_MODES]
-    if bad:
-        raise RightsError(f"unknown file modes: {', '.join(bad)} (allowed: {', '.join(FILE_MODES)})")
-    if not modes:
-        raise RightsError("'file_modes' needs at least one of: " + ", ".join(FILE_MODES))
-    r["file_modes"] = [m for m in FILE_MODES if m in modes]
+    if r["file_mode"] not in FILE_MODES:
+        raise RightsError(f"'file_mode' must be one of: {', '.join(FILE_MODES)}")
     ttl = r["session_ttl_days"]
     if ttl in (None, ""):
         r["session_ttl_days"] = None
@@ -174,19 +165,42 @@ class KeyContext:
     prefix: str
     rights: dict
     settings: Settings
-    session_id: Optional[str] = None     # set per request from the X-MCP-Session header (sessions.py)
+    home: str = ""                       # the key's default folder (keys.folder column, fixed at creation)
+    session_id: Optional[str] = None     # set per request from the X-MCP-Session header (sessions.py); in
+                                         # workspace mode it only names the conversation (transcript, log)
+    session_folder: Optional[str] = None  # the key folder the session lives in (stored with the session)
+
+    @property
+    def folder(self) -> str:
+        """The key folder relative to the data root: the custom folder (right 'folder') or the default one."""
+        return self.rights.get("folder") or self.home
+
+    @property
+    def custom_folder(self) -> bool:
+        return bool(self.rights.get("folder"))
+
+    @property
+    def file_mode(self) -> str:
+        mode = self.rights.get("file_mode")
+        return mode if mode in FILE_MODES else FILE_MODE_WORKSPACE
 
     @property
     def file_modes(self) -> list[str]:
-        return list(self.rights.get("file_modes") or [FILE_MODE_DIRECTORY])
+        """The file mode as clients have always named it (/sessions/info): 'directory' or 'session'."""
+        return [FILE_MODE_SESSION if self.session_allowed else FILE_MODE_WORKSPACE_WIRE]
 
     @property
     def directory_allowed(self) -> bool:
-        return FILE_MODE_DIRECTORY in self.file_modes
+        return self.file_mode == FILE_MODE_WORKSPACE
 
     @property
     def session_allowed(self) -> bool:
-        return FILE_MODE_SESSION in self.file_modes
+        return self.file_mode == FILE_MODE_SESSION
+
+    @property
+    def in_session_folder(self) -> bool:
+        """The file tools work in the session's files directory (session mode with a session header)."""
+        return bool(self.session_id) and self.session_allowed
 
     @property
     def session_ttl_days(self) -> int:
@@ -274,4 +288,10 @@ def authenticate(db: Database, settings: Settings, presented: str) -> tuple[Opti
         return None, "key_expired"
     # calls of a test session are logged under the key, marked in the key column
     prefix = row["prefix"] + (" (test session)" if test else "")
-    return KeyContext(id=row["id"], name=row["name"], prefix=prefix, rights=row["rights"], settings=settings), "ok"
+    return context_for(row, settings, prefix), "ok"
+
+
+def context_for(row: dict, settings: Settings, prefix: Optional[str] = None) -> KeyContext:
+    """KeyContext of a key row (admin API, authentication)."""
+    return KeyContext(id=row["id"], name=row["name"], prefix=prefix or row["prefix"], rights=row["rights"],
+                      settings=settings, home=row.get("folder") or row["prefix"])

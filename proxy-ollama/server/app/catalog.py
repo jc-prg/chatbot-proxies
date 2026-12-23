@@ -1,6 +1,7 @@
 """Catalog of all MCP tools: name, category, whether it writes, description and JSON input schema.
 
-The implementations live in tools_fs.py / tools_web.py / tools_docs.py / tools_exec.py / tools_skills.py; mcp_app.py maps names to functions.
+The implementations live in tools_fs.py / tools_web.py / tools_docs.py / tools_exec.py / tools_skills.py /
+tools_temp.py; mcp_app.py maps names to functions.
 """
 
 from __future__ import annotations
@@ -203,6 +204,64 @@ TOOLS += [
                                  "description": "Replace SKILL.md and the given files of an existing skill of "
                                                 "your key; other files of it are kept."}},
                   ["name", "description", "instructions"]), skill=True, right="create_skills"),
+]
+
+_TEMP = {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+         "description": "Name of the temporary tool, e.g. 'csv-to-chart'."}
+_ARGS = {"type": "array", "items": {"type": "string", "maxLength": 1000}, "maxItems": 20,
+         "description": "Command line arguments for the script."}
+
+TOOLS += [
+    ToolSpec("save_temp_tool", "code", True,
+             "Save a script you wrote as a temporary tool of your access key, so you can run it again later (also "
+             "in other conversations) with run_temp_tool. Give a name, a description of what it does, the files "
+             "(at least the entry script, .py or .js) and optional usage notes. A temporary tool is deleted after "
+             "some days without use; turn a tool that proved useful into a skill with promote_temp_tool. Its "
+             "files cannot be read or changed with the regular file tools.",
+             _obj({"name": {**_TEMP, "description": "1-64 lowercase letters, digits, '-' or '_'."},
+                   "description": {"type": "string", "minLength": 1, "maxLength": 1024,
+                                   "description": "What the tool does and when to use it (one or two sentences)."},
+                   "entry": {"type": "string", "description": "The script to run, one of the paths in 'files', "
+                                                              "e.g. 'chart.py'."},
+                   "files": {"type": "array", "minItems": 1, "maxItems": 50,
+                             "items": _obj({"path": {"type": "string",
+                                                     "description": "Path relative to the tool folder."},
+                                            "content": {"type": "string"},
+                                            "encoding": {"type": "string", "enum": ["utf-8", "base64"],
+                                                         "default": "utf-8"}}, ["path", "content"])},
+                   "usage": {"type": "string", "maxLength": 20000,
+                             "description": "Optional Markdown notes: arguments, inputs, output."},
+                   "overwrite": {"type": "boolean", "default": False,
+                                 "description": "Replace an existing temporary tool of the same name."}},
+                  ["name", "description", "entry", "files"])),
+    ToolSpec("list_temp_tools", "code", False,
+             "List your access key's temporary tools: name, description, runtime, number of uses, last use and "
+             "when it will be deleted if not used again.",
+             _obj({}, [])),
+    ToolSpec("run_temp_tool", "code", False,
+             "Run a temporary tool (its entry script) in the isolated sandbox and get its exit code, stdout and "
+             "stderr. The tool folder is copied to 'tool/' in the sandbox; with workspace_root that workspace "
+             "directory is copied to 'workspace/' next to it. Every run counts as use and keeps the tool from "
+             "being deleted. The note at the end of this description says what your key allows.",
+             _obj({"name": _TEMP, "args": _ARGS,
+                   "workspace_root": {"type": "string", "description": "Optional workspace directory to copy into "
+                                                                       "the sandbox as 'workspace/'. Ignored when "
+                                                                       "your key mounts the workspace live."},
+                   "timeout": {"type": "integer", "minimum": 1, "maximum": 600,
+                               "description": "Seconds before the script is stopped (capped by the server)."}},
+                  ["name"])),
+    ToolSpec("promote_temp_tool", "code", True,
+             "Turn a temporary tool into a skill of your access key (it is then listed by list_skills and kept "
+             "for good) and delete the temporary tool. The skill instructions are the tool's usage notes unless "
+             "you give better ones: write them for a future model that knows nothing about this conversation.",
+             _obj({"name": _TEMP,
+                   "instructions": {"type": "string", "description": "Optional SKILL.md body in Markdown."},
+                   "description": {"type": "string", "maxLength": 1024,
+                                   "description": "Optional new description (default: the tool's)."}},
+                  ["name"]), skill=True, right="create_skills"),
+    ToolSpec("delete_temp_tool", "code", True,
+             "Delete a temporary tool of your access key.",
+             _obj({"name": _TEMP}, ["name"])),
 ]
 
 BY_NAME: dict[str, ToolSpec] = {t.name: t for t in TOOLS}

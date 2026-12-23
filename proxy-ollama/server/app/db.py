@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS keys (
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL,
     expires_at   REAL,
-    last_used_at REAL
+    last_used_at REAL,
+    folder       TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS access_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,7 +58,20 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_used_at REAL NOT NULL,
     expires_at   REAL NOT NULL,
     turns        INTEGER NOT NULL DEFAULT 0,
-    bytes        INTEGER NOT NULL DEFAULT 0
+    bytes        INTEGER NOT NULL DEFAULT 0,
+    folder       TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS temp_tools (
+    key_id       INTEGER NOT NULL,
+    name         TEXT NOT NULL,
+    folder       TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    runtime      TEXT NOT NULL DEFAULT '',
+    created_at   REAL NOT NULL,
+    last_used_at REAL NOT NULL,
+    uses         INTEGER NOT NULL DEFAULT 0,
+    bytes        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_key ON sessions(key_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
@@ -66,7 +80,7 @@ CREATE INDEX IF NOT EXISTS idx_log_ts ON access_log(ts);
 """
 
 KEY_COLUMNS = ("id", "name", "description", "prefix", "enabled", "rights", "created_at", "updated_at",
-               "expires_at", "last_used_at")
+               "expires_at", "last_used_at", "folder")
 
 
 class Database:
@@ -83,6 +97,12 @@ class Database:
             if "session_id" not in cols:     # added with session directories
                 self._conn.execute("ALTER TABLE access_log ADD COLUMN session_id TEXT")
             self._conn.execute("CREATE INDEX IF NOT EXISTS idx_log_session ON access_log(session_id)")
+            for table in ("keys", "sessions"):      # key folders (docs/dir-structure.md)
+                cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+                if "folder" not in cols:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+            # keys from before the key folders: their default folder is their prefix
+            self._conn.execute("UPDATE keys SET folder = prefix WHERE folder = ''")
 
     def _exec(self, sql: str, params: tuple | list = ()) -> sqlite3.Cursor:
         with self._lock:
@@ -104,13 +124,18 @@ class Database:
         return row
 
     def insert_key(self, name: str, description: str, prefix: str, key_hash: str, rights: dict,
-                   expires_at: Optional[float], enabled: bool = True) -> int:
+                   expires_at: Optional[float], enabled: bool = True, folder: str = "") -> int:
         now = time.time()
         cur = self._exec(
-            "INSERT INTO keys (name, description, prefix, key_hash, enabled, rights, created_at, updated_at, expires_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, description, prefix, key_hash, int(enabled), json.dumps(rights), now, now, expires_at))
+            "INSERT INTO keys (name, description, prefix, key_hash, enabled, rights, created_at, updated_at,"
+            " expires_at, folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, description, prefix, key_hash, int(enabled), json.dumps(rights), now, now, expires_at,
+             folder or prefix))
         return int(cur.lastrowid)
+
+    def folder_taken(self, folder: str) -> bool:
+        """Whether a default folder name is used by a key already (case-insensitive: macOS file systems)."""
+        return bool(self._all("SELECT 1 FROM keys WHERE lower(folder) = lower(?)", (folder,)))
 
     def get_key(self, key_id: int) -> Optional[dict]:
         rows = self._all(f"SELECT {', '.join(KEY_COLUMNS)} FROM keys WHERE id = ?", (key_id,))
@@ -199,10 +224,10 @@ class Database:
     # ------------------------------------------------------------------ sessions
 
     def insert_session(self, s: dict) -> None:
-        self._exec("INSERT INTO sessions (id, key_id, key_name, title, created_at, last_used_at, expires_at)"
-                   " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        self._exec("INSERT INTO sessions (id, key_id, key_name, title, created_at, last_used_at, expires_at, folder)"
+                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                    (s["id"], s["key_id"], s["key_name"], s["title"], s["created_at"], s["created_at"],
-                    s["expires_at"]))
+                    s["expires_at"], s["folder"]))
 
     def get_session(self, session_id: str) -> Optional[dict]:
         rows = self._all("SELECT * FROM sessions WHERE id = ?", (session_id,))
@@ -247,11 +272,55 @@ class Database:
                         " FROM sessions WHERE expires_at >= ?", (now - 86400, now))[0]
         return dict(row)
 
-    def expired_sessions(self, now: float) -> list[str]:
-        return [r["id"] for r in self._all("SELECT id FROM sessions WHERE expires_at < ?", (now,))]
+    def expired_sessions(self, now: float) -> list[dict]:
+        return self._all("SELECT * FROM sessions WHERE expires_at < ?", (now,))
 
     def session_ids(self) -> set[str]:
         return {r["id"] for r in self._all("SELECT id FROM sessions")}
+
+    def all_folders(self) -> set[str]:
+        """Every key folder in use: default and custom folders of the keys, folders of the sessions."""
+        out = {r["folder"] for r in self._all("SELECT folder FROM sessions WHERE folder != ''")}
+        for k in self._all("SELECT folder, rights FROM keys"):
+            custom = (json.loads(k["rights"]) or {}).get("folder")
+            out.update(f for f in (k["folder"], custom) if f)
+        return out
+
+    # ------------------------------------------------------------------ temporary tools
+
+    def upsert_temp_tool(self, t: dict) -> None:
+        now = time.time()
+        self._exec("INSERT INTO temp_tools (key_id, name, folder, description, runtime, created_at, last_used_at,"
+                   " uses, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(key_id, name) DO UPDATE SET"
+                   " folder = excluded.folder, description = excluded.description, runtime = excluded.runtime,"
+                   " last_used_at = excluded.last_used_at, bytes = excluded.bytes",
+                   (t["key_id"], t["name"], t["folder"], t.get("description", ""), t.get("runtime", ""),
+                    t.get("created_at", now), t.get("last_used_at", now), t.get("bytes", 0)))
+
+    def list_temp_tools(self, key_id: Optional[int] = None, folder: Optional[str] = None) -> list[dict]:
+        where, params = [], []
+        if key_id is not None:
+            where.append("key_id = ?")
+            params.append(key_id)
+        if folder is not None:
+            where.append("folder = ?")
+            params.append(folder)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        return self._all(f"SELECT * FROM temp_tools{clause} ORDER BY name", params)
+
+    def get_temp_tool(self, key_id: int, name: str) -> Optional[dict]:
+        rows = self._all("SELECT * FROM temp_tools WHERE key_id = ? AND name = ?", (key_id, name))
+        return rows[0] if rows else None
+
+    def use_temp_tool(self, key_id: int, name: str) -> None:
+        self._exec("UPDATE temp_tools SET uses = uses + 1, last_used_at = ? WHERE key_id = ? AND name = ?",
+                   (time.time(), key_id, name))
+
+    def delete_temp_tool(self, key_id: int, name: str) -> bool:
+        return self._exec("DELETE FROM temp_tools WHERE key_id = ? AND name = ?", (key_id, name)).rowcount > 0
+
+    def expired_temp_tools(self, before: float) -> list[dict]:
+        return self._all("SELECT * FROM temp_tools WHERE last_used_at < ?", (before,))
 
     # ------------------------------------------------------------------ access log
 

@@ -9,10 +9,12 @@ from pathlib import Path
 READ_ONLY = "read_only"
 READ_WRITE = "read_write"
 MODES = (READ_ONLY, READ_WRITE)
-# file modes of a key: its key root ("directory") and/or one directory per session ("session")
-FILE_MODE_DIRECTORY = "directory"
+# file mode of a key (exactly one): its workspace ("workspace") or one directory per session ("session")
+FILE_MODE_WORKSPACE = "workspace"
 FILE_MODE_SESSION = "session"
-FILE_MODES = (FILE_MODE_DIRECTORY, FILE_MODE_SESSION)
+FILE_MODES = (FILE_MODE_WORKSPACE, FILE_MODE_SESSION)
+# the name clients (proxy, chat bot) have always used for the workspace mode in /sessions/info and /run
+FILE_MODE_WORKSPACE_WIRE = "directory"
 SESSION_TTL_MIN, SESSION_TTL_MAX = 1, 30
 
 DEFAULT_EXCLUDES = ".env,.env.*,.git,.claude,.skills,.ssh,.DS_Store"
@@ -36,6 +38,7 @@ def _list(raw: str) -> list[str]:
 
 @dataclass
 class Settings:
+    # the data root (host: MCP_DATA_ROOT): .shared/, .trash/ and the key folders, see folders.py
     workspace: Path = Path("/workspace")
     db_path: Path = Path("/data/mcp.sqlite3")
     server_mode: str = READ_WRITE
@@ -71,9 +74,15 @@ class Settings:
     proxy_published_port: int = 8098
     proxy_url: str = ""                 # where the admin overview asks the proxy for its status (/status)
     proxy_api_key: str = ""
-    # session directories (<workspace>/sessions/<id>): default lifetime and transcript size limit
+    # session directories (<key folder>/.sessions/<id>): default lifetime and transcript size limit
     session_ttl_days: int = 7
     session_transcript_max_bytes: int = 5_000_000
+    # CLAUDE.md / WORKSPACE.md (.shared and key folder) given to the proxy as context: total size limit
+    context_max_bytes: int = 32_768
+    # temporary tools (<key folder>/.tools): days without use until deleted, count per key, size per tool
+    temp_tool_ttl_days: int = 30
+    temp_tool_max: int = 50
+    temp_tool_max_bytes: int = 1_048_576
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -112,6 +121,10 @@ class Settings:
             proxy_api_key=os.environ.get("PROXY_API_KEY", "").strip(),
             session_ttl_days=min(SESSION_TTL_MAX, max(SESSION_TTL_MIN, _int("SESSION_TTL_DAYS", 7))),
             session_transcript_max_bytes=max(10_000, _int("SESSION_TRANSCRIPT_MAX_BYTES", 5_000_000)),
+            context_max_bytes=max(1024, _int("CONTEXT_MAX_BYTES", 32_768)),
+            temp_tool_ttl_days=min(365, max(1, _int("TEMP_TOOL_TTL_DAYS", 30))),
+            temp_tool_max=max(1, _int("TEMP_TOOL_MAX", 50)),
+            temp_tool_max_bytes=max(1024, _int("TEMP_TOOL_MAX_BYTES", 1_048_576)),
         )
 
     @property
@@ -143,4 +156,8 @@ class Settings:
             "session_ttl_days": self.session_ttl_days,
             "session_ttl_range": [SESSION_TTL_MIN, SESSION_TTL_MAX],
             "session_transcript_max_bytes": self.session_transcript_max_bytes,
+            "context_max_bytes": self.context_max_bytes,
+            "temp_tool_ttl_days": self.temp_tool_ttl_days,
+            "temp_tool_max": self.temp_tool_max,
+            "temp_tool_max_bytes": self.temp_tool_max_bytes,
         }

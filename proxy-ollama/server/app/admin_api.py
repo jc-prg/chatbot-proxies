@@ -23,18 +23,20 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import __version__, sessions, skills, test_sessions, upstream
+from . import __version__, folders, sessions, skills, test_sessions, tools_fs, tools_temp, upstream
 from .catalog import TOOLS
-from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
+from .config import FILE_MODE_SESSION, SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
-from .keys import (KeyContext, RightsError, default_rights, display_prefix, generate_key, hash_key, normalize_rights)
-from .paths import ALWAYS_EXCLUDED, Resolver, ToolError, is_excluded, is_reserved_top, split_rel
+from .keys import (RightsError, context_for, default_rights, display_prefix, generate_key, hash_key,
+                   normalize_rights)
+from .paths import Resolver, ToolError, is_excluded, split_rel
 
 log = logging.getLogger("mcp.admin")
 STARTED_AT = time.time()   # process start, shown with the uptime on the overview
 # folder names the admin may create: no leading dot (hidden), no separators or control/special characters
 DIR_NAME_RE = re.compile(r'^[^\x00-\x1f/\\:*?"<>|.][^\x00-\x1f/\\:*?"<>|]{0,99}$')
-MAX_NEW_DIR_DEPTH = 2   # new folders only on the first level of the workspace and one level below
+MAX_NEW_DIR_DEPTH = 2   # new folders only on the first level of the data root and one level below
+CONTEXT_MAX_EDIT = 256 * 1024   # size limit of a context file written through the admin API
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 # the browser revalidates (ETag) on every load, so a new version of the frontend is used right after an update
@@ -89,12 +91,18 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         if missing:
             raise ApiError(400, f"unknown MCP servers: {', '.join(missing)}")
 
-    def check_subdir(subdir: str, extra_excludes: list[str]) -> None:
+    def check_folder(rights: dict, key_id: Optional[int] = None) -> None:
         try:
-            Resolver(settings.workspace, subdir, list(settings.exclude_names) + extra_excludes,
-                     settings.follow_symlinks)
-        except ToolError as e:
-            raise ApiError(400, f"subdir: {e}")
+            folders.check_custom(db, settings, rights, key_id)
+        except folders.FolderError as e:
+            raise ApiError(409 if "overlaps" in str(e) else 400, str(e))
+
+    def prepare_folder(row: dict) -> None:
+        """Create the key's default folder (and workspace/ in workspace mode) if the key uses it."""
+        try:
+            folders.prepare_key(settings, context_for(row, settings))
+        except (OSError, ToolError) as e:
+            raise ApiError(500, f"could not create the key's folder: {e}")
 
     def authorized(request: Request) -> bool:
         auth = request.headers.get("authorization", "")
@@ -212,7 +220,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                          "expired": sum(1 for k in keys if k["enabled"] and k.get("expires_at")
                                         and k["expires_at"] < now),
                          "read_write": sum(1 for k in active if k["rights"].get("mode") == "read_write"),
-                         "sessions": sum(1 for k in active if "session" in (k["rights"].get("file_modes") or [])),
+                         "sessions": sum(1 for k in active if k["rights"].get("file_mode") == FILE_MODE_SESSION),
                          "run_code": sum(1 for k in active if k["rights"].get("run_code")),
                          "last_used": max((k["last_used_at"] or 0 for k in keys), default=0) or None},
                 "servers": {"total": len(servers), "enabled": sum(1 for s in servers if s.get("enabled")),
@@ -249,13 +257,17 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         if not name:
             raise ApiError(400, "'name' is required")
         rights = normalize_rights(data.get("rights"))
-        check_subdir(rights["subdir"], rights["extra_excludes"])
+        check_folder(rights)
         check_servers(rights)
-        key = generate_key()
+        try:        # the default folder (= prefix) must be unique, also ignoring case
+            key, prefix = folders.new_key_with_folder(db, settings, generate_key, display_prefix)
+        except folders.FolderError as e:
+            raise ApiError(500, str(e))
         key_id = db.insert_key(name=name, description=str(data.get("description") or ""),
-                               prefix=display_prefix(key), key_hash=hash_key(key), rights=rights,
+                               prefix=prefix, key_hash=hash_key(key), rights=rights,
                                expires_at=_parse_expiry(data.get("expires_at")),
-                               enabled=bool(data.get("enabled", True)))
+                               enabled=bool(data.get("enabled", True)), folder=prefix)
+        prepare_folder(db.get_key(key_id))
         return JSONResponse({"key": db.get_key(key_id), "secret": key}, status_code=201)
 
     async def get_key(request: Request) -> Response:
@@ -282,13 +294,16 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         if "rights" in data:
             if not isinstance(data["rights"], dict):
                 raise ApiError(400, "'rights' must be an object")
-            rights = normalize_rights({**current["rights"], **data["rights"]})
-            check_subdir(rights["subdir"], rights["extra_excludes"])
+            old = {k: v for k, v in current["rights"].items() if k in default_rights()}
+            rights = normalize_rights({**old, **data["rights"]})
+            check_folder(rights, key_id)
             if "mcp_servers" in data["rights"]:
                 check_servers(rights)
             fields["rights"] = rights
         db.update_key(key_id, **fields)
-        return JSONResponse({"key": db.get_key(key_id)})
+        row = db.get_key(key_id)
+        prepare_folder(row)
+        return JSONResponse({"key": row})
 
     async def rotate_key(request: Request) -> Response:
         key_id = int(request.path_params["id"])
@@ -318,11 +333,49 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                              "proxy_url": settings.proxy_public_url or None,
                              "proxy_port": settings.proxy_published_port})
 
+    def trash_key_data(row: dict) -> Optional[str]:
+        """Move the key's data to <data root>/.trash/<folder name>-<date>/: the whole default folder, or the server
+        folders (.sessions, .skills, .tools) of a custom folder (its user files stay). Returns the trash path."""
+        kc = context_for(row, settings)
+        root = folders.data_root(settings)
+        try:
+            base = folders.key_dir(settings, kc.folder)
+        except ToolError:
+            return None
+        trash = root / folders.TRASH_DIR
+        trash.mkdir(mode=0o700, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d-%H%M%S")
+        dest = trash / f"{kc.folder.replace('/', '_')}-{stamp}"
+        if kc.custom_folder:
+            moved = [n for n in (folders.SESSIONS_DIR, folders.SKILLS_DIR, folders.TOOLS_DIR)
+                     if (base / n).is_dir() and not (base / n).is_symlink()]
+            if not moved:
+                return None
+            dest.mkdir(mode=0o700)
+            for n in moved:
+                os.rename(base / n, dest / n)
+        else:
+            os.rename(base, dest)
+        for srow in db.list_sessions(key_id=row["id"]):
+            db.delete_session(srow["id"])
+        for t in db.list_temp_tools(key_id=row["id"]):
+            db.delete_temp_tool(row["id"], t["name"])
+        return dest.relative_to(root).as_posix()
+
     async def delete_key(request: Request) -> Response:
         key_id = int(request.path_params["id"])
+        row = key_or_404(key_id)
+        trashed = None
+        if request.query_params.get("delete_data") in ("1", "true"):
+            try:
+                trashed = await asyncio.to_thread(trash_key_data, row)
+            except OSError as e:
+                raise ApiError(500, f"could not move the key's data to the trash: {e.strerror or e}")
         if not db.delete_key(key_id):
             raise ApiError(404, "key not found")
-        return JSONResponse({"deleted": True})
+        if trashed:
+            log.info("admin deleted key %s, data moved to %s", row["name"], trashed)
+        return JSONResponse({"deleted": True, "trash": trashed})
 
     async def logs(request: Request) -> Response:
         key_param = request.query_params.get("key_id", "")
@@ -338,22 +391,27 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                                     offset=offset, session_id=request.query_params.get("session_id") or None)
         return JSONResponse({"logs": rows, "total": total, "limit": limit, "offset": offset})
 
+    def picker_hidden(name: str, top: bool) -> bool:
+        """Folders the folder picker never shows: dot folders (hidden, server folders), excluded names and the
+        default key folders at the top level."""
+        return name.startswith(".") or is_excluded(name, settings.exclude_names) \
+            or (top and folders.is_default_name(name))
+
     async def dirs(request: Request) -> Response:
-        """Subdirectories of a workspace path (for the subdir picker). Excluded names are hidden."""
+        """Subdirectories of a data root path (for the folder picker). Hidden, excluded and default key folders are
+        not shown."""
         rel = request.query_params.get("path", "")
         try:
             parts = split_rel(rel)
         except ToolError as e:
             raise ApiError(400, str(e))
-        if any(is_excluded(p, settings.exclude_names) for p in parts) or (parts and is_reserved_top(parts[0])):
+        if any(picker_hidden(p, i == 0) for i, p in enumerate(parts)):
             raise ApiError(404, "not found")
-        base = Path(os.path.realpath(settings.workspace)).joinpath(*parts)
+        base = folders.data_root(settings).joinpath(*parts)
         if not base.is_dir() or base.is_symlink():
             raise ApiError(404, "not found")
         names = sorted(n for n in os.listdir(base)
-                       if (base / n).is_dir() and not (base / n).is_symlink()
-                       and not is_excluded(n, settings.exclude_names)
-                       and not (not parts and is_reserved_top(n)))   # the session directories
+                       if (base / n).is_dir() and not (base / n).is_symlink() and not picker_hidden(n, not parts))
 
         def empty(name: str) -> bool:   # hidden and excluded entries count too
             try:
@@ -366,9 +424,9 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                              "can_create": len(parts) < MAX_NEW_DIR_DEPTH})
 
     def dir_resolver() -> Resolver:
-        """Workspace-wide resolver for the folder actions: excluded names (and skill folders) are refused."""
-        excludes = list(settings.exclude_names) + [n for n in ALWAYS_EXCLUDED if n not in settings.exclude_names]
-        return Resolver(settings.workspace, "", excludes, follow_symlinks=False)
+        """Data-root-wide resolver for the folder actions: excluded names and every dot name are refused."""
+        return Resolver(settings.workspace, "", folders.admin_excludes(settings) + [folders.HIDE_DOT],
+                        follow_symlinks=False)
 
     def dir_parts(raw: Any) -> list[str]:
         try:
@@ -376,15 +434,17 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         except ToolError as e:
             raise ApiError(400, str(e))
         if not parts:
-            raise ApiError(400, "'path' must name a folder below the workspace root")
+            raise ApiError(400, "'path' must name a folder below the data root")
         return parts
 
     async def create_dir(request: Request) -> Response:
         """A new, empty folder on the first or second level of the workspace."""
         parts = dir_parts((await body(request)).get("path"))
         if len(parts) > MAX_NEW_DIR_DEPTH:
-            raise ApiError(400, "new folders can only be created on the first level of the workspace and one level below")
+            raise ApiError(400, "new folders can only be created on the first level of the data root and one level below")
         name = parts[-1]
+        if folders.is_default_name(parts[0]):
+            raise ApiError(400, f"folder names starting with '{folders.DEFAULT_PREFIX}' are reserved for key folders")
         if not DIR_NAME_RE.fullmatch(name) or name != name.strip() or name.endswith("."):
             raise ApiError(400, "invalid folder name: no leading dot, no / \\ : * ? \" < > |, at most 100 characters")
         rel = "/".join(parts)
@@ -407,11 +467,13 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         """Deletes an empty folder (hidden or excluded entries count as content). Refused for key roots."""
         parts = dir_parts(request.query_params.get("path"))
         rel = "/".join(parts)
+        if folders.is_default_name(parts[0]):
+            raise ApiError(409, f"'{rel}' is a key folder")
         users = [k["name"] for k in db.list_keys()
-                 if k["rights"].get("subdir") and (k["rights"]["subdir"] == rel
-                                                   or k["rights"]["subdir"].startswith(rel + "/"))]
+                 if k["rights"].get("folder") and folders.overlaps(rel, k["rights"]["folder"])
+                 and (k["rights"]["folder"] + "/").lower().startswith(rel.lower() + "/")]
         if users:
-            raise ApiError(409, f"'{rel}' is the subdirectory of key(s): {', '.join(users)}")
+            raise ApiError(409, f"'{rel}' is (or contains) the folder of key(s): {', '.join(users)}")
         try:
             target = dir_resolver().resolve(rel)
         except ToolError:
@@ -430,8 +492,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
     async def key_skills(request: Request) -> Response:
         """Skills found in the key's roots, whether the key may use them, name conflicts and invalid skills."""
         row = key_or_404(request.path_params["id"])
-        kc = KeyContext(id=row["id"], name=row["name"], prefix=row["prefix"], rights=row["rights"],
-                        settings=settings)
+        kc = context_for(row, settings)
         idx = skills.discover(kc)
         return JSONResponse({
             "enabled": kc.skills_enabled,
@@ -459,7 +520,80 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
     # ------------------------------------------------------------------ sessions
 
     def admin_excludes() -> list[str]:
-        return list(settings.exclude_names) + [n for n in ALWAYS_EXCLUDED if n not in settings.exclude_names]
+        return folders.admin_excludes(settings)
+
+    # ------------------------------------------------------------------ context files and temporary tools
+
+    def context_target(request: Request) -> tuple[Resolver, str]:
+        """(resolver of the folder, file name) for /api/keys/{id}/context/{name} and /api/context/shared."""
+        name = request.path_params.get("name", "CLAUDE.md")
+        if "id" not in request.path_params:
+            folders.ensure_shared(settings)
+            return Resolver.for_container(settings.workspace, "", folders.SHARED_DIR, [], False), "CLAUDE.md"
+        if name not in folders.CONTEXT_FILES:
+            raise ApiError(404, f"context files are: {', '.join(folders.CONTEXT_FILES)}")
+        row = key_or_404(int(request.path_params["id"]))
+        prepare_folder(row)
+        kc = context_for(row, settings)
+        try:
+            return Resolver(settings.workspace, kc.folder, [], False), name
+        except ToolError as e:
+            raise ApiError(409, str(e))
+
+    async def get_context(request: Request) -> Response:
+        """The context files of a key (CLAUDE.md, WORKSPACE.md; null = missing) or .shared/CLAUDE.md."""
+        if "id" in request.path_params:
+            row = key_or_404(int(request.path_params["id"]))
+            kc = context_for(row, settings)
+            out = {}
+            for name in folders.CONTEXT_FILES:
+                p = None
+                try:
+                    p = folders.key_dir(settings, kc.folder) / name
+                except ToolError:
+                    pass
+                out[name] = p.read_text(encoding="utf-8", errors="replace") \
+                    if p is not None and p.is_file() and not p.is_symlink() else None
+            return JSONResponse({"folder": kc.folder, "custom": kc.custom_folder, "files": out,
+                                 "max_bytes": settings.context_max_bytes})
+        p = folders.data_root(settings) / folders.SHARED_DIR / "CLAUDE.md"
+        text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() and not p.is_symlink() else None
+        return JSONResponse({"files": {"CLAUDE.md": text}, "max_bytes": settings.context_max_bytes})
+
+    async def put_context(request: Request) -> Response:
+        """Write (text) or delete (text null or empty) a context file."""
+        res, name = context_target(request)
+        text = (await body(request)).get("text")
+        if text is not None and not isinstance(text, str):
+            raise ApiError(400, "'text' must be a string or null")
+        p = res.resolve(name)
+        if not (text or "").strip():
+            if p.is_file() and not p.is_symlink():
+                p.unlink()
+            return JSONResponse({"name": name, "deleted": True})
+        data = text.encode("utf-8")
+        if len(data) > CONTEXT_MAX_EDIT:
+            raise ApiError(400, f"a context file can have at most {CONTEXT_MAX_EDIT} bytes")
+        if os.path.lexists(p) and (p.is_symlink() or not p.is_file()):
+            raise ApiError(409, f"{name} is not a plain file")
+        tools_fs._atomic_write(p, data)
+        log.info("admin wrote context file %s (%d bytes)", res.rel(p), len(data))
+        return JSONResponse({"name": name, "bytes": len(data)})
+
+    async def key_temp_tools(request: Request) -> Response:
+        row = key_or_404(int(request.path_params["id"]))
+        kc = context_for(row, settings)
+        result = await asyncio.to_thread(tools_temp.list_temp_tools, kc, None, db)
+        return JSONResponse(result.data)
+
+    async def delete_key_temp_tool(request: Request) -> Response:
+        row = key_or_404(int(request.path_params["id"]))
+        kc = context_for(row, settings)
+        try:
+            await asyncio.to_thread(tools_temp.delete_temp_tool, kc, None, db, request.path_params["name"])
+        except ToolError as e:
+            raise ApiError(404, str(e))
+        return JSONResponse({"deleted": request.path_params["name"]})
 
     def session_or_404(sid: str) -> dict:
         row = db.get_session(sid) if sessions.valid_id(sid) else None
@@ -484,7 +618,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         """A file of the session as download (through the session resolver: excludes and symlink rules apply)."""
         row = session_or_404(request.path_params["id"])
         try:
-            res = sessions.resolver(settings, admin_excludes(), row["id"])
+            res = sessions.resolver(settings, admin_excludes(), row)
             p = res.resolve(request.query_params.get("path", ""))
         except ToolError:
             raise ApiError(404, "file not found")
@@ -513,7 +647,7 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
 
     async def delete_session(request: Request) -> Response:
         row = session_or_404(request.path_params["id"])
-        await asyncio.to_thread(sessions.delete, db, settings, row["id"])
+        await asyncio.to_thread(sessions.delete, db, settings, row)
         log.info("admin deleted session %s", row["id"])
         return JSONResponse({"deleted": row["id"]})
 
@@ -594,6 +728,12 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         Route("/api/keys/{id:int}/rotate", api(rotate_key), methods=["POST"]),
         Route("/api/keys/{id:int}/skills", api(key_skills), methods=["GET"]),
         Route("/api/keys/{id:int}/test-session", api(test_session), methods=["POST"]),
+        Route("/api/keys/{id:int}/context", api(get_context), methods=["GET"]),
+        Route("/api/keys/{id:int}/context/{name}", api(put_context), methods=["PUT"]),
+        Route("/api/keys/{id:int}/temp-tools", api(key_temp_tools), methods=["GET"]),
+        Route("/api/keys/{id:int}/temp-tools/{name}", api(delete_key_temp_tool), methods=["DELETE"]),
+        Route("/api/context/shared", api(get_context), methods=["GET"]),
+        Route("/api/context/shared", api(put_context), methods=["PUT"]),
         Route("/api/ollama-models", api(ollama_models), methods=["GET"]),
         Route("/api/mcp-servers", api(list_servers), methods=["GET"]),
         Route("/api/mcp-servers", api(create_server), methods=["POST"]),

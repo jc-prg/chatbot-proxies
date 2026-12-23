@@ -1410,7 +1410,8 @@ function updateFileModeInfo() {
   $("sessionTtl").disabled = !session;
   const notAllowed = fileModesAllowed && !fileModesAllowed.includes($("fileMode").value);
   $("fileModeInfo").textContent = notAllowed ? "⚠ The MCP key does not permit this file mode."
-    : !session ? "The file tools work in the MCP key's folder."
+    : !session ? "The file tools work in the MCP key's workspace" + (fileSession && $("keepSession").checked
+      ? `; the conversation is kept as session ${fileSession.id} – ${daysLeft(fileSession.expires_at)}.` : ".")
     : fileSession && $("keepSession").checked ? `Session folder ${fileSession.id} – ${daysLeft(fileSession.expires_at)}.`
     : "The next request starts a new session with an empty folder.";
   $("fileModeInfo").classList.toggle("err", !!notAllowed);
@@ -1900,9 +1901,10 @@ async function send(promptOverride, continueFrom, original, attachments) {
   const prompt = (promptOverride ?? $("prompt").value).trim();
   if (!prompt) return setStatus("Enter a prompt first.", true);
   attachments = attachments || [];
-  // file mode "session": the conversation's session (kept session) or, for Retry/Proceed without one, the session
-  // of the answer being repeated; a new one is created by the proxy – or here, when files must be uploaded first
-  const useSession = $("tools").checked && $("fileMode").value === "session";
+  // the conversation's session (kept session) or, for Retry/Proceed without one, the session of the answer being
+  // repeated; a new one is created by the proxy – or here, when files must be uploaded first. In file mode
+  // "directory" the session only keeps the conversation (the files are in the MCP key's workspace)
+  const useSession = $("tools").checked;
   let runSession = !useSession ? null : $("keepSession").checked ? fileSession
     : promptOverride !== undefined && lastSingle && lastSingle.sessionId ? { id: lastSingle.sessionId } : null;
   if (promptOverride === undefined && pendingFiles.length) {

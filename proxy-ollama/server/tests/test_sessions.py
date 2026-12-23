@@ -3,6 +3,7 @@ admin endpoints."""
 
 import json
 import os
+import shutil
 import stat
 import time
 
@@ -12,7 +13,7 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from app import sessions, tools_exec
+from app import folders, sessions, tools_exec
 from app.admin_api import build_admin_app
 from app.db import Database
 from app.keys import RightsError, normalize_rights
@@ -27,47 +28,47 @@ EXCL = [".env", ".git", ".claude"]
 # ---------------------------------------------------------------------------- resolver
 
 
-def test_sessions_hidden_at_workspace_root(workspace):
-    (workspace / "sessions" / "x").mkdir(parents=True)
-    (workspace / "sub" / "sessions").mkdir()
-    r = Resolver(workspace, "", EXCL)
-    for rel in ("sessions", "Sessions/x", "./sessions/x"):
-        with pytest.raises(NotFound):
-            r.resolve(rel)
-    assert not r.visible("sessions", r.root) and not r.visible("SESSIONS")
-    # a folder with that name further down is an ordinary folder
-    assert r.resolve("sub/sessions").is_dir()
-    assert r.visible("sessions", workspace / "sub")
-    sub = Resolver(workspace, "sub", EXCL)
-    assert sub.visible("sessions") and sub.resolve("sessions").is_dir()
-
-
-def test_subdir_in_sessions_needs_session_flag(workspace):
-    (workspace / "sessions" / "a" / "files").mkdir(parents=True)
-    with pytest.raises(Denied):
-        Resolver(workspace, "sessions/a/files", EXCL)
-    with pytest.raises(Denied):
-        Resolver(workspace, "sub", EXCL, session=True)
-    assert Resolver(workspace, "sessions/a/files", EXCL, session=True).root.name == "files"
-    with pytest.raises(RightsError):
-        normalize_rights({"subdir": "sessions/a"})
-
-
-def test_symlink_into_sessions_is_refused(workspace):
-    (workspace / "sessions" / "a").mkdir(parents=True)
-    os.symlink(workspace / "sessions" / "a", workspace / "link")
-    with pytest.raises(Denied):
-        Resolver(workspace, "", EXCL).resolve("link")
+def test_session_resolver_and_hiding(settings, workspace, project):
+    db = Database(settings.db_path)
+    kc = make_kc(settings, file_mode="session")
+    row = db.get_session(sessions.create(db, settings, kc)["id"])
+    d = settings.workspace / "mcpk_test" / ".sessions" / row["id"]
+    assert d.is_dir() and (d / "files").is_dir()
+    res = sessions.resolver(settings, kc, row)
+    assert res.root == d / "files"
     with pytest.raises(NotFound):
-        Resolver(workspace, "", EXCL, follow_symlinks=True).resolve("link")
+        res.resolve(".env")
+    with pytest.raises(Denied):
+        res.resolve("../transcript.jsonl")
+    # a default folder's workspace is a sibling of .sessions: unreachable
+    ws = folders.workspace_resolver(make_kc(settings))
+    assert ws.root == workspace
+    # a custom folder: .sessions (like every dot entry) is hidden
+    (project / ".sessions" / "x").mkdir(parents=True)
+    custom = folders.workspace_resolver(make_kc(settings, folder="proj"))
+    for rel in (".sessions", ".sessions/x", "./.SESSIONS/x", ".skills", ".tools"):
+        with pytest.raises(NotFound):
+            custom.resolve(rel)
+    assert not custom.visible(".sessions") and custom.visible("sub")
+    os.symlink(project / ".sessions" / "x", project / "link")
+    with pytest.raises(Denied):
+        custom.resolve("link")
+    follow = Resolver(settings.workspace, "proj", folders.workspace_excludes(make_kc(settings, folder="proj")),
+                      follow_symlinks=True)
+    with pytest.raises(NotFound):
+        follow.resolve("link")
+    with pytest.raises(RightsError):
+        normalize_rights({"folder": "proj/.sessions"})
 
 
-def test_file_modes_right():
-    assert normalize_rights({})["file_modes"] == ["directory"]
-    assert normalize_rights({"file_modes": ["session", "directory"]})["file_modes"] == ["directory", "session"]
-    for bad in ([], ["folder"], "nope"):
+def test_file_mode_right():
+    assert normalize_rights({})["file_mode"] == "workspace"
+    assert normalize_rights({"file_mode": "session"})["file_mode"] == "session"
+    for bad in ("directory", ["session"], "both", None):
         with pytest.raises(RightsError):
-            normalize_rights({"file_modes": bad})
+            normalize_rights({"file_mode": bad})
+    with pytest.raises(RightsError):
+        normalize_rights({"file_modes": ["session"]})      # the old list form is gone
 
 
 def test_session_ttl_right(settings):
@@ -78,28 +79,28 @@ def test_session_ttl_right(settings):
         with pytest.raises(RightsError):
             normalize_rights({"session_ttl_days": bad})
     db = Database(settings.db_path)
-    own = make_kc(settings, file_modes=["session"], session_ttl_days=21)
+    own = make_kc(settings, file_mode="session", session_ttl_days=21)
     row = sessions.create(db, settings, own)
     assert abs(row["expires_at"] - row["created_at"] - 21 * 86400) < 5
     row = sessions.create(db, settings, own, ttl_days=2)          # the request wins
     assert abs(row["expires_at"] - row["created_at"] - 2 * 86400) < 5
-    default = make_kc(settings, file_modes=["session"])
+    default = make_kc(settings, file_mode="session")
     row = sessions.create(db, settings, default)
     assert abs(row["expires_at"] - row["created_at"] - settings.session_ttl_days * 86400) < 5
 
 
 def test_runner_grant_in_session_mode(settings):
-    kc = make_kc(settings, mode="read_write", run_code=True, run_workspace=True,
-                 file_modes=["directory", "session"])
+    kc = make_kc(settings, mode="read_write", run_code=True, run_workspace=True)
     grant = tools_exec.workspace_grant(kc)
-    assert grant["subdir"] == "" and grant["hide"] == ["sessions"]
-    kc.session_id = "20261218-120000-abcdefghij"
-    grant = tools_exec.workspace_grant(kc)
-    assert grant["subdir"] == "sessions/20261218-120000-abcdefghij/files" and "hide" not in grant
-    only = make_kc(settings, run_code=True, run_workspace=True, file_modes=["session"])
-    assert tools_exec.workspace_grant(only) is None
-    sub = make_kc(settings, subdir="sub", run_code=True, run_workspace=True)
-    assert "hide" not in tools_exec.workspace_grant(sub)
+    assert grant["subdir"] == "mcpk_test/workspace" and ".*" not in grant["excludes"]
+    only = make_kc(settings, mode="read_write", run_code=True, run_workspace=True, file_mode="session")
+    assert tools_exec.workspace_grant(only) is None                  # no session: nothing to mount
+    only.session_id, only.session_folder = "20261218-120000-abcdefghij", "mcpk_test"
+    grant = tools_exec.workspace_grant(only)
+    assert grant["subdir"] == "mcpk_test/.sessions/20261218-120000-abcdefghij/files" and grant["writable"]
+    custom = make_kc(settings, folder="proj/sub", run_code=True, run_workspace=True)
+    grant = tools_exec.workspace_grant(custom)
+    assert grant["subdir"] == "proj/sub" and ".*" in grant["excludes"] and not grant["writable"]
 
 
 # ---------------------------------------------------------------------------- module
@@ -107,32 +108,38 @@ def test_runner_grant_in_session_mode(settings):
 
 def test_create_append_purge(settings):
     db = Database(settings.db_path)
-    kc = make_kc(settings, file_modes=["session"])
+    kc = make_kc(settings, file_mode="session")
     row = sessions.create(db, settings, kc, ttl_days=3, title="  Hello\n world ")
     assert sessions.valid_id(row["id"]) and row["title"] == "Hello world"
     assert 3 * 86400 - 5 < row["expires_at"] - row["created_at"] <= 3 * 86400
-    d = settings.workspace / "sessions" / row["id"]
-    assert stat.S_IMODE((settings.workspace / "sessions").stat().st_mode) == 0o700
+    base = settings.workspace / "mcpk_test" / ".sessions"
+    d = base / row["id"]
+    assert db.get_session(row["id"])["folder"] == "mcpk_test"
+    assert stat.S_IMODE(base.stat().st_mode) == 0o700
     assert stat.S_IMODE(d.stat().st_mode) == 0o700 and (d / "files").is_dir()
-    sessions.append_turn(db, settings, row["id"], sessions.clean_turn({"prompt": "hi", "answer": "ho"}))
-    assert sessions.read_transcript(settings, row["id"])[0]["answer"] == "ho"
+    srow = db.get_session(row["id"])
+    sessions.append_turn(db, settings, srow, sessions.clean_turn({"prompt": "hi", "answer": "ho"}))
+    assert sessions.read_transcript(settings, srow)[0]["answer"] == "ho"
     assert db.get_session(row["id"])["turns"] == 1
     settings.session_transcript_max_bytes = 50
     with pytest.raises(sessions.TooLarge):
-        sessions.append_turn(db, settings, row["id"], {"prompt": "x" * 100})
+        sessions.append_turn(db, settings, srow, {"prompt": "x" * 100})
     with pytest.raises(Exception):
         sessions.create(db, settings, kc, ttl_days=31)
-    with pytest.raises(Exception):
-        sessions.create(db, settings, make_kc(settings), ttl_days=1)     # directory-only key
+    ws_row = sessions.create(db, settings, make_kc(settings), ttl_days=1)     # workspace mode: transcript only
+    assert (base / ws_row["id"]).is_dir() and not (base / ws_row["id"] / "files").exists()
+    assert sessions.file_tree(settings, [], db.get_session(ws_row["id"])) == {"files": [], "truncated": False}
+    db.delete_session(ws_row["id"])
+    shutil.rmtree(base / ws_row["id"])
 
     # expired sessions and old orphans are removed, a fresh orphan is kept
     db.update_session(row["id"], expires_at=time.time() - 1)
-    old = settings.workspace / "sessions" / "20200101-000000-aaaaaaaaaa"
+    old = base / "20200101-000000-aaaaaaaaaa"
     old.mkdir()
     os.utime(old, (time.time() - 7200, time.time() - 7200))
-    fresh = settings.workspace / "sessions" / "20200101-000000-bbbbbbbbbb"
+    fresh = base / "20200101-000000-bbbbbbbbbb"
     fresh.mkdir()
-    other = settings.workspace / "sessions" / "keep-me"
+    other = base / "keep-me"
     other.mkdir()
     assert sessions.purge_expired(db, settings) == 2
     assert not d.exists() and not old.exists() and fresh.exists() and other.exists()
@@ -161,6 +168,10 @@ def create_key(base, **rights):
     return data["key"]["id"], data["secret"]
 
 
+def key_folder(base, key_id):
+    return admin(base, "GET", f"/api/keys/{key_id}")[1]["key"]["folder"]
+
+
 def api(base, key, method, path, **kw):
     r = httpx.request(method, base + path, headers={"X-API-Key": key}, **kw)
     return r.status_code, r.json()
@@ -179,19 +190,22 @@ def run(url, key, fn, session_id=None):
     return anyio.run(go)
 
 
-def test_session_mode_end_to_end(servers, workspace):
+def test_session_mode_end_to_end(servers, data_root):
     mcp_url, admin_url = servers
-    key_id, secret = create_key(admin_url, mode="read_write", file_modes=["directory", "session"])
-    _, other = create_key(admin_url, mode="read_write", file_modes=["session"])
+    key_id, secret = create_key(admin_url, mode="read_write", file_mode="session")
+    folder = data_root / key_folder(admin_url, key_id)
+    _, other = create_key(admin_url, mode="read_write", file_mode="session")
     _, dir_only = create_key(admin_url, mode="read_write")
-    _, long_ttl = create_key(admin_url, file_modes=["session"], session_ttl_days=30)
+    _, long_ttl = create_key(admin_url, file_mode="session", session_ttl_days=30)
     assert api(mcp_url, long_ttl, "GET", "/sessions/info")[1]["ttl_days"] == 30
     assert api(mcp_url, long_ttl, "POST", "/sessions")[1]["expires_at"] > time.time() + 29.9 * 86400
 
     info = api(mcp_url, dir_only, "GET", "/sessions/info")[1]
     assert info["file_modes"] == ["directory"]
     assert info["server"] == "mcp-workspace" and info["mcp_servers"] == [] and isinstance(info["key_name"], str)
-    assert api(mcp_url, secret, "GET", "/sessions/info")[1]["file_modes"] == ["directory", "session"]
+    assert info["file_mode"] == "workspace"
+    info = api(mcp_url, secret, "GET", "/sessions/info")[1]
+    assert info["file_modes"] == ["session"] and info["file_mode"] == "session"
     status, s = api(mcp_url, secret, "POST", "/sessions", json={"ttl_days": 2, "title": "Report"})
     assert status == 201
     sid = s["id"]
@@ -203,28 +217,18 @@ def test_session_mode_end_to_end(servers, workspace):
 
     w, listing = run(mcp_url, secret, write, sid)
     assert not w.isError
-    assert (workspace / "sessions" / sid / "files" / "a.txt").read_text() == "in session"
+    assert (folder / ".sessions" / sid / "files" / "a.txt").read_text() == "in session"
     assert [e["path"] for e in json.loads(listing.content[0].text)["entries"]] == ["a.txt"]
+    assert not (folder / "workspace").exists()
 
-    # directory mode of the same key: the session directories do not exist
-    async def root(sess):
-        listing = await sess.call_tool("list_dir", {"path": "."})
-        read = await sess.call_tool("read_file", {"path": f"sessions/{sid}/files/a.txt"})
-        return listing, read
-
-    listing, read = run(mcp_url, secret, root)
-    assert "sessions" not in [e["path"] for e in json.loads(listing.content[0].text)["entries"]]
-    assert read.isError and "not found" in read.content[0].text
-
-    # another key: the session does not exist for it; a directory-only key may not use sessions
+    # another key: the session does not exist for it
     headers = {"X-MCP-Session": sid, "Accept": "application/json, text/event-stream"}
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     r = httpx.post(mcp_url + "/mcp", json=body, headers={**headers, "X-API-Key": other})
     assert r.status_code == 404 and r.json()["code"] == "session_not_found"
     r = httpx.post(mcp_url + "/mcp", json=body, headers={**headers, "X-API-Key": dir_only})
-    assert r.status_code == 403
+    assert r.status_code == 404
     assert api(mcp_url, other, "GET", f"/sessions/{sid}")[0] == 404
-    assert api(mcp_url, dir_only, "POST", "/sessions")[0] == 403
 
     # a session-only key without a session: file tools are refused
     async def no_session(sess):
@@ -271,18 +275,38 @@ def test_session_mode_end_to_end(servers, workspace):
     assert admin(admin_url, "PATCH", f"/api/sessions/{sid}", json={"ttl_days": 1, "title": "New"})[1]["title"] == "New"
     assert admin(admin_url, "PATCH", f"/api/sessions/{sid}", json={"ttl_days": 31})[0] == 400
     assert admin(admin_url, "DELETE", f"/api/sessions/{sid}")[0] == 200
-    assert not (workspace / "sessions" / sid).exists()
+    assert not (folder / ".sessions" / sid).exists()
     assert api(mcp_url, secret, "GET", f"/sessions/{sid}")[0] == 404
 
 
-def test_admin_folders_hide_sessions(servers, workspace):
+def test_admin_folders_hide_server_folders(servers, data_root):
     _, admin_url = servers
-    (workspace / "sessions").mkdir(exist_ok=True)
     status, dirs = admin(admin_url, "GET", "/api/dirs")
-    assert status == 200 and "sessions" not in dirs["dirs"]
-    assert admin(admin_url, "GET", "/api/dirs?path=sessions")[0] == 404
-    assert admin(admin_url, "POST", "/api/dirs", json={"path": "sessions/x"})[0] == 400
-    assert admin(admin_url, "DELETE", "/api/dirs?path=sessions")[0] == 404
-    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"subdir": "sessions"}})[0] == 400
-    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"file_modes": []}})[0] == 400
+    assert status == 200 and dirs["dirs"] == []           # .shared, .trash and mcpk_test are not offered
+    for path in (".shared", ".trash", "mcpk_test"):
+        assert admin(admin_url, "GET", f"/api/dirs?path={path}")[0] == 404
+        assert admin(admin_url, "POST", "/api/dirs", json={"path": f"{path}/x"})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"folder": ".shared"}})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"file_mode": "dir"}})[0] == 400
     assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"session_ttl_days": 31}})[0] == 400
+
+
+def test_workspace_key_sessions_record_only_the_conversation(servers, data_root):
+    mcp_url, admin_url = servers
+    key_id, secret = create_key(admin_url, mode="read_write")
+    folder = data_root / key_folder(admin_url, key_id)
+    status, s = api(mcp_url, secret, "POST", "/sessions", json={"title": "Chat"})
+    assert status == 201
+    sid = s["id"]
+    assert (folder / ".sessions" / sid).is_dir() and not (folder / ".sessions" / sid / "files").exists()
+
+    async def write(sess):
+        return await sess.call_tool("write_file", {"path": "w.txt", "content": "in workspace"})
+
+    assert not run(mcp_url, secret, write, sid).isError           # the header only names the conversation
+    assert (folder / "workspace" / "w.txt").read_text() == "in workspace"
+    assert not (folder / ".sessions" / sid / "files").exists()
+    assert api(mcp_url, secret, "POST", f"/sessions/{sid}/turns", json={"prompt": "q", "answer": "a"})[0] == 200
+    status, d = api(mcp_url, secret, "GET", f"/sessions/{sid}")
+    assert status == 200 and d["transcript"][0]["answer"] == "a" and d["files"] == []
+    assert [x["id"] for x in api(mcp_url, secret, "GET", "/sessions")[1]["sessions"]] == [sid]

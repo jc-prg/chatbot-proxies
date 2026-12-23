@@ -1,14 +1,16 @@
-"""Session directories: one private working directory per session (conversation) inside the workspace.
+"""Session directories: one private working directory per session (conversation) inside the key's folder.
 
-Layout: <workspace>/sessions/<id>/files/        root of the file tools in session mode (Resolver, session=True)
-        <workspace>/sessions/<id>/transcript.jsonl  the conversation (one JSON object per turn), outside the tool root
+Layout: <key folder>/.sessions/<id>/files/            root of the file tools in session mode (resolver())
+        <key folder>/.sessions/<id>/transcript.jsonl  the conversation (one JSON object per turn), outside the tool root
+A key in workspace mode has sessions too, but only for the conversation: no files/ directory, its file tools work
+in the key's workspace.
 
-sessions/ and every session directory are created with mode 0700, so other users of the host cannot read them;
-for the tools of every key in directory mode, the admin folder picker and live mounts of the code runner the name
-'sessions' at the workspace root does not exist (paths.RESERVED_TOP). A session belongs to exactly one key; other
-keys get "not found". Metadata (owner, title, expiry, counters) is stored in the 'sessions' table; expired
-sessions are deleted with their directory by purge_expired(). This module is the only place that touches the
-session directories outside the file tools.
+.sessions/ and every session directory are created with mode 0700, so other users of the host cannot read them;
+.sessions is a server folder (folders.py): no tool of the workspace mode, no admin folder picker and no live mount
+of the code runner sees it. A session belongs to exactly one key; other keys get "not found". Metadata (owner,
+folder, title, expiry, counters) is stored in the 'sessions' table; the folder is stored with the session, so it
+stays reachable when the key's folder changes. Expired sessions are deleted with their directory by
+purge_expired(). This module is the only place that touches the session directories outside the file tools.
 """
 
 from __future__ import annotations
@@ -22,12 +24,13 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from . import folders
 from .config import SESSION_TTL_MAX, SESSION_TTL_MIN, Settings
 from .db import Database
 from .keys import KeyContext
 from .paths import Invalid, NotFound, Resolver, ToolError
 
-SESSIONS_DIR = "sessions"
+SESSIONS_DIR = folders.SESSIONS_DIR
 FILES_DIR = "files"
 TRANSCRIPT = "transcript.jsonl"
 SESSION_ID_RE = re.compile(r"^\d{8}-\d{6}-[a-z2-7]{10}$")
@@ -49,29 +52,23 @@ def valid_id(session_id: Any) -> bool:
     return isinstance(session_id, str) and bool(SESSION_ID_RE.fullmatch(session_id))
 
 
-def subdir(session_id: str) -> str:
-    """The session's tool root relative to the workspace."""
-    return f"{SESSIONS_DIR}/{session_id}/{FILES_DIR}"
+def subdir(folder: str, session_id: str) -> str:
+    """The session's tool root relative to the data root."""
+    return f"{folder}/{SESSIONS_DIR}/{session_id}/{FILES_DIR}"
 
 
-def base_dir(settings: Settings) -> Path:
-    return Path(os.path.realpath(settings.workspace)) / SESSIONS_DIR
-
-
-def session_dir(settings: Settings, session_id: str) -> Path:
-    if not valid_id(session_id):
+def session_dir(settings: Settings, row: dict) -> Path:
+    """<key folder>/.sessions/<id> of a session row (no check that it exists)."""
+    if not valid_id(row.get("id")):
         raise Invalid("invalid session id")
-    return base_dir(settings) / session_id
+    if not row.get("folder"):
+        raise NotFound(f"session not found: {row['id']}")
+    return folders.data_root(settings).joinpath(*row["folder"].split("/"), SESSIONS_DIR, row["id"])
 
 
-def ensure_base(settings: Settings) -> Path:
-    """Create <workspace>/sessions (0700) or tighten its mode. Refuses a symlink or a file in its place."""
-    base = base_dir(settings)
-    if base.is_symlink() or (base.exists() and not base.is_dir()):
-        raise ToolError("the session directory 'sessions' in the workspace is not a plain directory")
-    base.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(base, 0o700)
-    return base
+def ensure_base(settings: Settings, folder: str) -> Path:
+    """Create <key folder>/.sessions (0700) or tighten its mode. Refuses a symlink or a file in its place."""
+    return folders.ensure_server_dir(settings, folder, SESSIONS_DIR)
 
 
 def check_ttl(value: Any) -> int:
@@ -92,10 +89,10 @@ def clean_title(value: Any) -> str:
 
 def create(db: Database, settings: Settings, kc: KeyContext, ttl_days: Optional[int] = None,
            title: Any = None) -> dict:
-    if not kc.session_allowed:
-        raise ToolError("session mode is not permitted for this access key")
     ttl = check_ttl(ttl_days) if ttl_days is not None else kc.session_ttl_days
-    base = ensure_base(settings)
+    if not kc.custom_folder:
+        folders.ensure_default(settings, kc.folder, with_workspace=False)
+    base = ensure_base(settings, kc.folder)
     now = time.time()
     for _ in range(5):
         sid = new_id(now)
@@ -107,9 +104,10 @@ def create(db: Database, settings: Settings, kc: KeyContext, ttl_days: Optional[
             continue
     else:
         raise ToolError("could not create a session directory")
-    (d / FILES_DIR).mkdir(mode=0o700)
+    if kc.session_allowed:
+        (d / FILES_DIR).mkdir(mode=0o700)
     row = {"id": sid, "key_id": kc.id, "key_name": kc.name, "title": clean_title(title), "created_at": now,
-           "expires_at": now + ttl * 86400}
+           "expires_at": now + ttl * 86400, "folder": kc.folder}
     db.insert_session(row)
     return public(db.get_session(sid))
 
@@ -134,24 +132,32 @@ def set_expiry(db: Database, session_id: str, ttl_days: Any) -> None:
     db.update_session(session_id, expires_at=time.time() + check_ttl(ttl_days) * 86400)
 
 
-def delete(db: Database, settings: Settings, session_id: str) -> bool:
-    found = db.delete_session(session_id)
-    d = session_dir(settings, session_id)
-    if d.is_dir() and not d.is_symlink():
+def delete(db: Database, settings: Settings, row: dict) -> bool:
+    found = db.delete_session(row["id"])
+    try:
+        d = session_dir(settings, row)
+    except ToolError:
+        return found
+    if d.is_dir() and not d.is_symlink() and not d.parent.is_symlink():
         shutil.rmtree(d, ignore_errors=True)
         found = True
     return found
 
 
 def purge_expired(db: Database, settings: Settings) -> int:
-    """Delete expired sessions and session directories without a database row. Returns the number removed."""
+    """Delete expired sessions and session directories without a database row (in every key folder known to the
+    database). Returns the number removed."""
     n = 0
-    for sid in db.expired_sessions(time.time()):
-        delete(db, settings, sid)
+    folder_set = db.all_folders()          # before the expired rows (and their folders) are gone
+    for row in db.expired_sessions(time.time()):
+        delete(db, settings, row)
         n += 1
-    base = base_dir(settings)
-    if base.is_dir() and not base.is_symlink():
-        known = db.session_ids()
+    known = db.session_ids()
+    root = folders.data_root(settings)
+    for folder in folder_set:
+        base = root.joinpath(*folder.split("/"), SESSIONS_DIR)
+        if not base.is_dir() or base.is_symlink():
+            continue
         for entry in base.iterdir():
             # orphans only after an hour: create() makes the directory just before the database row
             if valid_id(entry.name) and entry.name not in known and entry.is_dir() and not entry.is_symlink() \
@@ -163,14 +169,21 @@ def purge_expired(db: Database, settings: Settings) -> int:
 
 # ---------------------------------------------------------------------------- content
 
-def resolver(settings: Settings, kc_or_excludes, session_id: str) -> Resolver:
+def resolver(settings: Settings, kc_or_excludes, row: dict) -> Resolver:
+    """The session's files directory as tool root. The server-built components '.sessions', id and 'files' are not
+    checked against the excludes; the key folder (validated when it was set) and everything below the root are."""
     excludes = kc_or_excludes.excludes if isinstance(kc_or_excludes, KeyContext) else kc_or_excludes
-    return Resolver(settings.workspace, subdir(session_id), excludes, settings.follow_symlinks, session=True)
+    if not valid_id(row.get("id")) or not row.get("folder"):
+        raise NotFound("session not found")
+    n = len(row["folder"].split("/"))
+    return Resolver(settings.workspace, subdir(row["folder"], row["id"]), excludes, settings.follow_symlinks,
+                    _exempt=(n, n + 3))
 
 
-def append_turn(db: Database, settings: Settings, session_id: str, turn: dict) -> int:
+def append_turn(db: Database, settings: Settings, row: dict, turn: dict) -> int:
     """Append one turn to the transcript. Returns the bytes written."""
-    t = path_of_transcript(settings, session_id)
+    session_id = row["id"]
+    t = path_of_transcript(settings, row)
     line = json.dumps({"ts": time.time(), **turn}, ensure_ascii=False) + "\n"
     data = line.encode("utf-8")
     size = t.stat().st_size if t.exists() else 0
@@ -204,15 +217,15 @@ def clean_turn(body: dict) -> dict:
     return out
 
 
-def path_of_transcript(settings: Settings, session_id: str) -> Path:
-    d = session_dir(settings, session_id)
+def path_of_transcript(settings: Settings, row: dict) -> Path:
+    d = session_dir(settings, row)
     if not d.is_dir() or d.is_symlink():
-        raise NotFound(f"session not found: {session_id}")
+        raise NotFound(f"session not found: {row['id']}")
     return d / TRANSCRIPT
 
 
-def read_transcript(settings: Settings, session_id: str) -> list[dict]:
-    t = path_of_transcript(settings, session_id)
+def read_transcript(settings: Settings, row: dict) -> list[dict]:
+    t = path_of_transcript(settings, row)
     if not t.is_file() or t.is_symlink():
         return []
     out = []
@@ -261,7 +274,7 @@ def search(settings: Settings, rows: list[dict], query: str) -> list[dict]:
         if q in row["id"]:
             matches.append({"where": "id", "turn": None, "snippet": row["id"]})
         try:
-            turns = read_transcript(settings, row["id"])
+            turns = read_transcript(settings, row)
         except ToolError:
             turns = []
         for i, turn in enumerate(turns):
@@ -275,10 +288,10 @@ def search(settings: Settings, rows: list[dict], query: str) -> list[dict]:
     return out
 
 
-def file_tree(settings: Settings, excludes: list[str], session_id: str) -> dict:
+def file_tree(settings: Settings, excludes: list[str], row: dict) -> dict:
     """The visible files of the session: [{path, size, modified}] (directories are implied by the paths)."""
     try:
-        res = resolver(settings, excludes, session_id)
+        res = resolver(settings, excludes, row)
     except ToolError:
         return {"files": [], "truncated": False}
     files: list[dict] = []
@@ -302,10 +315,21 @@ def file_tree(settings: Settings, excludes: list[str], session_id: str) -> dict:
                 st = p.stat()
                 files.append({"path": res.rel(p), "size": st.st_size, "modified": st.st_mtime})
 
-    walk(res.root)
+    if res.root.is_dir():           # a session of a workspace key has no files directory
+        walk(res.root)
     return {"files": files, "truncated": truncated}
 
 
+def ensure_files(settings: Settings, row: dict) -> None:
+    """The files directory of a session used in session mode (missing if it was created in workspace mode)."""
+    d = session_dir(settings, row) / FILES_DIR
+    if d.parent.is_dir() and not d.is_dir():
+        d.mkdir(mode=0o700)
+
+
 def details(db: Database, settings: Settings, excludes: list[str], row: dict) -> dict:
-    return {**public(row), "transcript": read_transcript(settings, row["id"]),
-            **file_tree(settings, excludes, row["id"])}
+    try:
+        transcript = read_transcript(settings, row)
+    except ToolError:
+        transcript = []
+    return {**public(row), "transcript": transcript, **file_tree(settings, excludes, row)}

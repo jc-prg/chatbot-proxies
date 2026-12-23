@@ -25,26 +25,37 @@ the model use the MCP tools. Without `tools` it behaves like the original: one `
 | `rich_output` | no | `true` = the client can show SVG images and download workspace files: the system prompt gets `rich_output_prompt.md` (SVGs in ```` ```svg ```` blocks, files and images as `[name](workspace:path)` links; the user sees only the answer, so lists, trees and images belong in it) – the model is asked to link relevant images and files actively. Default `false` (n8n output unchanged) |
 | `attachments` | no | Only with tools: files uploaded before with `POST /upload`, `[{"path": "uploads/…", "name", "size"}]` (max 10, paths must be in `uploads/`). The proxy appends a line per file to the prompt so the model reads them with the file tools; `information.attachments` lists the paths. Images (`.png`, `.jpg`/`.jpeg`, `.webp`) are also sent to the model itself, see "Images" below |
 | `location` | no | Only used with tools: the user's position, e.g. from the browser's geolocation: `{"latitude", "longitude", "accuracy"?, "timestamp"?}` (degrees; accuracy in metres; timestamp in ms since the epoch). Not put into the prompt: the model gets it only by calling the proxy tool `get_location` (see "Location" below). Invalid values: 400 `invalid_location` |
-| `file_mode` | no | Where the file tools work: `"directory"` (the MCP key's root) or `"session"` (an own folder per session on the MCP server, see "Session folders" below). Default: `directory` if the key permits it, else `session` (asked from the MCP server with tools only; without tools nothing is asked) |
-| `session_id` | no | Continue a session (implies `file_mode` `session`; with `file_mode` `directory` → 400). Without it, `file_mode` `session` creates a new session |
+| `file_mode` | no | Where the file tools work: `"directory"` (alias `"workspace"`: the MCP key's workspace) or `"session"` (an own folder per session on the MCP server, see "Sessions" below). An MCP key works in exactly one of them; the default is the key's mode (asked from the MCP server with tools, a `file_mode` or a `session_id`; otherwise nothing is asked), the other one is refused (403 `file_mode_not_allowed`) |
+| `context` | no | `false` = leave out the MCP key's context files (default `true`, see "Context" below) |
+| `session_id` | no | Continue a session (in either file mode: in workspace mode the session only keeps the conversation). Without it a request with tools (or a `file_mode`) creates a new session |
 | `session_ttl_days` | no | Lifetime of a new session, 1–30 days (default: the MCP key's `session_ttl_days`, else `MCP_SESSION_TTL_DAYS` of the MCP server, 7) |
 | `session_title` | no | Title of a new session in the archive (default: the first 80 characters of the prompt) |
 | `history` | no | Earlier turns of a conversation: `[{"role": "user"\|"assistant", "content": "..."}]`, oldest first (max 100 messages, 200 000 characters) |
+
+Context: on every request with an MCP key (with or without tools) the proxy asks the MCP server for the key's context
+files (`GET /context`: `.shared/CLAUDE.md`, then `CLAUDE.md` and `WORKSPACE.md` of the key folder, see
+[dir-structure.md](dir-structure.md)) and puts them into the system prompt after the guard prompt and the date, each
+as `<context_file name="…">` block (closing tags inside are defused); `information.context` lists the file names and
+whether they were cut (`MCP_CONTEXT_MAX_BYTES`). Best effort: an older MCP server without `/context` or an error
+leaves the context out without failing the run. With tools, the key's temporary tools (`list_temp_tools`, if the key
+has them) are listed by name and description after the skill index.
 
 Response (always JSON), as in the n8n Claude proxy: a JSON object from the model (repaired if needed), `{"data": [...]}` for
 arrays, otherwise `{"answer": "..."}`; errors `{"error", "code"}`. `information` (or `_information`) contains
 timings and tokens **summed over all Ollama calls**, plus `ollama_calls` and, with tools,
 `tool_rounds` and `tool_calls: [{name, args, ok, duration_ms, error?}]`.
 
-Session folders (`file_mode: "session"`): the proxy creates the session through the MCP server's session API
-(`POST /sessions` on the MCP port, `MCP_URL` without `/mcp`, same MCP key) or checks the given `session_id`, opens
-the MCP connection with the header `X-MCP-Session`, so every file tool works in the session's folder, and adds a
-line to the tool rules telling the model so. After the run – also after a failed or cancelled one – it appends the
+Sessions: every request with tools (or a `file_mode` or `session_id`) belongs to a session, in both file modes. The
+proxy creates the session through the MCP server's session API (`POST /sessions` on the MCP port, `MCP_URL` without
+`/mcp`, same MCP key) or checks the given `session_id`, and opens the MCP connection with the header
+`X-MCP-Session`. In session mode every file tool then works in the session's folder, and a line in the tool rules
+tells the model so; in workspace mode the file tools stay in the key's workspace and the session only keeps the
+conversation (no `files/` folder). An n8n workflow that sends no `session_id` gets a new session per request. After the run – also after a failed or cancelled one – it appends the
 turn to the session's transcript (prompt as typed, answer without `information`, model, duration, attachments,
 names and `path` arguments of the tool calls, unfinished-request note, or the error). `information.session` is
-`{id, created, expires_at}` (plus `transcript_error` if the turn could not be stored, e.g. over
+`{id, created, expires_at, file_mode}` (plus `transcript_error` if the turn could not be stored, e.g. over
 `MCP_SESSION_TRANSCRIPT_MAX_BYTES`); the stream's `start` event carries `session` as well. The proxy stays stateless:
-`history` is still sent by the client. The model only sees the session folder; earlier sessions are not visible.
+`history` is still sent by the client. In session mode the model only sees the session folder; earlier sessions are not visible.
 
 Unfinished requests: with `mark_unfinished` (default on) the system prompt contains `unfinished_prompt.md`: if the
 model could not complete everything, it ends its answer with a line `REQUEST_NOT_FINISHED: <what is still open>`.
@@ -101,7 +112,7 @@ in the MCP access log:
 |---|---|
 | `GET /mcp/tools` | `{"tools": [...], "file_modes", "session_ttl_days", "session_ttl_range", "key_name", "server", "mcp_servers"}` – the tools and file modes of the MCP key (the client offers uploads only with `write_file`); `key_name` / `server` / `mcp_servers` from the MCP server's `GET /sessions/info` (missing with an older MCP server; the chat bot's settings show them) |
 | `GET /file?path=<workspace path>` | The file as download (`Content-Disposition: attachment`, type from the extension, `nosniff`), read with `read_file` (base64) in chunks up to `OLLAMA_PROXY_FILE_MAX_BYTES`. Errors: `invalid_path` (400), `file_denied` (403), `file_not_found` (404), `file_too_large` (413), `file_error` (400) |
-| `GET\|POST /sessions` (`GET ?q=text` searches titles and conversations), `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-directory-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
+| `GET\|POST /sessions` (`GET ?q=text` searches titles and conversations), `GET\|PATCH\|DELETE /sessions/{id}` | The MCP key's sessions, forwarded to the MCP server's session API (see [mcp-tools.md](mcp-tools.md#file-modes-workspace-and-session)): list, create (`{ttl_days?, title?}`, e.g. to upload attachments into a new session before the run), details with transcript and files, change expiry/title, delete |
 | `POST /upload?name=<file name>` | Raw body (≤ `OLLAMA_PROXY_UPLOAD_MAX_BYTES`) → `write_file` to `uploads/<YYYYMMDD-HHMMSS>-<name>` (name reduced to `A-Za-z0-9._-`, never overwrites) → `{"path", "name", "size"}`. Errors: `upload_not_permitted` (403, no `write_file` for the key), `empty_file` (400), `file_too_large` (413) |
 
 `POST /system-prompt` (proxy key or test session, like `/run`): the same body as `/run`, `prompt` optional →
@@ -167,8 +178,8 @@ Markdown export lists them. Attached files that are not sent yet are not kept ac
 File mode and session archive: in "Tools & limits" the client offers "Files" – "Directory" or "Session" (only the
 modes the MCP key permits, from `GET /mcp/tools`) – and "Session kept for" ("key default" = no `session_ttl_days` is sent, so the MCP key's lifetime applies; or 1–30
 days); a
-hint below names the current session folder and its expiry. In session mode the client sends `file_mode`, the
-current `session_id` (kept in `sessionStorage` with the conversation) or, for a new session, `session_ttl_days`,
+hint below names the current session (folder) and its expiry. With tools the client sends `file_mode`, the
+current `session_id` (in "Directory" mode the session only keeps the conversation) (kept in `sessionStorage` with the conversation) or, for a new session, `session_ttl_days`,
 and stores the id from `information.session` (while a run streams, already from the `start` event); file links,
 previews and downloads use the session of the answer they belong to (each turn keeps its id), uploads the current one (`session_id` on
 `/file` and `/upload`; when files are attached to the first question, the session is created with

@@ -3,7 +3,7 @@
 `http://127.0.0.1:8766` (published on localhost only by default). Plain HTML/CSS/JS in `server/static/`, no build
 step; it talks to the admin API described in [access-keys-and-rights.md](access-keys-and-rights.md).
 
-- **Sign in** with `MCP_ADMIN_TOKEN` (kept in `sessionStorage` for the tab).
+- **Sign in** with `MCP_ADMIN_TOKEN` (kept in `sessionStorage` for the tab). The dialog shows the version and whether the server answers (public `GET /health`, no token needed).
 - **Navigation**: the header shows the current section next to the title; the sections (Overview, Access keys, MCP
   servers, Sessions, Logs, Server config) and "Log out" are in the burger menu at the right (closed by a choice,
   Esc or a click elsewhere). Leaving the key editor with unsaved changes asks first.
@@ -21,7 +21,7 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   requests) and whether a slot is free. The image Ollama also shows whether it starts at login (`proxy-ollama/scripts/ollama-imagegen.sh autostart`
   leaves its state in `proxy-ollama/data/imagegen-autostart`; "unknown" until it was run once). The MCP server asks the proxy (`GET <MCP_OLLAMA_PROXY_URL>/status` with `OLLAMA_PROXY_API_KEY`), so the
   Ollama data are also available when the proxy runs on another host – set `MCP_OLLAMA_PROXY_URL` there.
-- **Access keys**: list with mode, subdir (with "+ sessions" / "sessions only" for the file modes, plus the key's session lifetime if set), tools (+ skills, + models for the proxy, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
+- **Access keys**: list with mode, folder (the default `mcpk_…` folder or the custom one, marked "(custom)"; "session mode" plus the key's session lifetime if set), tools (+ skills, + models for the proxy, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
   Edit, Logs, Enable/Disable, *Test client*.
 - **Test client**: opens the proxy's test client (`proxy/static/client.html`) in a new tab with the rights of that key –
   no proxy key or MCP key has to be entered, and the key's secret is never revealed. The admin API issues a test
@@ -32,8 +32,8 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   the admin frontend's host name with port `OLLAMA_PROXY_PUBLISHED_PORT`. The button is disabled (reason as tooltip) for
   disabled or expired keys and when `MCP_TEST_SESSION_SECRET` is not set.
 - **Key editor layout**: on the left a sticky overview that lists the sections with a live one-line summary of
-  their effective values (e.g. "read & write · /projects/alpha", "on · internet"; risky combinations such as
-  read & write on the whole workspace or network grants in orange, changed sections marked with a dot); a click
+  their effective values (e.g. "read & write · /projects/alpha · workspace mode", "on · internet"; risky combinations
+  such as network grants or a missing folder in orange, changed sections marked with a dot); a click
   scrolls to the section and opens it. On the right collapsible sections (General, Workspace access, Tools, Running
   code, Skills, Other MCP servers, Models, Restrictions, Limits) whose header shows the same summary. Section view (kept in
   `localStorage`): "Show one" (default) opens only the selected section (header or overview entry) and closes the
@@ -41,21 +41,23 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   and closes on its own and its state is remembered (Restrictions and Limits start collapsed). Tools
   have a quick selection (all / read-only tools / none) and a warning when write tools are selected for a
   read-only key; Limits show the server limits. Long explanations are in collapsible "About …" boxes. The actions
-  (Save, Cancel, "unsaved changes", Rotate, Delete) are below the overview. On wide screens the header, the title
+  (Save, Cancel, "unsaved changes", Rotate, Delete) are below the overview. Delete asks a second time whether the
+  key's data go to `.trash/` (the whole default folder; for a custom folder only its `.sessions`, `.skills`, `.tools`). On wide screens the header, the title
   row with the section view buttons and the left column stay in place and only the sections scroll (narrow screens
   scroll the whole page); leaving the editor with
   unsaved changes (Cancel, a tab, closing the page) asks first.
-- **New key / Edit**: name, description, expiry, mode, file modes (checkboxes "Directory" and "Session"; at least
-  one, saving without asks for it; the overview shows e.g. "· sessions (14 d)" or "sessions only (default)"),
-  "Sessions are deleted after" (server default or 1–30 days for the key's new sessions; only active with
-  "Session"), subdir (with a directory browser that hides excluded names; it can create a folder in the shown directory on
-  the first level of the workspace and one level below, and delete empty folders – "Delete" appears on hover and
-  asks first; key subdirectories cannot be deleted); if the entered subdirectory does not exist (or is excluded), a hint below
+- **New key / Edit**: name, description, expiry, mode, file mode (radio buttons "Workspace" and "Session"; the
+  overview shows e.g. "· workspace mode" or "· session mode (14 d)"), "Sessions are deleted after" (server default or
+  1–30 days for the key's new sessions; only active with "Session"), custom folder (empty = the key's own folder
+  `mcpk_…/`; with a folder browser over the data root that hides dot folders, excluded names and the default key
+  folders; it can create a folder in the shown directory on the first level of the data root and one level below,
+  and delete empty folders – "Delete" appears on hover and asks first; key folders cannot be deleted); if the
+  entered folder does not exist (or is excluded or reserved), a hint below
   the field says so (saving would be refused), with "Create it now" when it is on level 1 or 2, and the overview
   marks it "(missing!)",
   tool checkboxes grouped by category (or "all tools"), "Allow running code" with its script grants (live workspace,
   local network, internet; only active when running code is allowed), skills (off / all / selected: the
-  skills found for the saved key's subdir and the workspace root are listed with checkboxes, names of skills that do
+  skills found in the saved key's folder and in `.shared/.skills` are listed with checkboxes, names of skills that do
   not exist yet can be typed; a yellow box warns about skill names that exist more than once and about invalid
   skills; “Allow creating skills” sets `create_skills`), other MCP servers (one checkbox per defined server), models for the proxy (“All models (incl. new ones)”
   or a checkbox per installed model – the list comes from the proxy's Ollama – plus a field for names that are not

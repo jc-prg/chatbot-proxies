@@ -53,14 +53,46 @@ def test_admin_requires_token(servers):
     assert httpx.get(admin_url + "/health").status_code == 200
 
 
-def test_admin_validation(servers):
+def test_admin_validation(servers, project):
     _, admin_url = servers
-    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"subdir": "../etc"}})[0] == 400
-    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"subdir": "missing"}})[0] == 400
+    for bad in ("../etc", "missing", ".hidden", "proj/.git", "mcpk_test", "mcpk_new"):
+        assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"folder": bad}})[0] == 400, bad
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"subdir": "proj"}})[0] == 400
     assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"tools": ["rm_rf"]}})[0] == 400
     assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"mode": "god"}})[0] == 400
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "rights": {"file_mode": "both"}})[0] == 400
     status, dirs = admin(admin_url, "GET", "/api/dirs")
-    assert status == 200 and "sub" in dirs["dirs"] and ".git" not in dirs["dirs"]
+    # the picker shows neither dot folders nor default key folders
+    assert status == 200 and dirs["dirs"] == ["proj"]
+    assert admin(admin_url, "GET", "/api/dirs?path=mcpk_test")[0] == 404
+    assert admin(admin_url, "GET", "/api/dirs?path=proj")[1]["dirs"] == ["empty", "sub"]
+    # two keys can never share or nest folders
+    create_key(admin_url, folder="proj/sub")
+    for clash in ("proj", "proj/sub", "PROJ/sub"):
+        assert admin(admin_url, "POST", "/api/keys", json={"name": "y", "rights": {"folder": clash}})[0] \
+            in (400, 409), clash
+
+
+def test_default_folder_is_created(servers, data_root):
+    mcp_url, admin_url = servers
+    status, data = admin(admin_url, "POST", "/api/keys", json={"name": "d", "rights": {"mode": "read_write"}})
+    key = data["key"]
+    assert key["folder"] == key["prefix"] and (data_root / key["folder"] / "workspace").is_dir()
+    _, rotated = admin(admin_url, "POST", f"/api/keys/{key['id']}/rotate")
+    assert rotated["key"]["folder"] == key["folder"] and rotated["key"]["prefix"] != key["prefix"]
+
+    async def body(s):
+        w = await s.call_tool("write_file", {"path": "a.txt", "content": "x"})
+        return w, await s.call_tool("list_dir", {"path": "."})
+    w, listing = run(mcp_url, rotated["secret"], body)
+    assert not w.isError and (data_root / key["folder"] / "workspace" / "a.txt").read_text() == "x"
+    # a session key gets no workspace/
+    _, sk = admin(admin_url, "POST", "/api/keys", json={"name": "s", "rights": {"file_mode": "session"}})
+    assert (data_root / sk["key"]["folder"]).is_dir() and not (data_root / sk["key"]["folder"] / "workspace").exists()
+    # delete with its data: the default folder goes to .trash
+    status, out = admin(admin_url, "DELETE", f"/api/keys/{key['id']}?delete_data=1")
+    assert status == 200 and out["trash"].startswith(".trash/" + key["folder"] + "-")
+    assert not (data_root / key["folder"]).exists() and (data_root / out["trash"] / "workspace" / "a.txt").exists()
 
 
 def test_model_right(servers):
@@ -93,9 +125,9 @@ def test_unauthenticated_is_rejected_and_logged(servers):
     assert logs["logs"][0]["event"] == "auth" and logs["logs"][0]["status"] == "denied"
 
 
-def test_read_only_key(servers, workspace):
+def test_read_only_key(servers, project):
     mcp_url, admin_url = servers
-    key_id, secret = create_key(admin_url, mode="read_only")
+    key_id, secret = create_key(admin_url, mode="read_only", folder="proj")
 
     async def body(s):
         tools = [t.name for t in (await s.list_tools()).tools]
@@ -114,7 +146,7 @@ def test_read_only_key(servers, workspace):
     assert write.isError and "not permitted" in write.content[0].text
     assert env.isError and "not found" in env.content[0].text
     assert trav.isError
-    assert not (workspace / "x.txt").exists()
+    assert not (project / "x.txt").exists()
 
     _, logs = admin(admin_url, "GET", f"/api/logs?key_id={key_id}&event=tool")
     by_tool = {(l["tool"], l["status"]) for l in logs["logs"]}
@@ -125,9 +157,9 @@ def test_read_only_key(servers, workspace):
     assert keys["keys"][0]["last_used_at"] is not None
 
 
-def test_write_key_confined_to_subdir(servers, workspace):
+def test_write_key_confined_to_its_folder(servers, project):
     mcp_url, admin_url = servers
-    _, secret = create_key(admin_url, mode="read_write", subdir="sub", tools=["list_dir", "write_file"])
+    _, secret = create_key(admin_url, mode="read_write", folder="proj/sub", tools=["list_dir", "write_file"])
 
     async def body(s):
         tools = [t.name for t in (await s.list_tools()).tools]
@@ -138,8 +170,8 @@ def test_write_key_confined_to_subdir(servers, workspace):
 
     tools, w, d, bad = run(mcp_url, secret, body)
     assert tools == ["list_dir", "write_file"]
-    assert not w.isError and (workspace / "sub" / "made.txt").read_text() == "hi"
-    assert d.isError and (workspace / "sub" / "inner.txt").exists()
+    assert not w.isError and (project / "sub" / "made.txt").read_text() == "hi"
+    assert d.isError and (project / "sub" / "inner.txt").exists()
     assert bad.isError and "invalid arguments" in bad.content[0].text
 
 
@@ -214,7 +246,8 @@ def test_test_session_disabled_without_secret(servers):
     assert status == 409 and "TEST_SESSION_SECRET" in data["error"]
 
 
-def test_admin_folders(servers, workspace):
+def test_admin_folders(servers, data_root):
+    workspace = data_root
     _, admin_url = servers
     assert admin(admin_url, "POST", "/api/dirs", json={"path": "newtop"})[0] == 201
     assert (workspace / "newtop").is_dir()
@@ -222,17 +255,18 @@ def test_admin_folders(servers, workspace):
     status, data = admin(admin_url, "POST", "/api/dirs", json={"path": "newtop/child/deep"})
     assert status == 400 and "first level" in data["error"]
     assert admin(admin_url, "POST", "/api/dirs", json={"path": "newtop"})[0] == 409
-    for bad in (".hidden", "a:b", "../x", "", ".git/x", "missing/x"):
+    for bad in (".hidden", "a:b", "../x", "", ".git/x", "missing/x", "mcpk_abc", ".shared/x"):
         assert admin(admin_url, "POST", "/api/dirs", json={"path": bad})[0] in (400, 404), bad
     status, listing = admin(admin_url, "GET", "/api/dirs?path=newtop")
     assert listing["entries"] == [{"name": "child", "empty": True}] and listing["can_create"] is True
     assert admin(admin_url, "GET", "/api/dirs?path=newtop/child")[1]["can_create"] is False
-    # only empty folders, never a key's subdirectory
+    # only empty folders, never a key's folder
     status, data = admin(admin_url, "DELETE", "/api/dirs?path=newtop")
     assert status == 409 and "not empty" in data["error"]
-    create_key(admin_url, subdir="newtop/child")
+    create_key(admin_url, folder="newtop/child")
     status, data = admin(admin_url, "DELETE", "/api/dirs?path=newtop/child")
-    assert status == 409 and "subdirectory of key" in data["error"]
+    assert status == 409 and "folder of key" in data["error"]
+    assert admin(admin_url, "DELETE", "/api/dirs?path=mcpk_test")[0] == 409
     (workspace / "other").mkdir()
     (workspace / "other" / ".DS_Store").write_text("x")      # hidden content counts
     assert admin(admin_url, "DELETE", "/api/dirs?path=other")[0] == 409
@@ -250,6 +284,16 @@ def test_frontend_is_revalidated(servers):
     # static files answer a revalidation with 304 (index.html is small and always sent in full)
     r = httpx.get(admin_url + "/static/app.js")
     assert httpx.get(admin_url + "/static/app.js", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+
+
+def test_login_dialog_shows_version(servers):
+    """The login dialog reads the version from /health of the admin port, which needs no admin token."""
+    from app import __version__
+    _, admin_url = servers
+    r = httpx.get(admin_url + "/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok", "version": __version__}
+    page = httpx.get(admin_url + "/").text
+    assert 'id="login-version"' in page and 'id="login-status"' in page
 
 
 def test_admin_overview(settings):

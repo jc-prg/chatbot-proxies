@@ -35,13 +35,19 @@ services:
       # session directories (file mode "session"): default lifetime in days (1–30), transcript size limit
       SESSION_TTL_DAYS: ${MCP_SESSION_TTL_DAYS:-7}
       SESSION_TRANSCRIPT_MAX_BYTES: ${MCP_SESSION_TRANSCRIPT_MAX_BYTES:-5000000}
+      # CLAUDE.md / WORKSPACE.md (.shared and key folder) given to the proxy as context: total size limit
+      CONTEXT_MAX_BYTES: ${MCP_CONTEXT_MAX_BYTES:-32768}
+      # temporary tools (<key folder>/.tools): days without use until deleted, count per key, bytes per tool
+      TEMP_TOOL_TTL_DAYS: ${MCP_TEMP_TOOL_TTL_DAYS:-30}
+      TEMP_TOOL_MAX: ${MCP_TEMP_TOOL_MAX:-50}
+      TEMP_TOOL_MAX_BYTES: ${MCP_TEMP_TOOL_MAX_BYTES:-1048576}
       PROXY_PUBLIC_URL: ${OLLAMA_PROXY_PUBLIC_URL:-}
       PROXY_PUBLISHED_PORT: ${OLLAMA_PROXY_PUBLISHED_PORT:-8098}
       # admin overview: the proxy's /status (Ollama versions and models), authenticated with the proxy key
       PROXY_URL: ${MCP_OLLAMA_PROXY_URL:-http://proxy:8098}
       PROXY_API_KEY: ${OLLAMA_PROXY_API_KEY:-}
     volumes:
-      - ${MCP_WORKSPACE_DIR:-./proxy-ollama/workspace}:/workspace
+      - ${MCP_DATA_ROOT:-./proxy-ollama/workspace}:/workspace
       - ${MCP_DATA_DIR:-./proxy-ollama/data}:/data
     networks: [default, runner]
     ports:
@@ -71,7 +77,7 @@ services:
       RUNNER_BLOCK_PORTS: ${MCP_PUBLISHED_PORT:-8765},${MCP_ADMIN_PUBLISHED_PORT:-8766},${OLLAMA_PROXY_PUBLISHED_PORT:-8098}
     volumes:
       - ${MCP_DATA_DIR:-./proxy-ollama/data}/runs:/runs
-      - ${MCP_WORKSPACE_DIR:-./proxy-ollama/workspace}:/ws
+      - ${MCP_DATA_ROOT:-./proxy-ollama/workspace}:/ws
     networks: [runner, runner-egress]
     extra_hosts:
       - "host.docker.internal:host-gateway"

@@ -1,11 +1,10 @@
-"""Skill discovery: folders with a SKILL.md in .claude/skills/ or .skills/ of the key root and the workspace root.
+"""Skill discovery: folders with a SKILL.md in <key folder>/.skills/ and <data root>/.shared/.skills/.
 
-Search order = precedence ("most specific wins"):
-  1. <key root>/.claude/skills   2. <key root>/.skills   3. <workspace>/.claude/skills   4. <workspace>/.skills
-(3 and 4 only if the key has a subdir.) The first skill with a name wins; later ones are reported as conflicts.
+Search order = precedence ("most specific wins"): 1. <key folder>/.skills   2. .shared/.skills (all keys).
+The first skill with a name wins; later ones are reported as conflicts.
 
 SKILL.md starts with YAML frontmatter (name, description, allowed-tools); the rest is the instructions. All file
-access goes through paths.Resolver.for_skills, so excludes and symlink rules apply inside skill folders too.
+access goes through paths.Resolver.for_container, so excludes and symlink rules apply inside skill folders too.
 """
 
 from __future__ import annotations
@@ -16,8 +15,9 @@ from typing import Any, Optional
 
 import yaml
 
+from .folders import SHARED_DIR, SKILLS_DIR
 from .keys import SKILL_NAME_RE, KeyContext
-from .paths import SKILL_CONTAINERS, Denied, NotFound, Resolver, ToolError
+from .paths import Denied, NotFound, Resolver, ToolError
 
 SKILL_FILE = "SKILL.md"
 MAX_SKILL_FILE_BYTES = 256 * 1024
@@ -31,9 +31,9 @@ class Skill:
     name: str
     description: str
     allowed_tools: Optional[list[str]]
-    origin: str            # "key" (the key's subdir) or "workspace" (the workspace root)
-    base: str              # subdir of the root this skill was found in ("" = workspace root)
-    container: str         # ".claude/skills" or ".skills"
+    origin: str            # "key" (the key's folder) or "shared" (.shared, all keys)
+    base: str              # the folder the skill container is in (key folder or ".shared"), relative to the data root
+    container: str         # ".skills"
     folder: str            # folder name inside the container
 
     @property
@@ -90,15 +90,14 @@ def _allowed_tools(value: Any) -> Optional[list[str]]:
 
 
 def _roots(kc: KeyContext) -> list[tuple[str, str]]:
-    sub = kc.rights.get("subdir", "") or ""
-    return [("key", sub), ("workspace", "")] if sub else [("key", "")]
+    return ([("key", kc.folder)] if kc.folder else []) + [("shared", SHARED_DIR)]
 
 
 def skill_resolver(kc: KeyContext, skill: Skill) -> Resolver:
     """Resolver whose root is the skill folder."""
     s = kc.settings
-    return Resolver.for_skills(s.workspace, skill.base, skill.container, kc.excludes, s.follow_symlinks,
-                               skill_dir=skill.folder)
+    return Resolver.for_container(s.workspace, skill.base, skill.container, kc.excludes, s.follow_symlinks,
+                                  item=skill.folder, trust_base=skill.origin == "shared")
 
 
 def read_skill_md(kc: KeyContext, skill: Skill) -> str:
@@ -139,9 +138,10 @@ def discover(kc: KeyContext) -> SkillIndex:
     idx = SkillIndex()
     found: dict[str, list[str]] = {}
     for origin, base in _roots(kc):
-        for container in SKILL_CONTAINERS:
+        for container in (SKILLS_DIR,):
             try:
-                res = Resolver.for_skills(s.workspace, base, container, kc.excludes, s.follow_symlinks)
+                res = Resolver.for_container(s.workspace, base, container, kc.excludes, s.follow_symlinks,
+                                             trust_base=origin == "shared")
             except ToolError:
                 continue      # missing, symlinked or excluded container
             try:

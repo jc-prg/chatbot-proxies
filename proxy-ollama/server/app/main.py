@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from . import __version__, sessions
+from . import __version__, folders, sessions, tools_temp
 from .admin_api import build_admin_app
 from .config import Settings
 from .db import Database
@@ -46,6 +46,7 @@ def build_mcp_app(service: McpService) -> Starlette:
     session_methods = ["GET", "POST", "PATCH", "DELETE"]
     return Starlette(routes=[Route("/health", health), Route("/mcp", AsgiEndpoint(service.asgi), methods=None),
                              Route("/models", service.models_api, methods=["GET"]),
+                             Route("/context", service.context_api, methods=["GET"]),
                              Route("/sessions", service.session_api, methods=["GET", "POST"]),
                              Route("/sessions/info", service.session_api, methods=["GET"]),
                              Route("/sessions/{id}", service.session_api, methods=session_methods),
@@ -65,7 +66,7 @@ async def retention_loop(db: Database, days: int) -> None:
 
 
 async def session_cleanup_loop(db: Database, settings: Settings) -> None:
-    """Deletes expired sessions (database row and directory) once an hour."""
+    """Deletes expired sessions (database row and directory) and unused temporary tools once an hour."""
     while True:
         try:
             n = await asyncio.to_thread(sessions.purge_expired, db, settings)
@@ -73,6 +74,12 @@ async def session_cleanup_loop(db: Database, settings: Settings) -> None:
                 log.info("removed %d expired session(s)", n)
         except Exception:  # noqa: BLE001
             log.exception("session cleanup failed")
+        try:
+            n = await asyncio.to_thread(tools_temp.purge_expired, db, settings)
+            if n:
+                log.info("removed %d unused temporary tool(s)", n)
+        except Exception:  # noqa: BLE001
+            log.exception("temporary tool cleanup failed")
         await asyncio.sleep(3600)
 
 
@@ -87,7 +94,7 @@ async def serve(settings: Settings) -> None:
         uvicorn.Server(uvicorn.Config(admin_app, host=settings.admin_host, port=settings.admin_port,
                                       log_level="warning", proxy_headers=False)),
     ]
-    log.info("MCP endpoint on :%d/mcp, admin on :%d, workspace %s, mode %s, excludes %s",
+    log.info("MCP endpoint on :%d/mcp, admin on :%d, data root %s, mode %s, excludes %s",
              settings.mcp_port, settings.admin_port, settings.workspace, settings.server_mode,
              ",".join(settings.exclude_names))
     tasks = [asyncio.create_task(retention_loop(db, settings.log_retention_days)),
@@ -111,12 +118,12 @@ def main() -> None:
         log.error("ADMIN_TOKEN (MCP_ADMIN_TOKEN in .env) must be set (at least 16 characters)")
         sys.exit(1)
     if not settings.workspace.is_dir():
-        log.error("workspace %s does not exist or is not a directory", settings.workspace)
+        log.error("data root %s does not exist or is not a directory", settings.workspace)
         sys.exit(1)
     try:
-        sessions.ensure_base(settings)      # <workspace>/sessions with mode 0700
+        folders.ensure_shared(settings)     # <data root>/.shared/.skills and .trash
     except (OSError, ToolError) as e:
-        log.error("cannot prepare the session directory: %s", e)
+        log.error("cannot prepare the data root: %s", e)
         sys.exit(1)
     if settings.runner_enabled:
         # run directories of run_js; leftovers of an interrupted run are removed

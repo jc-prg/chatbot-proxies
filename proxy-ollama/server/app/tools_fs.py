@@ -64,7 +64,7 @@ def _new_target(res: Resolver, rel: str, overwrite: bool, kind: str = "file", ma
     if kind == "file" and isinstance(rel, str) and rel.strip().endswith(("/", "\\")):
         raise Invalid(f"path ends with '/' and names a directory, not a file: {rel} – give a file name "
                       "(e.g. 'dir/index.html'); missing directories are created by write_file or create_dir")
-    p = res.resolve(rel)
+    p = res.check_write(res.resolve(rel))
     if p == res.root:
         raise Invalid("the workspace root cannot be a target")
     if not p.parent.is_dir():
@@ -206,7 +206,7 @@ def copy_file(kc: KeyContext, res: Resolver, source: str, destination: str, over
 
 
 def rename_file(kc: KeyContext, res: Resolver, source: str, destination: str, overwrite: bool = False) -> Result:
-    src = _file(res, source)
+    src = res.check_write(_file(res, source))
     dst = _new_target(res, destination, overwrite)
     if dst == src:
         raise Invalid("source and destination are the same")
@@ -215,13 +215,13 @@ def rename_file(kc: KeyContext, res: Resolver, source: str, destination: str, ov
 
 
 def delete_file(kc: KeyContext, res: Resolver, path: str) -> Result:
-    p = _file(res, path)
+    p = res.check_write(_file(res, path))
     p.unlink()
     return Result({"path": res.rel(p), "deleted": True})
 
 
 def create_dir(kc: KeyContext, res: Resolver, path: str, parents: bool = False) -> Result:
-    p = res.resolve(path)
+    p = res.check_write(res.resolve(path))
     if os.path.lexists(p):
         raise Invalid(f"already exists: {path}")
     if parents:
@@ -235,7 +235,7 @@ def create_dir(kc: KeyContext, res: Resolver, path: str, parents: bool = False) 
 
 
 def rename_dir(kc: KeyContext, res: Resolver, source: str, destination: str) -> Result:
-    src = _dir(res, source)
+    src = res.check_write(_dir(res, source))
     if src == res.root:
         raise Denied("the workspace root cannot be renamed")
     dst = _new_target(res, destination, overwrite=False, kind="dir")
@@ -246,7 +246,7 @@ def rename_dir(kc: KeyContext, res: Resolver, source: str, destination: str) -> 
 
 
 def delete_dir(kc: KeyContext, res: Resolver, path: str) -> Result:
-    p = _dir(res, path)
+    p = res.check_write(_dir(res, path))
     if p == res.root:
         raise Denied("the workspace root cannot be deleted")
     try:

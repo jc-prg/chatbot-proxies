@@ -2,13 +2,13 @@
 # Creates the access keys a fresh installation needs – run once after proxy-ollama/scripts/init-env.sh and "docker compose up":
 #   MCP_ACCESS_KEY: the key the proxy uses when a request sends no mcp_key (written to .env, proxy restarted)
 # Keys that are already set are left alone. More keys: admin frontend or proxy-ollama/scripts/create-key.sh.
-# Usage: scripts/init-keys.sh [read_only|read_write] [subdir]       (default: read_write, whole workspace)
+# Usage: scripts/init-keys.sh [read_only|read_write] [folder]       (default: read_write, the key's own folder)
 # Split hosts: run it on the MCP host (COMPOSE_FILE=docker-compose-proxy-ollama-mcp.yml in .env),
 # then copy MCP_ACCESS_KEY to the proxy host's .env.
 set -euo pipefail
 cd "$(dirname "$0")/../.."     # the repo root: .env and the docker-compose-*.yml files
 mode="${1:-read_write}"
-subdir="${2:-}"
+folder="${2:-}"
 
 [[ -f .env ]] || { echo "No .env – run proxy-ollama/scripts/init-env.sh first." >&2; exit 1; }
 if grep -q '^MCP_ACCESS_KEY=.' .env; then
@@ -20,7 +20,7 @@ if ! docker compose ps --status running --services 2>/dev/null | grep -qx mcp-se
   exit 1
 fi
 
-out=$(docker compose exec -T mcp-server python -m app.cli create-key --name proxy --mode "$mode" --subdir "$subdir")
+out=$(docker compose exec -T mcp-server python -m app.cli create-key --name proxy --mode "$mode" --folder "$folder")
 key=$(printf '%s\n' "$out" | tail -n 1)
 [[ "$key" =~ ^mcpk_[A-Za-z0-9_-]+$ ]] || { echo "Could not create the key: $out" >&2; exit 1; }
 
@@ -29,7 +29,7 @@ if grep -q '^MCP_ACCESS_KEY=' .env; then
 else
   printf '\n# MCP access key of the proxy (added by init-keys.sh)\nMCP_ACCESS_KEY=%s\n' "$key" >> .env
 fi
-echo "Created the access key \"proxy\" ($mode, subdir '${subdir:-/}') and wrote it to .env as MCP_ACCESS_KEY."
+echo "Created the access key \"proxy\" ($mode, folder '${folder:-own mcpk_… folder}') and wrote it to .env as MCP_ACCESS_KEY."
 echo "Change its rights in the admin frontend (Access keys → proxy → Edit)."
 
 if docker compose config --services 2>/dev/null | grep -qx proxy; then

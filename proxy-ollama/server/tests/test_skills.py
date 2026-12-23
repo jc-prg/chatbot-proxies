@@ -28,18 +28,29 @@ def skill(root, container, folder, name=None, description="Does things.", body="
     return d
 
 
+def key_pdf(base):
+    d = skill(base, ".skills", "pdf", description="Key pdf.", body="# Key pdf\nUse x.\n",
+              extra="allowed-tools: read_file, Bash(git:*)")
+    (d / "scripts").mkdir()
+    (d / "scripts" / "run.js").write_text("console.log(1)\n")
+    (d / ".env").write_text("SECRET=1\n")
+    (d / "ref.md").write_text("reference\n")
+    return d
+
+
 @pytest.fixture
-def skilled(workspace):
-    skill(workspace, ".skills", "pdf", description="Workspace dot-skills pdf.")
-    skill(workspace, ".claude/skills", "pdf", description="Workspace claude pdf.")
-    skill(workspace, ".skills", "shared", description="Shared skill.")
-    sub = skill(workspace / "sub", ".claude/skills", "pdf", description="Key pdf.", body="# Key pdf\nUse x.\n",
-                extra="allowed-tools: read_file, Bash(git:*)")
-    (sub / "scripts").mkdir()
-    (sub / "scripts" / "run.js").write_text("console.log(1)\n")
-    (sub / ".env").write_text("SECRET=1\n")
-    (sub / "ref.md").write_text("reference\n")
-    return workspace
+def key_dir(data_root, workspace):
+    return data_root / "mcpk_test"
+
+
+@pytest.fixture
+def skilled(data_root, key_dir):
+    """Shared skills pdf + shared, the key's own pdf (wins). Returns the key folder."""
+    skill(data_root / ".shared", ".skills", "pdf", description="Shared pdf.")
+    skill(data_root / ".shared", ".skills", "shared", description="Shared skill.")
+    skill(key_dir, ".claude/skills", "old", description="No longer read.")
+    key_pdf(key_dir)
+    return key_dir
 
 
 # ---------------------------------------------------------------- rights
@@ -67,80 +78,78 @@ def test_skill_tools_need_the_right(settings):
 
 # ---------------------------------------------------------------- discovery
 
-def test_precedence_and_conflicts_for_subdir_key(settings, skilled):
-    kc = make_kc(settings, subdir="sub", skills=True)
+def test_precedence_and_conflicts(settings, skilled):
+    kc = make_kc(settings, skills=True)
     idx = skills.discover(kc)
-    assert set(idx.skills) == {"pdf", "shared"}
-    assert idx.skills["pdf"].location == "sub/.claude/skills/pdf" and idx.skills["pdf"].origin == "key"
-    assert idx.skills["shared"].origin == "workspace"
-    assert idx.conflicts == [{"name": "pdf", "used": "sub/.claude/skills/pdf",
-                              "shadowed": [".claude/skills/pdf", ".skills/pdf"]}]
+    assert set(idx.skills) == {"pdf", "shared"}                       # .claude/skills is not read any more
+    assert idx.skills["pdf"].location == "mcpk_test/.skills/pdf" and idx.skills["pdf"].origin == "key"
+    assert idx.skills["shared"].origin == "shared" and idx.skills["shared"].location == ".shared/.skills/shared"
+    assert idx.conflicts == [{"name": "pdf", "used": "mcpk_test/.skills/pdf", "shadowed": [".shared/.skills/pdf"]}]
     assert idx.skills["pdf"].allowed_tools == ["read_file", "Bash(git:*)"]
 
 
-def test_root_key_prefers_claude_skills(settings, skilled):
-    idx = skills.discover(make_kc(settings, skills=True))
-    assert idx.skills["pdf"].location == ".claude/skills/pdf"
-    assert idx.conflicts[0]["shadowed"] == [".skills/pdf"]
-
-
-def test_invalid_skills_are_reported(settings, workspace):
-    skill(workspace, ".skills", "nodesc", description=None)
-    skill(workspace, ".skills", "badname", name="Bad Name")
-    skill(workspace, ".skills", "renamed", name="other-name")
-    d = workspace / ".skills" / "broken"
+def test_invalid_skills_are_reported(settings, key_dir):
+    skill(key_dir, ".skills", "nodesc", description=None)
+    skill(key_dir, ".skills", "badname", name="Bad Name")
+    skill(key_dir, ".skills", "renamed", name="other-name")
+    d = key_dir / ".skills" / "broken"
     d.mkdir()
     (d / "SKILL.md").write_text("---\nname: [unclosed\n---\n")
-    big = skill(workspace, ".skills", "big")
+    big = skill(key_dir, ".skills", "big")
     (big / "SKILL.md").write_text("---\ndescription: x\n---\n" + "x" * (skills.MAX_SKILL_FILE_BYTES + 1))
-    (workspace / ".skills" / "nofile").mkdir()
+    (key_dir / ".skills" / "nofile").mkdir()
     idx = skills.discover(make_kc(settings, skills=True))
     assert set(idx.skills) == {"other-name"}
-    assert {i["location"] for i in idx.invalid} == {".skills/nodesc", ".skills/badname", ".skills/broken",
-                                                     ".skills/big"}
+    assert {i["location"] for i in idx.invalid} == {f"mcpk_test/.skills/{n}" for n in ("nodesc", "badname",
+                                                                                        "broken", "big")}
 
 
 def test_available_applies_the_right(settings, skilled):
-    assert skills.available(make_kc(settings, subdir="sub")).skills == {}
-    idx = skills.available(make_kc(settings, subdir="sub", skills=["shared"]))
+    assert skills.available(make_kc(settings)).skills == {}
+    idx = skills.available(make_kc(settings, skills=["shared"]))
     assert set(idx.skills) == {"shared"} and idx.conflicts == []
     with pytest.raises(NotFound):
-        skills.get(make_kc(settings, subdir="sub", skills=["shared"]), "pdf")
+        skills.get(make_kc(settings, skills=["shared"]), "pdf")
 
 
-def test_skill_folders_hidden_from_file_tools(settings, skilled):
-    # even when EXCLUDE_NAMES does not list them
+def test_skill_folders_hidden_from_file_tools(settings, project):
+    # a custom folder holds .skills next to the user files; even when EXCLUDE_NAMES does not list them
+    key_pdf(project)
+    skill(project / ".claude", "skills", "pdf")
     s = dataclasses.replace(settings, exclude_names=[".env"])
-    kc = make_kc(s, mode="read_write", skills=True)
+    kc = make_kc(s, mode="read_write", skills=True, folder="proj")
     res = make_resolver(s, kc)
     names = [e["path"] for e in tools_fs.list_dir(kc, res, ".").data["entries"]]
     assert ".skills" not in names and ".claude" not in names
     with pytest.raises(NotFound):
-        tools_fs.read_file(kc, res, ".skills/shared/SKILL.md")
+        tools_fs.read_file(kc, res, ".skills/pdf/SKILL.md")
     with pytest.raises(NotFound):
         tools_fs.write_file(kc, res, ".claude/skills/pdf/SKILL.md", "x", overwrite=True)
 
 
-def test_symlinked_container_and_skill_are_ignored(settings, workspace, tmp_path):
+def test_symlinked_container_and_skill_are_ignored(settings, data_root, key_dir, tmp_path):
     target = tmp_path / "elsewhere"
     skill(target, "", "evil")
-    os.symlink(target, workspace / ".skills")
-    (workspace / ".claude" / "skills").mkdir(parents=True)
-    os.symlink(target / "evil", workspace / ".claude" / "skills" / "evil")
+    os.symlink(target, key_dir / ".skills")
+    (data_root / ".shared" / ".skills").mkdir(parents=True)
+    os.symlink(target / "evil", data_root / ".shared" / ".skills" / "evil")
     assert skills.discover(make_kc(settings, skills=True)).skills == {}
 
 
-def test_for_skills_still_checks_base_and_folder(settings, workspace):
+def test_for_container_still_checks_base_and_folder(settings, data_root, key_dir):
+    (data_root / ".git" / ".skills").mkdir(parents=True)
     with pytest.raises(Denied):
-        Resolver.for_skills(workspace, ".git", ".skills", [".git"])
-    skill(workspace, ".skills", ".git")
+        Resolver.for_container(data_root, ".git", ".skills", [".git"])
+    with pytest.raises(Invalid):
+        Resolver.for_container(data_root, "mcpk_test", "skills", [])           # not a server folder
+    skill(key_dir, ".skills", ".git")
     assert skills.discover(make_kc(settings, skills=True)).skills == {}
 
 
 # ---------------------------------------------------------------- tools
 
 def test_load_and_read_skill_file(settings, skilled):
-    kc = make_kc(settings, subdir="sub", skills=True)
+    kc = make_kc(settings, skills=True)
     out = tools_skills.load_skill(kc, None, "pdf").data
     assert out["content"] == "# Key pdf\nUse x.\n" and out["origin"] == "key"
     assert out["files"] == ["ref.md", "scripts/run.js"]                      # .env is excluded, SKILL.md left out
@@ -156,16 +165,16 @@ def test_load_and_read_skill_file(settings, skilled):
     assert "exists more than once" in listed["warnings"][0]
 
 
-def test_load_skill_respects_read_limit(settings, workspace):
-    skill(workspace, ".skills", "long", body="y" * 5000)
+def test_load_skill_respects_read_limit(settings, key_dir):
+    skill(key_dir, ".skills", "long", body="y" * 5000)
     out = tools_skills.load_skill(make_kc(settings, skills=True), None, "long").data
     assert out["truncated"] and len(out["content"]) == settings.max_read_bytes
 
 
 def test_run_skill_script(runner, skilled):  # noqa: F811
-    (skilled / "sub" / "data").mkdir()
-    (skilled / "sub" / "data" / "in.txt").write_text("x\n")
-    kc = make_kc(runner.settings, subdir="sub", skills=True, run_code=True)
+    (skilled / "workspace" / "data").mkdir()
+    (skilled / "workspace" / "data" / "in.txt").write_text("x\n")
+    kc = make_kc(runner.settings, skills=True, run_code=True)
     res = make_resolver(runner.settings, kc)
     out = tools_skills.run_skill_script(kc, res, "pdf", "scripts/run.js", args=["a"], workspace_root="data").data
     assert out["exit_code"] == 0 and out["skill"] == "pdf" and out["workspace_root"] == "data"
@@ -176,21 +185,24 @@ def test_run_skill_script(runner, skilled):  # noqa: F811
         tools_skills.run_skill_script(kc, res, "pdf", "missing.js")
     assert list(runner.settings.runs_dir.iterdir()) == []
     # python scripts; with the workspace grant the key root is mounted live instead of copying workspace_root
-    (skilled / "sub" / ".claude" / "skills" / "pdf" / "scripts" / "conv.py").write_text("print(1)\n")
-    kc = make_kc(runner.settings, subdir="sub", skills=True, run_code=True, run_workspace=True)
+    (skilled / ".skills" / "pdf" / "scripts" / "conv.py").write_text("print(1)\n")
+    kc = make_kc(runner.settings, skills=True, run_code=True, run_workspace=True)
     out = tools_skills.run_skill_script(kc, res, "pdf", "scripts/conv.py", workspace_root="data").data
     req = runner.requests[-1]
     assert req["lang"] == "python" and req["script"] == "skill/scripts/conv.py" and req["script_base"] == "run"
-    assert req["workspace"]["subdir"] == "sub" and "workspace/in.txt" not in runner.snapshots[-1]
+    assert req["workspace"]["subdir"] == "mcpk_test/workspace" and "workspace/in.txt" not in runner.snapshots[-1]
     assert out["workspace"] == "/workspace" and "note_workspace_root" in out
 
 
 # ---------------------------------------------------------------- over MCP and the admin API
 
-def test_skills_over_mcp_and_admin(servers, skilled):  # noqa: F811
+def test_skills_over_mcp_and_admin(servers, data_root, project):  # noqa: F811
     mcp_url, admin_url = servers
-    _, plain = create_key(admin_url, subdir="sub")
-    key_id, secret = create_key(admin_url, subdir="sub", skills=["pdf"])
+    skill(data_root / ".shared", ".skills", "shared", description="Shared skill.")
+    skill(data_root / ".shared", ".skills", "pdf", description="Shared pdf.")
+    key_pdf(project)
+    _, plain = create_key(admin_url)
+    key_id, secret = create_key(admin_url, folder="proj", skills=["pdf"])
 
     async def tools(s):
         return [t.name for t in (await s.list_tools()).tools]
@@ -229,14 +241,15 @@ def test_create_skill_needs_its_own_right(settings):
         normalize_rights({"create_skills": "yes"})
 
 
-def test_create_skill_writes_a_loadable_skill(settings, workspace):
-    kc = make_kc(settings, mode="read_write", subdir="sub", skills=True, create_skills=True)
+def test_create_skill_writes_a_loadable_skill(settings, key_dir):
+    kc = make_kc(settings, mode="read_write", skills=True, create_skills=True)
     out = tools_skills.create_skill(kc, None, "csv-sum", "Sum up\n a CSV file.", "\n# Steps\n1. Read it.\n",
                                     allowed_tools=["read_file", "run_python"],
                                     files=[{"path": "scripts/sum.py", "content": "print(1)\n"},
                                            {"path": "data.bin", "content": "AAE=", "encoding": "base64"}]).data
     assert out["created"] and out["files"] == ["scripts/sum.py", "data.bin", "SKILL.md"]
-    folder = workspace / "sub" / ".claude" / "skills" / "csv-sum"
+    folder = key_dir / ".skills" / "csv-sum"
+    assert oct(folder.parent.stat().st_mode & 0o777) == "0o700"
     assert (folder / "data.bin").read_bytes() == b"\x00\x01"
     loaded = tools_skills.load_skill(kc, None, "csv-sum").data
     assert loaded["description"] == "Sum up a CSV file." and loaded["content"] == "# Steps\n1. Read it.\n"
@@ -251,7 +264,7 @@ def test_create_skill_writes_a_loadable_skill(settings, workspace):
 
 
 def test_create_skill_checks(settings, skilled):
-    kc = make_kc(settings, mode="read_write", subdir="sub", skills=["mine", "shared"], create_skills=True)
+    kc = make_kc(settings, mode="read_write", skills=["mine", "shared"], create_skills=True)
     with pytest.raises(Denied, match="not permitted"):
         tools_skills.create_skill(kc, None, "other", "d", "i")
     for files, msg in (([{"path": ".env", "content": "x"}], "excluded"),
@@ -263,20 +276,19 @@ def test_create_skill_checks(settings, skilled):
             tools_skills.create_skill(kc, None, "mine", "d", "i", files=files)
     with pytest.raises(Invalid):
         tools_skills.create_skill(kc, None, "mine", "   ", "i")
-    assert not (skilled / "sub" / ".claude" / "skills" / "mine").exists()     # nothing written on errors
-    # a workspace skill of the same name is not changed; with overwrite the key's own copy shadows it
-    with pytest.raises(Invalid, match=r"\.skills/shared"):
+    assert not (skilled / ".skills" / "mine").exists()     # nothing written on errors
+    # a shared skill of the same name is not changed; with overwrite the key's own copy shadows it
+    with pytest.raises(Invalid, match=r"\.shared/\.skills/shared"):
         tools_skills.create_skill(kc, None, "shared", "d", "i")
     out = tools_skills.create_skill(kc, None, "shared", "Mine.", "i", overwrite=True).data
-    assert out["shadows"] == ".skills/shared"
-    assert (skilled / ".skills" / "shared" / "SKILL.md").read_text().count("Shared skill.") == 1
+    assert out["shadows"] == ".shared/.skills/shared"
+    assert (skilled.parent / ".shared" / ".skills" / "shared" / "SKILL.md").read_text().count("Shared skill.") == 1
     assert skills.get(kc, "shared").origin == "key"
 
 
-def test_create_skill_refuses_symlinked_container(settings, workspace, tmp_path):
+def test_create_skill_refuses_symlinked_container(settings, key_dir, tmp_path):
     (tmp_path / "elsewhere").mkdir()
-    (workspace / ".claude").mkdir()
-    os.symlink(tmp_path / "elsewhere", workspace / ".claude" / "skills")
+    os.symlink(tmp_path / "elsewhere", key_dir / ".skills")
     kc = make_kc(settings, mode="read_write", skills=True, create_skills=True)
     with pytest.raises(Denied):
         tools_skills.create_skill(kc, None, "x", "d", "i")

@@ -131,6 +131,9 @@ class FakeMcpTools:
         self.calls.append((name, args))
         if name == "list_skills":
             return json.dumps(self.skills), True
+        if name == "list_temp_tools":
+            return json.dumps({"temp_tools": [{"name": "csv-chart", "description": "Charts a CSV file."}],
+                               "ttl_days": 30}), True
         if name == "load_skill":
             sk = next((s for s in self.skills["skills"] if s["name"] == args.get("name")), None)
             if sk is None:
@@ -172,6 +175,7 @@ class FakeSessions(SessionClient):
         self.sessions: dict = {}
         self.turns: dict = {}
         self.info_extra: dict = {}   # key_name / server / mcp_servers of a newer MCP server
+        self.context_answer = None   # GET /context answer; None = an older MCP server without it (404)
         self.requests: list = []
 
     async def request(self, access_key, method, path, json=None):
@@ -181,10 +185,10 @@ class FakeSessions(SessionClient):
             if not self.models_endpoint:
                 return 404, {"error": "not found"}
             return 200, {"models": self.models_right}
+        if path == "/context":
+            return (200, self.context_answer) if self.context_answer is not None else (404, {"error": "not found"})
         if path == "/sessions/info":
             return 200, {"file_modes": self.file_modes, "ttl_days": 7, "ttl_range": [1, 30], **self.info_extra}
-        if "session" not in self.file_modes:
-            return 403, {"error": "session mode is not permitted", "code": "session_mode_not_allowed"}
         if path == "/sessions" and method == "POST":
             sid = "20261218-120000-abcdefghi" + "abcdefghij"[len(self.sessions) % 10]
             row = {"id": sid, "title": (json or {}).get("title", ""), "expires_at": 1e12,

@@ -3,9 +3,12 @@
 Endpoint: `POST http://<host>:8765/mcp` (MCP Streamable HTTP, stateless, JSON responses). Every request needs
 `X-API-Key: mcpk_…` or `Authorization: Bearer mcpk_…`. `tools/list` returns only the tools the key may use.
 
-All paths are **relative to the key root** (workspace root, or the key's `subdir`). `.` is the root. Absolute
-paths, `..`, `~` and NUL are refused. Excluded names behave as if they did not exist (listing hides them, access
-reports "not found").
+All paths are **relative to the tool root** of the key: in workspace mode `<key folder>/workspace/` (default key
+folder `mcpk_…`) or the custom key folder itself, in session mode the session's `files/` folder (see
+[dir-structure.md](dir-structure.md)). `.` is the root. Absolute paths, `..`, `~` and NUL are refused. Excluded names
+behave as if they did not exist (listing hides them, access reports "not found"). In a custom key folder every name
+starting with `.` is excluded (at any depth), and `CLAUDE.md` / `WORKSPACE.md` at its root are **read-only**: write,
+copy onto, rename, delete and `create_dir` of these names are refused (`denied`), also for `read_write` keys.
 
 | Tool | Writes | Arguments | Result |
 |---|---|---|---|
@@ -36,33 +39,36 @@ unpacked; the output is cut at the key's `max_read_bytes`. Long documents are re
 `truncated` is true call again with `offset = next_offset` (offsets count characters of the Markdown text, which is
 re-created on each call but only converted as far as needed). Parse errors are returned as a short tool error.
 
-## File modes: directory and session
+## File modes: workspace and session
 
-A key's right `file_modes` (see [access-keys-and-rights.md](access-keys-and-rights.md)) says where the file tools
-work:
+A key's right `file_mode` (see [access-keys-and-rights.md](access-keys-and-rights.md)) says where the file tools
+work – exactly one of:
 
-- **directory** (default): the key root, as above.
+- **workspace** (default): the key's workspace, as above. Sessions only record the conversation:
+  `.sessions/<id>/transcript.jsonl`, no `files/` folder. A request with `X-MCP-Session` names the conversation
+  (session id in the access log); its file tools still work in the workspace.
 - **session**: every session (conversation) has its own, initially empty folder
-  `<workspace>/sessions/<id>/files`. A request works in it when it carries the header `X-MCP-Session: <id>`; the
+  `<key folder>/.sessions/<id>/files`. A request works in it when it carries the header `X-MCP-Session: <id>`; the
   tools then see that folder as their root (`.`). The conversation is stored next to it in
-  `sessions/<id>/transcript.jsonl`, outside the tool root, so the model can neither read nor change it.
+  `.sessions/<id>/transcript.jsonl`, outside the tool root, so the model can neither read nor change it. The key
+  has no persistent workspace (a default folder of a session key has no `workspace/`).
 
-`sessions` at the workspace root belongs to the server: for every key in directory mode (also with the whole
-workspace as key root), the admin folder picker and live mounts of the code runner it does not exist (listing hides
-it, access reports "not found", the runner masks it), and no key `subdir` may lie in it. A folder named `sessions`
-further down is an ordinary folder. `sessions/` and each session folder are created with mode 0700. Skills are
-still found in the key root and the workspace root; code tools with `run_workspace` mount the session folder.
+`.sessions/` is a server folder: in a default key folder it lies next to `workspace/` (outside the tool root), in a
+custom folder it is hidden like every dot entry; the admin folder picker and live mounts of the code runner never
+show it. `.sessions/` and each session folder are created with mode 0700. The session row stores the key folder, so
+a session stays reachable when the key's folder is changed later. Skills are still found in the key folder and
+`.shared/`; code tools with `run_workspace` mount the session folder. Clients still see the workspace mode as
+`directory` (`/sessions/info` `file_modes`, the proxy's `/run`).
 
 A session belongs to the key that created it; other keys get "not found". It expires after 1–30 days (given when
 it is created; default the key's right `session_ttl_days`, else `MCP_SESSION_TTL_DAYS`, 7) and is then deleted with its folder and conversation (checked hourly). Errors of the
-`X-MCP-Session` header: 403 `session_mode_not_allowed` (the key lacks `session`), 404 `session_not_found`
-(unknown, expired or another key's). A key with only `session` and no header: the file tools are refused.
+`X-MCP-Session` header: 404 `session_not_found` (unknown, expired or another key's). A session key without the header: the file tools are refused.
 
-Session API on the MCP port (same key headers as `/mcp`, JSON):
+Session API on the MCP port (same key headers as `/mcp`, JSON; for keys in both file modes):
 
 | Method & path | Purpose |
 |---|---|
-| `GET /sessions/info` | `{file_modes, ttl_days, ttl_range, key_name, server, mcp_servers}` of the key (`ttl_days` = its default lifetime of new sessions; also for keys without `session`; `key_name` = the key's name, `server` = this server's MCP name `mcp-workspace`, `mcp_servers` = `[{name, description}]` of the enabled other MCP servers the key may use – no URLs or headers) |
+| `GET /sessions/info` | `{file_modes, file_mode, ttl_days, ttl_range, key_name, server, mcp_servers}` of the key (`file_modes` = `["directory"]` or `["session"]` as clients have always read it, `file_mode` = `workspace` or `session`; `ttl_days` = its default lifetime of new sessions; `key_name` = the key's name, `server` = this server's MCP name `mcp-workspace`, `mcp_servers` = `[{name, description}]` of the enabled other MCP servers the key may use – no URLs or headers) |
 | `POST /sessions` | `{ttl_days?, title?}` → 201 `{id, key_id, key_name, title, created_at, last_used_at, expires_at, turns, bytes}` |
 | `GET /sessions` | The key's sessions that have not expired: `{sessions: [...], ttl_days}`. With `?q=text` only sessions whose title, id or conversation (prompts, answers, errors; case-insensitive substring; no file contents) contain the text, each with `matches: [{where: title\|id\|prompt\|answer\|error, turn, snippet}]` (up to 3) |
 | `GET /sessions/{id}` | Metadata plus `transcript` (list of turns) and `files: [{path, size, modified}]`, `truncated`; `?brief=1` = metadata only |
@@ -72,6 +78,16 @@ Session API on the MCP port (same key headers as `/mcp`, JSON):
 
 Every call is logged (`event` `session`, the method and path in the `tool` column, the session in `session_id`;
 never prompts or answers). Tool calls in a session carry its id in the log as well.
+
+## Context: `GET /context`
+
+`GET /context` on the MCP port (same key headers) returns the key's context files for the proxy's system prompt:
+`{files: [{name, text, bytes}], truncated, etag}` with, in this order and only if they exist,
+`.shared/CLAUDE.md` (data root, all keys), then `CLAUDE.md` and `WORKSPACE.md` of the key folder – for both file
+modes. Empty files are left out; the total is cut at `MCP_CONTEXT_MAX_BYTES` (`truncated`). The access log records
+an entry `context` with the names and sizes, never the text. The files are maintained by the admin (admin API
+`/api/keys/{id}/context/{name}`, `/api/context/shared`, or directly on disk); a default folder keeps them outside
+the tool root, a custom folder shows them to the model read-only.
 
 The MCP port also answers `GET /models` (same key headers, no session involved): the key's Ollama models
 `{"models": [...]}` (`null` = all, `[]` = none) – the right the proxy enforces before a model call (see
@@ -98,15 +114,16 @@ processes). Limits: timeout (default `MCP_RUN_TIMEOUT`, max `MCP_RUN_MAX_TIMEOUT
 limits.
 
 **Default (no grants)**: the visible files under `root` are copied – through the `Resolver`, so excluded names,
-symlinks and paths outside the key root are left out – into a fresh run directory `data/runs/<run id>` (limits
+symlinks and paths outside the tool root are left out – into a fresh run directory `data/runs/<run id>` (limits
 `MCP_RUN_MAX_FILES`, `MCP_RUN_MAX_BYTES`); the script runs on that copy (cwd = its directory) in an empty network namespace;
 the copy is deleted afterwards, so the workspace is never changed.
 
-**Grants** (key rights, only with `run_code`; they apply to `run_js`, `run_python` and `run_skill_script`):
+**Grants** (key rights, only with `run_code`; they apply to `run_js`, `run_python`, `run_skill_script` and
+`run_temp_tool`):
 
 | Right | Effect |
 |---|---|
-| `run_workspace` | The key root is mounted **live** at `/workspace` (env `MCP_WORKSPACE`): read-only, or read-write if the key's effective mode is `read_write`. Excluded names (`MCP_EXCLUDE_NAMES`, `extra_excludes`, `.claude`, `.skills`) are masked (empty). `run_js`/`run_python` then run the script directly in `/workspace` (no copy, `root` ignored); skill scripts still run from their copied skill folder and find the workspace at `/workspace` (`workspace_root` ignored). Writes of scripts are not in the access log (only the run is) and are not limited by `MCP_MAX_WRITE_BYTES`. |
+| `run_workspace` | The tool root (workspace, or the session's files folder) is mounted **live** at `/workspace` (env `MCP_WORKSPACE`): read-only, or read-write if the key's effective mode is `read_write`. Excluded names (`MCP_EXCLUDE_NAMES`, `extra_excludes`, `.claude`, `.skills`, `.sessions`, `.tools`; in a custom folder every dot entry) are masked (empty). If a script changes, creates or deletes the read-only `CLAUDE.md` / `WORKSPACE.md` of a custom folder, the server restores them after the run (`note_protected` in the result). `run_js`/`run_python` then run the script directly in `/workspace` (no copy, `root` ignored); skill scripts still run from their copied skill folder and find the workspace at `/workspace` (`workspace_root` ignored). Writes of scripts are not in the access log (only the run is) and are not limited by `MCP_MAX_WRITE_BYTES`. |
 | `run_local_network` | Private addresses (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) – e.g. LAN services and the Docker host (`host.docker.internal`, Ollama). |
 | `run_internet` | Public addresses. |
 
@@ -129,7 +146,7 @@ then appear in `tools/list` as `<server>__<tool>` (e.g. `kanban__list_boards`), 
 `[MCP server '<name>']`. Tool names longer than 64 characters in total are not offered.
 
 - **Rights**: what is allowed on the other server is decided by that server and the credentials stored for it.
-  The key's `mode`, `tools`, `subdir`, limits and `MCP_SERVER_MODE` do not apply; use different server entries (with
+  The key's `mode`, `tools`, `folder`, limits and `MCP_SERVER_MODE` do not apply; use different server entries (with
   different credentials) for different rights.
 - **Calls** run through `_call_tool` like all tools: grant check, validation against the other server's input
   schema, forwarded call (one stateless MCP session per call, the server's timeout), access log entry with the
@@ -149,10 +166,10 @@ Claude-Code-style skills: a folder with a `SKILL.md` (plus optional supporting f
 
 | Precedence | Location |
 |---|---|
-| 1 | `<key root>/.claude/skills/<folder>/SKILL.md` |
-| 2 | `<key root>/.skills/<folder>/SKILL.md` |
-| 3 | `<workspace root>/.claude/skills/<folder>/SKILL.md` (only for keys with a `subdir`) |
-| 4 | `<workspace root>/.skills/<folder>/SKILL.md` (only for keys with a `subdir`) |
+| 1 | `<key folder>/.skills/<folder>/SKILL.md` (the key's own skills) |
+| 2 | `<data root>/.shared/.skills/<folder>/SKILL.md` (skills for all keys) |
+
+(`.claude/skills` is not read any more.)
 
 The most specific skill with a name wins; the others are ignored and reported as warnings ("exists more than once",
 in `list_skills`, the admin frontend and the proxy). `SKILL.md` starts with YAML frontmatter:
@@ -166,19 +183,20 @@ allowed-tools: read_file, write_file     # optional, list or comma-separated
 # Instructions …
 ```
 
-Example: [`examples/skills/csv-insights`](../examples/skills/csv-insights/SKILL.md) (Python analysis + JavaScript report; copy it to `<workspace>/.claude/skills/` to use it). Other frontmatter fields are ignored. Skills with invalid frontmatter, no description, a bad name or a `SKILL.md`
+Example: [`examples/skills/csv-insights`](../examples/skills/csv-insights/SKILL.md) (Python analysis + JavaScript report; copy it to `<key folder>/.skills/` or `.shared/.skills/` to use it). Other frontmatter fields are ignored. Skills with invalid frontmatter, no description, a bad name or a `SKILL.md`
 over 256 KB are skipped (warning). At most 200 skills. `allowed-tools` is applied by the proxy (see
 [proxy.md](proxy.md)); other MCP clients get it in `list_skills`/`load_skill`.
 
-Skills are **read-only** for the file tools: `.claude` and `.skills` are always hidden from them (whatever `MCP_EXCLUDE_NAMES`
+Skills are **read-only** for the file tools: `.skills` is outside the tool root of a default key folder and hidden
+in a custom one (`.claude`, `.skills`, `.sessions` and `.tools` are always excluded, whatever `MCP_EXCLUDE_NAMES`
 says), so a model cannot read them with `read_file` or change them with `write_file`. Only the skill tools read
-them, through `Resolver.for_skills` (excludes such as `.env`/`.git` and the symlink rules still apply inside skill
+them, through `Resolver.for_container` (excludes such as `.env`/`.git` and the symlink rules still apply inside skill
 folders; symlinked containers and skill folders are ignored). The tools need the key right `skills`
 (see [access-keys-and-rights.md](access-keys-and-rights.md)); they are never part of "all tools".
 
 | Tool | Args | Result |
 |---|---|---|
-| `list_skills` | – | `{skills: [{name, description, origin ("key"/"workspace"), allowed_tools?}], warnings?}` |
+| `list_skills` | – | `{skills: [{name, description, origin ("key"/"shared"), allowed_tools?}], warnings?}` |
 | `load_skill` | `name` | metadata `{name, description, origin, allowed_tools?, files, truncated?}` + SKILL.md body (without frontmatter; cut at `MCP_MAX_READ_BYTES`) |
 | `read_skill_file` | `name`, `path` (relative to the skill folder), `encoding`, `offset`, `max_bytes` | like `read_file`, plus `skill` |
 | `run_skill_script` | `name`, `path` (.js/.cjs/.mjs or .py in the skill), `args`, `workspace_root`, `timeout` | like `run_js`, plus `skill`, `workspace_root?` / `workspace?` |
@@ -186,20 +204,43 @@ folders; symlinked containers and skill folders are ignored). The tools need the
 
 `run_skill_script` additionally needs `run_code` and the runner. The run directory contains the skill folder as
 `skill/` and, with `workspace_root`, that directory of the key as `workspace/` (copied like `run_js` does); the script
-runs as `skill/<path>` with cwd = its directory. The key's grants apply (with `run_workspace` the key root is at
+runs as `skill/<path>` with cwd = its directory. The key's grants apply (with `run_workspace` the tool root is at
 `/workspace` instead of the `workspace/` copy). A key restricted to a skill list cannot see or load other skills
 ("unknown skill").
 
 `create_skill` needs the key right `create_skills` (plus `skills` and mode `read_write`) and writes
-`<key root>/.claude/skills/<name>/` – always the key root, also in session mode, so the skill is found by later
-requests (highest precedence). The server writes `SKILL.md` itself (frontmatter `name`, `description`,
+`<key folder>/.skills/<name>/` (mode 0700) – also in session mode, so the skill is found by later requests (highest
+precedence). The server writes `SKILL.md` itself (frontmatter `name`, `description`,
 `allowed-tools` from the arguments, then `instructions`), the supporting files first and `SKILL.md` last. Rules: the
-name must be covered by the key's `skills` right; a skill of that name (anywhere in the key's roots) or an existing
+name must be covered by the key's `skills` right; a skill of that name (key folder or `.shared`) or an existing
 folder is refused unless `overwrite` – then `SKILL.md` and the given files are replaced and other files of the folder
-stay; a skill of the same name at the workspace root is never changed but shadowed for this key (`shadows`). File
+stay; a shared skill of the same name is never changed but shadowed for this key (`shadows`). File
 paths are checked like other skill paths (no `..`, excludes such as `.env`, no symlinks; `SKILL.md` itself only via
 `instructions`); each file is limited by `MCP_MAX_WRITE_BYTES`, `SKILL.md` also by 256 KB. The access log keeps the
 name, description and file paths, never `instructions` or file contents.
+
+## Temporary tools
+
+A temporary tool is a script the model wrote and wants to run again later (also in other conversations), but that
+is not (yet) a skill: `<key folder>/.tools/<name>/` with a `TOOL.md` (frontmatter `name`, `description`, `entry`,
+`runtime`; body = usage notes) and the script with its files. Like skills they are invisible to the file tools.
+
+| Tool | Writes | Args | Result |
+|---|---|---|---|
+| `save_temp_tool` | ✓ | `name`, `description`, `entry` (one of the files, .py/.js/.cjs/.mjs), `files` (`[{path, content, encoding?}]`, max. 50), `usage?`, `overwrite` | `{temp_tool, replaced, entry, size, expires_in_days, note}` |
+| `list_temp_tools` | | – | `{temp_tools: [{name, description, runtime, uses, created_at, last_used_at, expires_at, bytes}], ttl_days}` |
+| `run_temp_tool` | | `name`, `args`, `workspace_root`, `timeout` | like `run_skill_script` (the tool folder is `tool/` in the sandbox), plus `temp_tool` |
+| `promote_temp_tool` | ✓ | `name`, `instructions?`, `description?` | the result of `create_skill` plus `promoted_from`; the temporary tool is deleted |
+| `delete_temp_tool` | ✓ | `name` | `{temp_tool, deleted}` |
+
+Rights: all five need `run_code` (and the runner); the writing ones need mode `read_write`; `promote_temp_tool`
+also needs `skills` and `create_skills`. A name must not be the name of one of the key's skills. Limits:
+`MCP_TEMP_TOOL_MAX` per key, `MCP_TEMP_TOOL_MAX_BYTES` per tool, each file `MCP_MAX_WRITE_BYTES`. Usage is tracked in
+the table `temp_tools` (not in the folder, so a script cannot change it): `save_temp_tool` and `run_temp_tool` set
+the last use and count it, listing does not. The hourly cleanup deletes tools unused for `MCP_TEMP_TOOL_TTL_DAYS`
+(default 30) with their folder; a folder without a row (copied in by hand) gets one when it is found and expires
+from then on. A key's temporary tools are shared by all its sessions. The access log keeps names, descriptions and
+file paths, never `usage` or file contents. The proxy lists the key's temporary tools in the system prompt.
 
 Tools with long text (`read_file`, `read_document`, `load_skill`, `read_skill_file`, `fetch_url`, `fetch_url_markdown`) return two text blocks: first JSON metadata
 (with `"content_follows"`), then the unescaped text – easier for LLMs to read.
