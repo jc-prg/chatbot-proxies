@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.3.7 — 2026-12-23
+
+- View context: the app can add free `details` (up to 6 short texts) to the `[View: …]` line; Kanban uses them for the
+  mail view (account, folder, marked mails) and for opened events / mails (`Record mail …`, `Record event …`)
+- Chat notices look alike: hints in amber ("taking longer than usual" with Cancel, session closing, answer
+  incomplete), errors in red, successes in green — tinted box with a coloured bar on the left
+
 ## v0.3.6 — 2026-12-23
 
 - Ollama backend: only a 401 from the Ollama proxy counts as a rejected key. A 403 (the MCP key lacks a right,
