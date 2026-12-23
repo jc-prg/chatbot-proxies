@@ -52,6 +52,7 @@ work – exactly one of:
   tools then see that folder as their root (`.`). The conversation is stored next to it in
   `.sessions/<id>/transcript.jsonl`, outside the tool root, so the model can neither read nor change it. The key
   has no persistent workspace (a default folder of a session key has no `workspace/`).
+  A path that starts with `workspace/` or `files/` means the root itself (`workspace/a.png` = `a.png`; also `workspace` / `files` alone), so such a folder can never be created there and an old one is not listed: models took the `workspace:` link prefix or the folder name `files` for a subfolder and saved files where neither they nor the chat client looked. The proxy's session note tells the model to save files flat in the root (no subfolders unless asked; uploads stay in `uploads/`).
 
 `.sessions/` is a server folder: in a default key folder it lies next to `workspace/` (outside the tool root), in a
 custom folder it is hidden like every dot entry; the admin folder picker and live mounts of the code runner never

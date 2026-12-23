@@ -76,7 +76,7 @@ GENERATE_IMAGE_TOOL = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {
         "prompt": {"type": "string", "description": "Detailed description of the image in English: subject, "
                    "setting, style, lighting, camera/perspective. The image model does not see the conversation."},
-        "path": {"type": "string", "description": "Workspace path of the new PNG file, e.g. 'images/red-apple.png'. "
+        "path": {"type": "string", "description": "Workspace path of the new PNG file, e.g. 'red-apple.png'. "
                  "Must end with .png and must not exist yet."},
         "width": {"type": "integer", "description": "Width in pixels, 256-1536 (default 1024)."},
         "height": {"type": "integer", "description": "Height in pixels, 256-1536 (default 1024)."}},
@@ -112,7 +112,11 @@ HEARTBEAT_SECONDS = 15.0
 # appended to the tool rules in session mode
 SESSION_NOTE = ("File mode: session. The workspace root of the file tools is this conversation's own working "
                 "directory; it starts empty and is kept with the conversation (other workspace folders are not "
-                "visible). Save files for the user there.")
+                "visible). Save every file for the user directly in this root with a plain file name, e.g. "
+                "'report.md' or 'red-apple.png' (also with generate_image) – no subfolders, unless the user asks "
+                "for them. There is no folder 'workspace' or 'files': a path starting with 'workspace/' or 'files/' "
+                "means the root itself. Uploaded files are in 'uploads/'. Link a file by the same path: "
+                "[report.md](workspace:report.md).")
 
 Emit = Optional[Callable[[dict], Awaitable[None]]]
 
@@ -1306,9 +1310,12 @@ def build_app(cfg: Config, ollama: Optional[Ollama] = None, bridge: Optional[Mcp
             return err(ProxyError(500, "internal_error", str(e)))
 
     async def get_file(request: Request) -> Response:
-        """A workspace file as download (read_file in chunks; the MCP server checks and logs every read)."""
+        """A workspace file as download (read_file in chunks; the MCP server checks and logs every read).
+        With info=1 only whether it exists, as JSON (file_info; the chat client marks links to missing files)."""
         async def work(mcp):
             path = files.clean_path(request.query_params.get("path"))
+            if request.query_params.get("info") in ("1", "true"):
+                return JSONResponse(await files.workspace_file_info(mcp, path), headers={"Cache-Control": "no-store"})
             data = await files.read_workspace_file(mcp, path, cfg.file_max_bytes)
             return Response(data, media_type=files.media_type(path),
                             headers={"Content-Disposition": files.content_disposition(path),

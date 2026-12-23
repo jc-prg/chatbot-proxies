@@ -71,7 +71,8 @@ A key works in exactly **one** file mode, the right `file_mode`:
 - **session**: the tools work only in `<folder>/.sessions/<id>/files/`. Every file tool request needs
   `X-MCP-Session`; without it the file tools are refused. The key never sees a persistent workspace. A default
   folder of a session key has no `workspace/` at all. In a custom folder the user files (everything that is not a
-  dot entry) are not reachable by the key's tools.
+  dot entry) are not reachable by the key's tools. Files go flat into `files/`: a path starting with
+  `workspace/` or `files/` means the root (`sessions.SESSION_ROOT_ALIASES`, `Resolver.root_aliases`).
 
 Changing the file mode of a key keeps all data. The other mode's data is just not reachable until the mode is
 changed back.

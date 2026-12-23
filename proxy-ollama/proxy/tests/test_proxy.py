@@ -671,6 +671,25 @@ def test_file_download_errors(client, path, status, code):
     assert (r.status_code, r.json()["code"]) == (status, code)
 
 
+def test_file_info_checks_without_reading(cfg):
+    bridge = FakeBridge(("read_file", "file_info"))
+    bridge.files["report.md"] = b"hello"
+    client = TestClient(build_app(cfg, bridge=bridge))
+    assert client.get("/file?path=report.md&info=1").status_code == 401
+    r = client.get("/file?path=report.md&info=1", headers=H)
+    assert r.status_code == 200 and r.json() == {"path": "report.md", "type": "file", "size": 5}
+    r = client.get("/file?path=gone.md&info=1", headers=H)
+    assert (r.status_code, r.json()["code"]) == (404, "file_not_found")
+    assert not [n for n, _ in bridge.calls if n == "read_file"]
+    r = TestClient(build_app(cfg, bridge=FakeBridge(("read_file",)))).get("/file?path=report.md&info=1", headers=H)
+    assert (r.status_code, r.json()["code"]) == (403, "file_denied")
+
+
+def test_session_note_says_files_go_flat_into_the_root():
+    from app.main import SESSION_NOTE
+    assert "no subfolders" in SESSION_NOTE and "'workspace/'" in SESSION_NOTE and "'files/'" in SESSION_NOTE
+
+
 def test_file_download_size_limit(cfg, bridge):
     cfg.file_max_bytes = 10
     bridge.files["big.bin"] = b"x" * 11

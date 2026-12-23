@@ -68,8 +68,12 @@ class Resolver:
     """Resolves tool paths inside one root (<workspace>/<subdir>)."""
 
     def __init__(self, workspace: Path, subdir: str, excludes: list[str], follow_symlinks: bool = False,
-                 _exempt: tuple[int, int] = (0, 0), protected: tuple[str, ...] = ()):
+                 _exempt: tuple[int, int] = (0, 0), protected: tuple[str, ...] = (),
+                 root_aliases: tuple[str, ...] = ()):
         self.workspace = Path(os.path.realpath(workspace))
+        # names that stand for the root itself as a path's first components (session mode: 'workspace/x' and
+        # 'files/x' are 'x'); such a folder can never be created below the root
+        self.root_aliases = tuple(n.lower() for n in root_aliases)
         self.excludes = excludes
         self.follow_symlinks = follow_symlinks
         self.protected = tuple(n.lower() for n in protected)
@@ -120,6 +124,8 @@ class Resolver:
     def resolve(self, rel: str) -> Path:
         """Absolute, checked path for a relative tool path. The target need not exist."""
         parts = split_rel(rel)
+        while parts and parts[0].lower() in self.root_aliases:
+            parts = parts[1:]
         for p in parts:
             if is_excluded(p, self.excludes):
                 raise NotFound(f"not found: {rel}")
@@ -147,6 +153,8 @@ class Resolver:
 
     def visible(self, name: str, parent: Path | None = None) -> bool:
         """Whether a directory entry is shown. parent = the directory it is in (None = the root)."""
+        if self.root_aliases and (parent is None or parent == self.root) and name.lower() in self.root_aliases:
+            return False        # unreachable: the name stands for the root (resolve())
         return not (name.startswith(TMP_PREFIX) or is_excluded(name, self.excludes))
 
     def is_protected(self, p: Path) -> bool:

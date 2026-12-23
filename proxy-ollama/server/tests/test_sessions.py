@@ -61,6 +61,22 @@ def test_session_resolver_and_hiding(settings, workspace, project):
         normalize_rights({"folder": "proj/.sessions"})
 
 
+def test_session_resolver_maps_workspace_and_files_to_the_root(settings):
+    db = Database(settings.db_path)
+    kc = make_kc(settings, file_mode="session")
+    row = db.get_session(sessions.create(db, settings, kc)["id"])
+    res = sessions.resolver(settings, kc, row)
+    for rel in ("workspace/a.png", "files/a.png", "Workspace/files/a.png", "./workspace/a.png", "a.png"):
+        assert res.resolve(rel) == res.root / "a.png"
+    assert res.resolve("workspace") == res.root and res.rel(res.resolve("files/sub/b.md")) == "sub/b.md"
+    assert res.resolve("sub/workspace/c.md") == res.root / "sub" / "workspace" / "c.md"   # only at the start
+    (res.root / "workspace").mkdir()          # left from before: never listed
+    assert not res.visible("workspace") and res.visible("workspace", res.root / "sub") and res.visible("a.png")
+    # a workspace resolver keeps a real folder named workspace
+    ws = folders.workspace_resolver(make_kc(settings))
+    assert ws.resolve("workspace/a.png") == ws.root / "workspace" / "a.png" and ws.visible("workspace")
+
+
 def test_file_mode_right():
     assert normalize_rights({})["file_mode"] == "workspace"
     assert normalize_rights({"file_mode": "session"})["file_mode"] == "session"

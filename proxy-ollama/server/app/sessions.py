@@ -168,16 +168,20 @@ def purge_expired(db: Database, settings: Settings) -> int:
 
 
 # ---------------------------------------------------------------------------- content
+SESSION_ROOT_ALIASES = ("workspace", "files")
+
 
 def resolver(settings: Settings, kc_or_excludes, row: dict) -> Resolver:
     """The session's files directory as tool root. The server-built components '.sessions', id and 'files' are not
-    checked against the excludes; the key folder (validated when it was set) and everything below the root are."""
+    checked against the excludes; the key folder (validated when it was set) and everything below the root are.
+    'workspace/…' and 'files/…' mean the root (SESSION_ROOT_ALIASES): models take the 'workspace:' link prefix or the
+    folder name for a subfolder, and files then land where neither they nor the chat client look."""
     excludes = kc_or_excludes.excludes if isinstance(kc_or_excludes, KeyContext) else kc_or_excludes
     if not valid_id(row.get("id")) or not row.get("folder"):
         raise NotFound("session not found")
     n = len(row["folder"].split("/"))
     return Resolver(settings.workspace, subdir(row["folder"], row["id"]), excludes, settings.follow_symlinks,
-                    _exempt=(n, n + 3))
+                    _exempt=(n, n + 3), root_aliases=SESSION_ROOT_ALIASES)
 
 
 def append_turn(db: Database, settings: Settings, row: dict, turn: dict) -> int:

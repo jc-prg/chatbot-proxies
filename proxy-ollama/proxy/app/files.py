@@ -119,6 +119,23 @@ async def read_workspace_file(mcp: McpTools, path: str, max_bytes: int) -> bytes
             return bytes(out)
 
 
+async def workspace_file_info(mcp: McpTools, path: str) -> dict:
+    """Whether a workspace file exists, without reading it (file_info): {path, type, size?, modified}.
+    A missing file raises file_not_found (404), like read_workspace_file."""
+    if "file_info" not in mcp.tools:
+        raise ProxyError(403, "file_denied", "file_info is not permitted for this MCP key")
+    text, ok = await mcp.call("file_info", {"path": path}, truncate=False)
+    if not ok:
+        raise tool_error(text, "file_error")
+    try:
+        info = json.loads(text)
+    except ValueError:
+        raise ProxyError(502, "mcp_error", "file_info returned no JSON")
+    if not isinstance(info, dict):
+        raise ProxyError(502, "mcp_error", "file_info returned no object")
+    return {k: info[k] for k in ("path", "type", "size", "modified") if k in info}
+
+
 async def write_upload(mcp: McpTools, name: str, data: bytes) -> dict:
     if "write_file" not in mcp.tools:
         raise ProxyError(403, "upload_not_permitted", "write_file is not permitted for this MCP key "
