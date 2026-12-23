@@ -9,3 +9,4 @@ __pycache__/
 # proxy-ollama runtime data (also in proxy-ollama/.gitignore)
 proxy-ollama/data/
 proxy-ollama/workspace/
+.claude/settings.local.json
