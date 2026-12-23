@@ -2,6 +2,31 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
+## v0.2.0 — 2026-12-23
+
+Fresh start: the data layout changed and there is no migration (see `docs/dir-structure.md`). Point `MCP_DATA_ROOT`
+at an empty directory and create the keys again (`init-keys.sh`, admin frontend).
+
+- **Data root** `MCP_DATA_ROOT` (replaces `MCP_WORKSPACE_DIR`) with `.shared/` (skills and `CLAUDE.md` for all keys),
+  `.trash/` and one folder per access key: by default `mcpk_<prefix>/` with `workspace/` inside, or a custom folder
+  (right `folder`) in which every dot entry is hidden and `CLAUDE.md` / `WORKSPACE.md` are read-only. Key folders
+  can't overlap.
+- **File mode** right `file_mode`: a key works either in its workspace or in per-session folders. Conversations are
+  recorded in `<key folder>/.sessions/<id>/transcript.jsonl` in both modes.
+- **Skills** are found in `<key folder>/.skills` and `.shared/.skills` (`.claude/skills` is no longer read).
+- **Context:** `CLAUDE.md` / `WORKSPACE.md` of the key folder and `.shared/CLAUDE.md` go into the proxy's system prompt
+  (`GET /context`; `/run` field `context: false` turns it off; limit `MCP_CONTEXT_MAX_BYTES`). The admin API edits
+  them.
+- **Temporary tools:** `save_temp_tool`, `list_temp_tools`, `run_temp_tool`, `promote_temp_tool`, `delete_temp_tool`
+  (right `run_code`). They are kept in `<key folder>/.tools/` and deleted after `MCP_TEMP_TOOL_TTL_DAYS` (30) without use.
+- **Proxy:** `file_mode: "workspace"` is accepted as an alias of `"directory"`; asking for the file mode the key
+  doesn't use gets 403 `file_mode_not_allowed`; `session_id` works in both modes; the key's temporary tools are listed
+  in the system prompt.
+- **Admin:** now called "Ollama Proxy Admin". New: copy a key (same settings, own folder, its context files), a custom
+  folder picker, and a file mode choice. Deleting a key can move its data to `.trash/`. Row actions are icon buttons
+  with tooltips.
+- **CLI / scripts:** `create-key.sh <name> [mode] [folder] [workspace|session]`, `init-keys.sh [mode] [folder]`.
+
 ## v0.1.5 — 2026-12-23
 
 - `GET /health?deep=1` checks the MCP server with the key a run would use: the client's `X-MCP-Key` (or test
