@@ -17,6 +17,26 @@ function el(tag, attrs = {}, ...children) {
   return e;
 }
 
+// icon buttons: the label is the tooltip (title) and the accessible name; path data on a 24×24 grid (stroked)
+const ICONS = {
+  edit: "M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  logs: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  disable: "M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0",
+  enable: "M8 5v14l11-7z",
+  test: "M14 3h7v7M21 3l-9 9M19 14v6H4V5h6",
+  plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+  open: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+};
+function iconButton(icon, label, attrs = {}) {
+  const b = el("button", { type: "button", "aria-label": label, title: label, ...attrs,
+    class: "icon-btn" + (attrs.class ? " " + attrs.class : "") });
+  b.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="${ICONS[icon]}" fill="none"`
+    + ` stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return b;
+}
+
 const fmtTime = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : "–");
 const fmtUptime = (sec) => {
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
@@ -63,7 +83,7 @@ async function loadLoginInfo() {
   try {
     const res = await fetch("/health", { cache: "no-store" });
     const data = await res.json();
-    $("login-version").textContent = data.version ? `MCP Workspace v${data.version}` : "MCP Workspace";
+    $("login-version").textContent = data.version ? `Ollama Proxy Admin v${data.version}` : "Ollama Proxy Admin";
     status.className = "login-status ok";
     status.textContent = "server running";
   } catch {
@@ -133,9 +153,10 @@ async function loadKeys() {
         el("div", { class: "muted small" }, k.last_used_at ? "used " + fmtTime(k.last_used_at) : "never used")),
       el("td", { class: "num" }, `${k.calls_24h} / `, el("span", { class: k.failures_24h ? "error" : "" }, k.failures_24h)),
       el("td", { class: "actions" },
-        el("button", { onclick: () => openEditor(k) }, "Edit"), " ",
-        el("button", { onclick: () => showLogsFor(k.id) }, "Logs"), " ",
-        el("button", { onclick: () => toggleKey(k) }, k.enabled ? "Disable" : "Enable"), " ",
+        iconButton("edit", "Edit", { onclick: () => openEditor(k) }),
+        iconButton("copy", "Copy – a new key with the same settings", { onclick: () => openEditor(null, k) }),
+        iconButton("logs", "Logs of this key", { onclick: () => showLogsFor(k.id) }),
+        iconButton(k.enabled ? "disable" : "enable", k.enabled ? "Disable" : "Enable", { onclick: () => toggleKey(k) }),
         testClientButton(k, expired))));
   }
   const sel = $("l-key");
@@ -161,10 +182,10 @@ function testClientButton(k, expired) {
   const why = !state.config.config.test_sessions_enabled
     ? "Test sessions are off: set TEST_SESSION_SECRET (scripts/init-env.sh) and restart the stack"
     : !k.enabled ? "The key is disabled" : expired ? "The key has expired" : null;
-  return el("button", {
-    onclick: () => openTestClient(k), disabled: !!why,
-    title: why || "Open the proxy's test client with this key's rights – no proxy key or MCP key needed",
-  }, "Test client");
+  const b = iconButton("test", why ? "Test client: " + why
+    : "Test client – opens the proxy's test client with this key's rights (no proxy key or MCP key needed)",
+    { onclick: () => openTestClient(k), disabled: !!why });
+  return b;
 }
 
 async function openTestClient(k) {
@@ -428,16 +449,26 @@ function syncAllTools() {
   $("f-tools").querySelectorAll("input").forEach((i) => { i.disabled = all; if (all) i.checked = true; });
 }
 
-function openEditor(k) {
+// copyOf: a key whose settings the new key starts with ("Copy"); the copy gets its own folder (a custom folder
+// cannot be shared) and the source's CLAUDE.md / WORKSPACE.md, no files, sessions, skills or temporary tools
+function openEditor(k, copyOf) {
   state.editing = k || null;
-  const r = k ? k.rights : state.config.default_rights;
-  $("edit-title").textContent = k ? `Edit key “${k.name}”` : "New key";
-  $("f-name").value = k ? k.name : "";
-  $("f-description").value = k ? k.description : "";
-  $("f-expires").value = toLocalInput(k && k.expires_at);
-  $("f-enabled").checked = k ? k.enabled : true;
+  state.copyOf = !k && copyOf ? copyOf : null;
+  const src = k || state.copyOf;
+  const r = src ? src.rights : state.config.default_rights;
+  $("edit-title").textContent = k ? `Edit key “${k.name}”` : state.copyOf ? `Copy of key “${state.copyOf.name}”` : "New key";
+  $("f-name").value = k ? k.name : state.copyOf ? `${state.copyOf.name} (copy)` : "";
+  $("f-description").value = src ? src.description : "";
+  $("f-expires").value = toLocalInput(src && src.expires_at);
+  $("f-enabled").checked = src ? src.enabled : true;
   $("f-mode").value = r.mode;
-  $("f-subdir").value = r.folder || "";
+  $("f-subdir").value = k ? r.folder || "" : "";
+  $("f-copy-note").hidden = !state.copyOf;
+  if (state.copyOf) {
+    $("f-copy-note").textContent = `Starts with the settings of “${state.copyOf.name}”. The copy gets its own folder`
+      + (state.copyOf.rights.folder ? ` (the custom folder “/${state.copyOf.rights.folder}” cannot be shared)` : "")
+      + " and its CLAUDE.md / WORKSPACE.md; files, sessions, skills and temporary tools are not copied.";
+  }
   $("f-fm-directory").checked = r.file_mode !== "session";
   $("f-fm-session").checked = r.file_mode === "session";
   $("f-fm-hint").hidden = true;
@@ -468,7 +499,7 @@ function openEditor(k) {
   state.skillsFound = [];
   state.skillWarnings = [];
   renderSkills();
-  if (k) loadKeySkills(k.id);
+  if (src) loadKeySkills(src.id);
   $("edit-danger").hidden = !k;
   $("edit-error").textContent = "";
   $("dir-picker").hidden = true;
@@ -560,7 +591,9 @@ async function saveKey(ev) {
     if (state.editing) {
       await api("PATCH", `/api/keys/${state.editing.id}`, data);
     } else {
+      if (state.copyOf) data.copy_of = state.copyOf.id;
       const res = await api("POST", "/api/keys", data);
+      state.copyOf = null;
       showSecret(res.secret);
     }
     state.editorBaseline = null;
@@ -836,8 +869,8 @@ function serverCard(s) {
       el("strong", {}, s.name),
       s.enabled ? el("span", { class: "badge ok" }, "enabled") : el("span", { class: "badge off" }, "disabled"),
       el("span", { class: "spacer" }),
-      el("button", { onclick: () => testServer(s) }, "Test"),
-      el("button", { onclick: () => openServerEditor(s) }, "Edit")),
+      iconButton("plug", "Test – connect and list the tools now", { onclick: () => testServer(s) }),
+      iconButton("edit", "Edit", { onclick: () => openServerEditor(s) })),
     s.description ? el("div", { class: "muted small" }, s.description) : null,
     el("div", { class: "server-kv" },
       ...row("URL", el("code", {}, s.url)),
@@ -1034,8 +1067,9 @@ async function loadSessions() {
     el("td", {}, fmtTime(s.expires_at), el("div", { class: "muted small" }, ttlLeft(s.expires_at))),
     el("td", {}, s.turns),
     el("td", {}, fmtBytes(s.bytes)),
-    el("td", {}, el("button", { onclick: () => openSession(s.id) }, "Open"), " ",
-      el("button", { class: "danger", onclick: () => deleteSession(s.id, false) }, "Delete"))))
+    el("td", { class: "actions" }, iconButton("open", "Open – conversation and files", { onclick: () => openSession(s.id) }),
+      iconButton("trash", "Delete the session with its folder and conversation",
+        { class: "danger", onclick: () => deleteSession(s.id, false) }))))
     : [el("tr", {}, el("td", { colspan: 8, class: "muted" }, "No sessions."))]));
 }
 
@@ -1318,6 +1352,12 @@ $("edit-form").addEventListener("submit", saveKey);
 $("edit-cancel").addEventListener("click", leaveEditor);
 initEditorLayout();
 $("edit-rotate").addEventListener("click", rotateKey);
+$("edit-copy").addEventListener("click", () => {
+  if (editorDirty() && !confirm("Copy the saved settings of this key? Unsaved changes are discarded.")) return;
+  const k = state.editing;
+  state.editorBaseline = null;
+  openEditor(null, k);
+});
 $("edit-delete").addEventListener("click", deleteKey);
 $("f-alltools").addEventListener("change", syncAllTools);
 $("f-allmodels").addEventListener("change", syncAllModels);

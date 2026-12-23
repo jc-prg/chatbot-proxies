@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP Workspace – Admin</title>
+<title>Ollama Proxy Admin</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
-  <h1>MCP Workspace <span class="muted">Admin</span><span id="view-title" class="view-title"></span></h1>
+  <h1>Ollama Proxy <span class="muted">Admin</span><span id="view-title" class="view-title"></span></h1>
   <div id="menu-wrap" class="menu-wrap" hidden>
     <button type="button" id="menu-btn" class="burger" aria-haspopup="true" aria-expanded="false" aria-controls="nav"
       title="Menu" aria-label="Menu"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
@@ -40,7 +40,7 @@
       <button type="submit" class="primary block">Sign in</button>
     </form>
     <div class="login-foot small muted">
-      <span id="login-version">MCP Workspace</span>
+      <span id="login-version">Ollama Proxy Admin</span>
       <span id="login-status" class="login-status"></span>
     </div>
   </section>
@@ -101,6 +101,7 @@
             <span id="edit-dirty" class="muted small" hidden>● unsaved changes</span>
             <p id="edit-error" class="error"></p>
             <div id="edit-danger" class="actions-row" hidden>
+              <button type="button" id="edit-copy" title="New key with the same settings">Copy key</button>
               <button type="button" id="edit-rotate">Rotate key</button>
               <button type="button" id="edit-delete" class="danger">Delete key</button>
             </div>
@@ -111,6 +112,7 @@
           <section class="card esec" data-sec="general">
             <header class="esec-head"><h3>General</h3><span class="esec-sum"></span></header>
             <div class="esec-body">
+              <p id="f-copy-note" class="hint" hidden></p>
               <div class="cols cols-3">
                 <label class="span-2">Name <input id="f-name" required maxlength="100"></label>
                 <label>Expires <span class="muted small">(empty = never)</span><input id="f-expires" type="datetime-local"></label>

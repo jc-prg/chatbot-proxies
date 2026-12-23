@@ -95,6 +95,24 @@ def test_default_folder_is_created(servers, data_root):
     assert not (data_root / key["folder"]).exists() and (data_root / out["trash"] / "workspace" / "a.txt").exists()
 
 
+def test_copy_of_a_key(servers, data_root):
+    mcp_url, admin_url = servers
+    rights = {"mode": "read_write", "run_code": True, "skills": ["a"], "file_mode": "session"}
+    _, src = admin(admin_url, "POST", "/api/keys", json={"name": "src", "description": "d", "rights": rights})
+    src_dir = data_root / src["key"]["folder"]
+    (src_dir / "CLAUDE.md").write_text("be brief")
+    (src_dir / ".skills").mkdir()
+    status, cp = admin(admin_url, "POST", "/api/keys", json={"name": "src (copy)", "rights": src["key"]["rights"],
+                                                           "copy_of": src["key"]["id"]})
+    assert status == 201 and cp["copied_context"] == ["CLAUDE.md"] and cp["secret"] != src["secret"]
+    new_dir = data_root / cp["key"]["folder"]
+    assert cp["key"]["folder"] != src["key"]["folder"] and (new_dir / "CLAUDE.md").read_text() == "be brief"
+    assert not (new_dir / ".skills").exists()
+    assert cp["key"]["rights"]["skills"] == ["a"] and cp["key"]["rights"]["file_mode"] == "session"
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "copy_of": 99999})[0] == 404
+    assert admin(admin_url, "POST", "/api/keys", json={"name": "x", "copy_of": "1"})[0] == 400
+
+
 def test_model_right(servers):
     """The "models" right: validated on create/update, answered by GET /models on the MCP port, logged."""
     mcp_url, admin_url = servers

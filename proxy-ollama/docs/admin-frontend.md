@@ -1,6 +1,6 @@
 # Admin frontend
 
-`http://127.0.0.1:8766` (published on localhost only by default). Plain HTML/CSS/JS in `server/static/`, no build
+"Ollama Proxy Admin" at `http://127.0.0.1:8766` (published on localhost only by default). Plain HTML/CSS/JS in `server/static/`, no build
 step; it talks to the admin API described in [access-keys-and-rights.md](access-keys-and-rights.md).
 
 - **Sign in** with `MCP_ADMIN_TOKEN` (kept in `sessionStorage` for the tab). The dialog shows the version and whether the server answers (public `GET /health`, no token needed).
@@ -22,7 +22,13 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   leaves its state in `proxy-ollama/data/imagegen-autostart`; "unknown" until it was run once). The MCP server asks the proxy (`GET <MCP_OLLAMA_PROXY_URL>/status` with `OLLAMA_PROXY_API_KEY`), so the
   Ollama data are also available when the proxy runs on another host – set `MCP_OLLAMA_PROXY_URL` there.
 - **Access keys**: list with mode, folder (the default `mcpk_…` folder or the custom one, marked "(custom)"; "session mode" plus the key's session lifetime if set), tools (+ skills, + models for the proxy, + code with its grants), status, last use and calls/failures in the last 24 h. Actions:
-  Edit, Logs, Enable/Disable, *Test client*.
+  Edit, Copy, Logs, Enable/Disable, *Test client* – icon buttons, the label appears on mouseover (also the reason
+  why *Test client* is disabled). The row actions of MCP servers (Test, Edit) and sessions (Open, Delete) are icon
+  buttons as well.
+- **Copy** (also "Copy key" in the editor): opens the new-key form with the settings of that key (name "… (copy)",
+  same description, expiry, status and rights); the copy gets its own default folder (a custom folder cannot be
+  shared, so the folder field starts empty) and, on saving, the source's `CLAUDE.md` / `WORKSPACE.md`. Files,
+  sessions, skills and temporary tools are not copied. The new secret is shown once, as for a new key.
 - **Test client**: opens the proxy's test client (`proxy/static/client.html`) in a new tab with the rights of that key –
   no proxy key or MCP key has to be entered, and the key's secret is never revealed. The admin API issues a test
   session token (`POST /api/keys/{id}/test-session`, valid `MCP_TEST_SESSION_TTL`, at most until the key expires); it is
@@ -41,7 +47,7 @@ step; it talks to the admin API described in [access-keys-and-rights.md](access-
   and closes on its own and its state is remembered (Restrictions and Limits start collapsed). Tools
   have a quick selection (all / read-only tools / none) and a warning when write tools are selected for a
   read-only key; Limits show the server limits. Long explanations are in collapsible "About …" boxes. The actions
-  (Save, Cancel, "unsaved changes", Rotate, Delete) are below the overview. Delete asks a second time whether the
+  (Save, Cancel, "unsaved changes", Copy, Rotate, Delete) are below the overview. Delete asks a second time whether the
   key's data go to `.trash/` (the whole default folder; for a custom folder only its `.sessions`, `.skills`, `.tools`). On wide screens the header, the title
   row with the section view buttons and the left column stay in place and only the sections scroll (narrow screens
   scroll the whole page); leaving the editor with

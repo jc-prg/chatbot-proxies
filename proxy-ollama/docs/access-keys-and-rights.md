@@ -53,7 +53,7 @@ All endpoints need `Authorization: Bearer <MCP_ADMIN_TOKEN>`.
 | `GET /api/overview` | Start page: `areas` (summaries of keys, MCP servers, sessions, logs of the last 24 h), `mcp` (version, start time `started_at`, counts), `runner`, `proxy` (status of the services) |
 | `GET /api/config` | Effective server config, tool catalog, default rights |
 | `GET /api/keys` | Keys incl. `calls_24h`, `failures_24h`, `last_used_at` |
-| `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?}` → `{key, secret}` |
+| `POST /api/keys` | `{name, description?, enabled?, expires_at?, rights?, copy_of?}` → `{key, secret}`. `copy_of` (a key id, 404 if unknown): the new key is a copy – the frontend sends that key's settings, and the server copies its `CLAUDE.md` / `WORKSPACE.md` into the new default folder (`copied_context` lists them); files, sessions, skills and temporary tools are not copied |
 | `GET /api/keys/{id}` | One key |
 | `PATCH /api/keys/{id}` | Any of the fields above; `rights` is merged with the current rights |
 | `POST /api/keys/{id}/rotate` | New secret (old one stops working; also ends its test sessions) → `{key, secret}` |

@@ -8,6 +8,7 @@ import hmac
 import logging
 import os
 import re
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -256,6 +257,11 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
         name = str(data.get("name") or "").strip()
         if not name:
             raise ApiError(400, "'name' is required")
+        source = None
+        if data.get("copy_of") is not None:     # a copy of another key: its context files come along
+            if isinstance(data["copy_of"], bool) or not isinstance(data["copy_of"], int):
+                raise ApiError(400, "'copy_of' must be a key id")
+            source = key_or_404(data["copy_of"])
         rights = normalize_rights(data.get("rights"))
         check_folder(rights)
         check_servers(rights)
@@ -268,7 +274,28 @@ def build_admin_app(settings: Settings, db: Database, lifespan=None,
                                expires_at=_parse_expiry(data.get("expires_at")),
                                enabled=bool(data.get("enabled", True)), folder=prefix)
         prepare_folder(db.get_key(key_id))
-        return JSONResponse({"key": db.get_key(key_id), "secret": key}, status_code=201)
+        copied = copy_context(source, db.get_key(key_id)) if source else []
+        out: dict[str, Any] = {"key": db.get_key(key_id), "secret": key}
+        if source:
+            out["copied_context"] = copied
+        return JSONResponse(out, status_code=201)
+
+    def copy_context(source: dict, row: dict) -> list[str]:
+        """The source key's CLAUDE.md / WORKSPACE.md into the new key's default folder (a custom folder keeps
+        its own). Returns the names copied."""
+        kc = context_for(row, settings)
+        if kc.custom_folder:
+            return []
+        dest = folders.key_dir(settings, kc.folder)
+        copied = []
+        for name, path in folders.context_files(context_for(source, settings)):
+            if name in folders.CONTEXT_FILES and not (dest / name).exists():
+                try:
+                    shutil.copyfile(path, dest / name)
+                    copied.append(name)
+                except OSError as e:
+                    log.warning("copy of key %s: could not copy %s: %s", source["id"], name, e)
+        return copied
 
     async def get_key(request: Request) -> Response:
         return JSONResponse({"key": key_or_404(int(request.path_params["id"]))})
