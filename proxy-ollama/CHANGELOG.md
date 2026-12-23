@@ -2,6 +2,16 @@
 
 (Before the merge the versions were only tagged: v0.1.1 → tag `proxy-ollama-v0.1.1`.)
 
+## v0.3.0 — 2026-12-23
+
+- **Admin README per key folder**: every key folder has a note for the admin naming its key (name, id, prefix,
+  folder, file mode, description, created) – `README.md` in a default folder, `.README.md` in a custom one. No tool
+  or chat client can read it. Written when a key is created and at server start, updated on rename, rotate and
+  rights changes; moved to `.trash` with the key's data.
+- **Copy a key** now also copies its skills (`.skills/`, without symlinks).
+- **Copy an MCP server**: *Copy* button on the server card (API `copy_of`); the new server keeps the stored header
+  values unless new ones are typed, and no key is granted it.
+
 ## v0.2.0 — 2026-12-23
 
 Fresh start: the data layout changed and there is no migration (see `docs/dir-structure.md`). Point `MCP_DATA_ROOT`
