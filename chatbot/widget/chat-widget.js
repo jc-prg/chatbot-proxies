@@ -929,7 +929,12 @@
   const liveOpen = new Set();
 
   function renderLiveSteps(steps, mode, answering) {
-    const groups = stepGroups(steps).filter(g => mode !== 'thinking' || g.kind === 'think');
+    // "thinking only": all thinking steps form one box (the tool calls between them are not shown);
+    // key = index of the first thinking step — stable, the service only appends steps
+    const think = (steps || []).filter(s => s.kind === 'thinking');
+    const first = (steps || []).findIndex(s => s.kind === 'thinking');
+    const groups = mode !== 'thinking' ? stepGroups(steps)
+      : think.length ? [{ kind: 'think', steps: think, key: first + ':think' }] : [];
     const wrap = document.createElement('div');
     wrap.className = 'cv-sboxes';
     // die Antwort wird schon geschrieben → alle Gruppen sind abgeschlossen; sonst läuft die letzte noch
