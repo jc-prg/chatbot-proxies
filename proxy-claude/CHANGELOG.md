@@ -1,5 +1,13 @@
 # Changelog – proxy-claude
 
+## v0.1.2 — 2026-12-25
+
+- Chat workspaces for uploads (feature `workspace`): `POST /upload`, `GET /file`, `DELETE /workspace`, one folder per
+  conversation under `CLAUDE_SOCKET_WORKSPACE_DIR` (default `~/.local/state/claude-proxy/workspaces`), upload limit
+  `CLAUDE_SOCKET_UPLOAD_MAX_BYTES` (20 MB). A `/run` with `workspace` gives Claude the new MCP server
+  `workspace_mcp.py` (list / read / write / delete, only inside that folder). Folders untouched for 7 days are removed
+  at start. `install.sh` copies the new file.
+
 ## v0.1.1 — 2026-12-22
 
 First tagged version (0.1.0 was never tagged) in the combined repo: the chatbot's socket proxy (formerly `proxy/` of the chatbot repo) and the n8n
