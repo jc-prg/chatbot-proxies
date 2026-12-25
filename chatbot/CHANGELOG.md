@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.4.3 — 2026-12-25
+
+- Uploads with Claude: the system prompts name the MCP server `chat_workspace` (needs proxy-claude v0.1.3), so Claude
+  finds the tools for uploaded files.
+
 ## v0.4.2 — 2026-12-25
 
 - File uploads (📎 / drag & drop) now also work with Claude: the files go into a workspace of the conversation on
