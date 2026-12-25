@@ -5,7 +5,7 @@ conversation's workspace that socket_proxy.py creates (uploads land in <workspac
 
     workspace_mcp.py <workspace dir>
 
-socket_proxy.py adds it to every /run with a `workspace` (server name "workspace"), so profiles without built-in
+socket_proxy.py adds it to every /run with a `workspace` (server name "chat_workspace" — Claude Code reserves "workspace"), so profiles without built-in
 tools (Kanban: --tools "") can still work with uploaded files, and nothing outside the directory is reachable:
 every path is resolved (symlinks included) and must stay inside the root.
 
@@ -21,7 +21,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
-SERVER_INFO = {"name": "workspace", "version": "1.0.0"}
+SERVER_INFO = {"name": "chat_workspace", "version": "1.0.0"}
 DEFAULT_PROTOCOL = "2025-06-18"
 TEXT_MAX = 200_000            # characters returned by read_file (longer files are cut, with a note)
 IMAGE_MAX = 5 * 1024 * 1024   # bytes of an image returned as MCP image content

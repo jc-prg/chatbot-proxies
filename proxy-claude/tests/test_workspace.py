@@ -1,4 +1,4 @@
-"""Chat workspaces of the socket proxy (uploads, /file, DELETE /workspace, /run → MCP server "workspace") and the
+"""Chat workspaces of the socket proxy (uploads, /file, DELETE /workspace, /run → MCP server "chat_workspace") and the
 workspace MCP server itself (workspace_mcp.py: stays inside its directory)."""
 
 import base64
@@ -127,15 +127,15 @@ def test_run_adds_workspace_server(proxy, monkeypatch, tmp_path):
     monkeypatch.setattr(proxy.subprocess, "run", fake_run)
 
     out = proxy.run_claude("hi", None, None, workspace=WS)
-    srv = seen["cfg"]["mcpServers"]["workspace"]
+    srv = seen["cfg"]["mcpServers"]["chat_workspace"]
     assert srv["type"] == "stdio" and srv["args"] == [proxy.WORKSPACE_MCP, str(tmp_path / "ws" / WS)]
-    assert "--strict-mcp-config" in seen["cmd"] and "<mcp_config workspace>" in out["cli_command"]
+    assert "--strict-mcp-config" in seen["cmd"] and "<mcp_config chat_workspace>" in out["cli_command"]
     assert (tmp_path / "ws" / WS).is_dir()
 
     app = {"mcpServers": {"kanban": {"type": "http", "url": "http://x"}}}
     out = proxy.run_claude("hi", None, None, mcp_config=app, workspace=WS)
-    assert set(seen["cfg"]["mcpServers"]) == {"kanban", "workspace"}
-    assert "<mcp_config kanban, workspace>" in out["cli_command"]
+    assert set(seen["cfg"]["mcpServers"]) == {"kanban", "chat_workspace"}
+    assert "<mcp_config kanban, chat_workspace>" in out["cli_command"]
     assert app == {"mcpServers": {"kanban": {"type": "http", "url": "http://x"}}}, "caller's config unchanged"
 
     proxy.run_claude("hi", None, None)

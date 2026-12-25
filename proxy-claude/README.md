@@ -44,7 +44,7 @@ into the workdir, for profiles with `provision`); `GET /health[?deep=1]` (`featu
 hex chars from the chatbot, mode 700). `POST /upload?workspace=&name=` (raw body, ≤ `CLAUDE_SOCKET_UPLOAD_MAX_BYTES`)
 → `{path: "uploads/<ms>-<name>", name, size}`; `GET /file?workspace=&path=[&info=1]` (relative path, no escape via
 `..` / symlinks; 404 = missing); `DELETE /workspace?workspace=`. A `/run` with `workspace` adds the stdio MCP server
-`workspace` (`workspace_mcp.py <dir>`: `list_files`, `read_file` — text, images —, `write_file`, `delete_file`, nothing
+`chat_workspace` (Claude Code reserves the name `workspace`; `workspace_mcp.py <dir>`: `list_files`, `read_file` — text, images —, `write_file`, `delete_file`, nothing
 outside the folder) to the MCP config, so profiles without built-in tools (Kanban, `--tools ""`) can work with uploads;
 profiles with `Read` open PDFs via the absolute path `list_files` reports. Folders untouched for 7 days are removed
 when the proxy starts.

@@ -56,6 +56,8 @@ WORKSPACE_DIR = os.path.expanduser(env("CLAUDE_SOCKET_WORKSPACE_DIR")) or os.pat
 UPLOAD_MAX    = claude_cli.env_int("CLAUDE_SOCKET_UPLOAD_MAX_BYTES", default=20 * 1024 * 1024)
 WORKSPACE_MAX_AGE = 7 * 24 * 3600   # Sicherheitsnetz beim Start: Arbeitsbereiche, die so lange unberührt sind
 WORKSPACE_ID_RE = re.compile(r"[0-9a-f]{32}")
+# Name des MCP-Servers: "workspace" ist in Claude Code reserviert (wird still nicht geladen)
+WORKSPACE_SERVER = "chat_workspace"
 WORKSPACE_MCP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workspace_mcp.py")
 
 # Claude (mit Bash) bekommt nur eine reduzierte Umgebung: die gemeinsame .env enthält die Schlüssel aller Teile
@@ -216,14 +218,14 @@ def run_claude(prompt: str, claude_session_id: str | None, system_prompt: str | 
     mcp_config: MCP-Server der aufrufenden App (--mcp-config <Datei>, nach dem Lauf gelöscht).
     tools: ersetzt --tools aus CLAUDE_EXTRA_ARGS ("" = keine eingebauten Werkzeuge).
     isolated: Lauf im leeren ISOLATED_WORKDIR statt in CLAUDE_WORKDIR.
-    workspace: Id des Arbeitsbereichs des Gesprächs → MCP-Server "workspace" (workspace_mcp.py, nur dieses Verzeichnis).
+    workspace: Id des Arbeitsbereichs des Gesprächs → MCP-Server "chat_workspace" (workspace_mcp.py, nur dieses Verzeichnis).
     Gibt { "response": str, "claude_session_id": str } zurück.
     """
     cmd = [CLAUDE_BIN, "--print", "--dangerously-skip-permissions", "--output-format", "json", *_extra_args(tools)]
 
     if workspace:
         servers = dict((mcp_config or {}).get("mcpServers") or {})
-        servers["workspace"] = _workspace_server(ensure_workspace(workspace))
+        servers[WORKSPACE_SERVER] = _workspace_server(ensure_workspace(workspace))
         mcp_config = {**(mcp_config or {}), "mcpServers": servers}
 
     mcp_file = None

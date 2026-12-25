@@ -128,7 +128,7 @@ TEXTS = {
         "session_load_backend": "Frühere Sessions lassen sich nur mit einem Ollama-Modell laden.",
         "file_path_invalid": "Ungültiger Dateipfad.",
         "upload_too_large": "Die Datei ist größer als {mb} MB.",
-        "attachments_line": "[Hochgeladene Dateien im Arbeitsbereich des Gesprächs (Werkzeuge des MCP-Servers workspace): {files}]",
+        "attachments_line": "[Hochgeladene Dateien im Arbeitsbereich des Gesprächs (Werkzeuge des MCP-Servers chat_workspace): {files}]",
         "ollama_url_invalid": "Ollama-URL muss mit http:// oder https:// beginnen",
         "ollama_timeout_range": "Ollama-Timeout muss zwischen {min} und {max} s liegen",
         "ollama_rounds_range": "Tool-Budget (max. Tool-Runden) muss zwischen {min} und {max} liegen",
@@ -230,7 +230,7 @@ TEXTS = {
         "session_load_backend": "Earlier sessions can only be loaded with an Ollama model.",
         "file_path_invalid": "Invalid file path.",
         "upload_too_large": "The file is larger than {mb} MB.",
-        "attachments_line": "[Uploaded files in the conversation workspace (tools of the MCP server workspace): {files}]",
+        "attachments_line": "[Uploaded files in the conversation workspace (tools of the MCP server chat_workspace): {files}]",
         "ollama_url_invalid": "Ollama URL must start with http:// or https://",
         "ollama_timeout_range": "Ollama timeout must be between {min} and {max} s",
         "ollama_rounds_range": "Tool budget (max tool rounds) must be between {min} and {max}",
@@ -1186,7 +1186,7 @@ def _run_payload(prompt: str, claude_session_id: Optional[str], system_prompt: O
     if _mcp_enabled():
         payload["mcp_config"] = _mcp_config(mcp_state["key"], _mcp_url())
     if workspace:
-        payload["workspace"] = workspace   # Proxy: MCP-Server "workspace" nur für dieses Verzeichnis
+        payload["workspace"] = workspace   # Proxy: MCP-Server "chat_workspace" nur für dieses Verzeichnis
     return payload
 
 
@@ -1250,7 +1250,7 @@ async def _run_claude(job_id: str, message: str, session: dict, session_id: str,
             if missing:
                 fail(_t("proxy_outdated", missing=", ".join(missing), restart=PROXY_RESTART), "Proxy outdated")
                 return
-        # Arbeitsbereich (Uploads, MCP-Server workspace), wenn der Proxy ihn kann; ein älterer Proxy läuft ohne
+        # Arbeitsbereich (Uploads, MCP-Server chat_workspace), wenn der Proxy ihn kann; ein älterer Proxy läuft ohne
         try:
             workspace = _claude_workspace() if "workspace" in await _proxy_features() else None
         except httpx.HTTPError:

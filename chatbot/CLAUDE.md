@@ -64,7 +64,7 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   `<system_prompt N chars>`, `<mcp_config kanban>`).
 - **Uploads with Claude** (proxy feature `workspace`, `proxy-claude/README.md`): `chat_state.claude_workspace` (32 hex,
   `_claude_workspace()`, created by the first upload or the first run against a proxy that has the feature) goes as
-  `workspace` with every `/run`; the proxy adds its MCP server `workspace` (only that folder). `/api/chat/upload`,
+  `workspace` with every `/run`; the proxy adds its MCP server `chat_workspace` (only that folder; `workspace` is reserved by Claude Code). `/api/chat/upload`,
   `/file`, `/file/info` branch by backend: Claude → proxy `/upload` / `/file` over the socket (`_claude_files_ready()`:
   outdated proxy → `proxy_outdated`), Ollama unchanged. `attachments` of `/api/chat/message` only with a Claude
   workspace; the prompt gets `attachments_line` after the context line. `features.attach` for Claude =
