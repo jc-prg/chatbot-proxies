@@ -1,5 +1,10 @@
 # Changelog – proxy-claude
 
+## v0.1.3 — 2026-12-25
+
+- Uploads: the MCP server of the chat workspace is now called `chat_workspace` — Claude Code reserves the name
+  `workspace` and did not load it, so Claude could not open uploaded files. Update with `install.sh socket`.
+
 ## v0.1.2 — 2026-12-25
 
 - Chat workspaces for uploads (feature `workspace`): `POST /upload`, `GET /file`, `DELETE /workspace`, one folder per
