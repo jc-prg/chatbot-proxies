@@ -128,6 +128,7 @@ TEXTS = {
         "session_load_backend": "Frühere Sessions lassen sich nur mit einem Ollama-Modell laden.",
         "file_path_invalid": "Ungültiger Dateipfad.",
         "upload_too_large": "Die Datei ist größer als {mb} MB.",
+        "attachments_line": "[Hochgeladene Dateien im Arbeitsbereich des Gesprächs (Werkzeuge des MCP-Servers workspace): {files}]",
         "ollama_url_invalid": "Ollama-URL muss mit http:// oder https:// beginnen",
         "ollama_timeout_range": "Ollama-Timeout muss zwischen {min} und {max} s liegen",
         "ollama_rounds_range": "Tool-Budget (max. Tool-Runden) muss zwischen {min} und {max} liegen",
@@ -229,6 +230,7 @@ TEXTS = {
         "session_load_backend": "Earlier sessions can only be loaded with an Ollama model.",
         "file_path_invalid": "Invalid file path.",
         "upload_too_large": "The file is larger than {mb} MB.",
+        "attachments_line": "[Uploaded files in the conversation workspace (tools of the MCP server workspace): {files}]",
         "ollama_url_invalid": "Ollama URL must start with http:// or https://",
         "ollama_timeout_range": "Ollama timeout must be between {min} and {max} s",
         "ollama_rounds_range": "Tool budget (max tool rounds) must be between {min} and {max}",
@@ -925,7 +927,9 @@ def _cleanup():
 # pending: laufende Anfrage {job_id, started}; last_active: letzte gesendete Nachricht.
 CHAT_MAX_HISTORY = 80
 chat_state: dict = {"session_id": None, "history": [], "rev": 0, "pending": None,
-                    "last_active": 0.0, "usage": None, "ollama_session": None}
+                    "last_active": 0.0, "usage": None, "ollama_session": None,
+                    # Arbeitsbereich des Gesprächs beim Claude-Proxy (Uploads; Id = 32 Hex-Zeichen), None bis zum ersten Bedarf
+                    "claude_workspace": None}
 
 
 def _chat_push(entry: dict) -> None:
@@ -961,7 +965,8 @@ def _chat_out() -> dict:
         "features":   {"backend": _backend_of(active_model), "ollama": _ollama_active(), "think": _think_enabled(),
                        "think_ok": _model_name(active_model) not in no_think_models,
                        "live": config["ollama"].get("live", "steps"),
-                       "attach": _backend_of(active_model) == "ollama" and bool(config["ollama"]["tools"])},
+                       "attach": (bool(config["ollama"]["tools"]) if _backend_of(active_model) == "ollama"
+                                  else _claude_files_known())},
     }
 
 
@@ -1164,7 +1169,8 @@ def _mcp_config(key: str, url: str) -> dict:
         "type": "http", "url": url, "headers": {"Authorization": f"Bearer {key}"}}}}
 
 
-def _run_payload(prompt: str, claude_session_id: Optional[str], system_prompt: Optional[str], model: str) -> dict:
+def _run_payload(prompt: str, claude_session_id: Optional[str], system_prompt: Optional[str], model: str,
+                 workspace: Optional[str] = None) -> dict:
     """Body für POST /run des Proxys; mcp_config/tools nur bei Profilen, die sie brauchen."""
     payload = {
         "prompt": prompt,
@@ -1179,12 +1185,30 @@ def _run_payload(prompt: str, claude_session_id: Optional[str], system_prompt: O
         payload["isolated"] = True   # leeres Arbeitsverzeichnis statt CLAUDE_WORKDIR (Proxy)
     if _mcp_enabled():
         payload["mcp_config"] = _mcp_config(mcp_state["key"], _mcp_url())
+    if workspace:
+        payload["workspace"] = workspace   # Proxy: MCP-Server "workspace" nur für dieses Verzeichnis
     return payload
+
+
+def _claude_workspace() -> str:
+    """Id des Arbeitsbereichs des aktuellen Gesprächs beim Claude-Proxy (beim ersten Bedarf erzeugt)."""
+    if not chat_state["claude_workspace"]:
+        chat_state["claude_workspace"] = uuid.uuid4().hex
+    return chat_state["claude_workspace"]
+
+
+def _attachments_line(attachments: Optional[list]) -> str:
+    if not attachments:
+        return ""
+    files = ", ".join(_ctx_text(a["path"], 200) + (f" ({_ctx_text(a['name'], 120)})" if a.get("name") else "")
+                      for a in attachments)
+    return _t("attachments_line", files=files)
 
 
 # --- Background task ---
 
-async def _run_claude(job_id: str, message: str, session: dict, session_id: str, context_line: str = ""):
+async def _run_claude(job_id: str, message: str, session: dict, session_id: str, context_line: str = "",
+                      attachments: Optional[list] = None):
     claude_session_id = session["claude_session_id"]
     model_snapshot = active_model
     log_entry: dict = {
@@ -1226,10 +1250,16 @@ async def _run_claude(job_id: str, message: str, session: dict, session_id: str,
             if missing:
                 fail(_t("proxy_outdated", missing=", ".join(missing), restart=PROXY_RESTART), "Proxy outdated")
                 return
+        # Arbeitsbereich (Uploads, MCP-Server workspace), wenn der Proxy ihn kann; ein älterer Proxy läuft ohne
+        try:
+            workspace = _claude_workspace() if "workspace" in await _proxy_features() else None
+        except httpx.HTTPError:
+            workspace = None   # Proxy nicht erreichbar: /run unten meldet es
+        head = "\n".join(x for x in (context_line, _attachments_line(attachments) if workspace else "") if x)
         payload = _run_payload(
-            f"{context_line}\n\n{message}" if context_line else message, claude_session_id,
+            f"{head}\n\n{message}" if head else message, claude_session_id,
             await _render_system_prompt(session.get("app_url", "")) if not claude_session_id else None,
-            model_snapshot)
+            model_snapshot, workspace)
         # Etwas Luft über dem Proxy-Timeout, damit dessen 504 mit Meldung ankommt
         async with _proxy_client(config["proxy"], timeout + 30) as client:
             r = await client.post("/run", json=payload)
@@ -1958,7 +1988,9 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
     chat_state["last_active"] = time.time()
     chat_state["pending"] = {"job_id": job_id, "started": time.time()}
     use_ollama = _backend_of(active_model) == "ollama"
-    attachments = ollama_backend.clean_attachments(req.attachments) if use_ollama else []
+    # Anhänge: Ollama → Session-Ordner des Ollama-Proxys; Claude → Arbeitsbereich des Claude-Proxys (nur mit einem)
+    attachments = (ollama_backend.clean_attachments(req.attachments)
+                   if use_ollama or chat_state["claude_workspace"] else [])
     # Anhänge im Verlaufseintrag: das Widget zeigt sie als Links unter der Frage (in allen Browsern)
     _chat_push({"role": "user", "text": req.message.strip(),
                 **({"attachments": [{"path": a["path"], "name": a.get("name") or a["path"].rsplit("/", 1)[-1]}
@@ -1979,7 +2011,7 @@ async def chat(req: ChatRequest, x_api_key: Optional[str] = Header(default=None)
                                                ollama_backend.clean_location(req.location)))
     else:
         task = asyncio.create_task(_run_claude(job_id, req.message.strip(), session, session_id,
-                                               _context_line(req.context)))
+                                               _context_line(req.context), attachments))
     tasks[job_id] = task
     if use_ollama and ollama_switch.configured():   # Keepalive sofort verlängern, nicht erst im nächsten Intervall
         beat = asyncio.create_task(_heartbeat_safe())
@@ -2036,8 +2068,25 @@ def _chat_reset() -> None:
     if chat_state["session_id"]:
         sessions.pop(chat_state["session_id"], None)
     logs.clear()   # eine abgebrochene Anfrage schreibt danach nur noch in ihren (entfernten) Eintrag
+    workspace = chat_state.get("claude_workspace")
     chat_state.update(session_id=None, history=[], pending=None, last_active=0.0, usage=None,
-                      ollama_session=None, rev=chat_state["rev"] + 1)
+                      ollama_session=None, claude_workspace=None, rev=chat_state["rev"] + 1)
+    if workspace:   # Uploads und Dateien des Gesprächs beim Claude-Proxy löschen (bei jedem Reset)
+        try:
+            t = asyncio.get_running_loop().create_task(_delete_claude_workspace(workspace))
+        except RuntimeError:
+            return   # kein Event-Loop (Tests): der Proxy räumt alte Arbeitsbereiche beim Start auf
+        _bg_tasks.add(t)
+        t.add_done_callback(_bg_tasks.discard)
+
+
+async def _delete_claude_workspace(workspace: str) -> None:
+    try:
+        async with _proxy_client(config["proxy"], 10) as client:
+            r = await client.delete("/workspace", params={"workspace": workspace})
+            r.raise_for_status()
+    except httpx.HTTPError as e:
+        print(f"[chatbot] Arbeitsbereich {workspace} nicht gelöscht: {e}", flush=True)
 
 
 UPLOAD_MAX = int(os.environ.get("CHATBOT_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
@@ -2048,11 +2097,70 @@ def _ollama_files_ready() -> None:
         raise HTTPException(status_code=400, detail=_t("ollama_off"))
 
 
+def _claude_files_known() -> bool:
+    """features.attach für Claude: der (zuletzt abgefragte) Proxy kann Arbeitsbereiche. Synchron aus dem Cache —
+    GET /api/chat/history frischt ihn auf (_refresh_proxy_features)."""
+    c = _features_cache
+    return (config.get("claude_enabled", True) and c["proxy"] == config["proxy"]
+            and "workspace" in (c["features"] or []))
+
+
+async def _refresh_proxy_features() -> None:
+    try:
+        await _proxy_features()
+    except httpx.HTTPError:
+        _features_cache.update(ts=time.time(), proxy=config["proxy"], features=[])
+
+
+async def _claude_files_ready() -> None:
+    if not config.get("claude_enabled", True):
+        raise HTTPException(status_code=400, detail=_t("claude_off"))
+    try:
+        feats = await _proxy_features()
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail=_t("proxy_unreachable"))
+    if "workspace" not in feats:
+        raise HTTPException(status_code=400, detail=_t("proxy_outdated", missing="workspace", restart=PROXY_RESTART))
+
+
+def _proxy_error(e: Exception) -> HTTPException:
+    if isinstance(e, httpx.HTTPStatusError):
+        try:
+            detail = e.response.json().get("error") or e.response.text[:200]
+        except ValueError:
+            detail = e.response.text[:200]
+        status = e.response.status_code
+        return HTTPException(status_code=status if status in (400, 404, 413) else 502, detail=detail)
+    return HTTPException(status_code=502, detail=_t("proxy_unreachable"))
+
+
+async def _claude_file(path: str, info: bool):
+    """Datei des Claude-Arbeitsbereichs (Proxy GET /file); ohne Arbeitsbereich gibt es keine Datei."""
+    await _claude_files_ready()
+    try:
+        clean = ollama_backend.clean_path(path)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=_t("file_path_invalid"))
+    if not chat_state["claude_workspace"]:
+        raise HTTPException(status_code=404, detail="not found")
+    params = {"workspace": chat_state["claude_workspace"], "path": clean, **({"info": "1"} if info else {})}
+    try:
+        async with _proxy_client(config["proxy"], 60) as client:
+            r = await client.get("/file", params=params)
+            r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise _proxy_error(e)
+    return r
+
+
 @app.get("/api/chat/file")
 async def get_file(path: str, x_api_key: Optional[str] = Header(default=None)):
     """Workspace-Datei des Ollama-Gesprächs (Download/Vorschau); der Proxy prüft die Rechte des MCP-Schlüssels.
     Pfad relativ ohne `..`; Antwort immer als Anhang, nosniff, ohne Skripte."""
     _check_auth(x_api_key)
+    if _backend_of(active_model) == "claude":
+        r = await _claude_file(path, info=False)
+        return _file_response(r)
     _ollama_files_ready()
     try:
         clean = ollama_backend.clean_path(path)
@@ -2063,6 +2171,10 @@ async def get_file(path: str, x_api_key: Optional[str] = Header(default=None)):
                                             (chat_state["ollama_session"] or {}).get("id"))
     except ollama_backend.OllamaError as e:
         raise HTTPException(status_code=404 if e.status == 404 else 502, detail=_ollama_error_text(e, 60))
+    return _file_response(r)
+
+
+def _file_response(r) -> Response:
     ctype = r.headers.get("content-type", "application/octet-stream")
     return Response(content=r.content, media_type=ctype, headers={
         "Content-Disposition": r.headers.get("content-disposition") or 'attachment; filename="file"',
@@ -2075,6 +2187,9 @@ async def get_file_info(path: str, x_api_key: Optional[str] = Header(default=Non
     """Ob eine Workspace-Datei des Ollama-Gesprächs existiert (ohne Download): das Widget markiert Links auf fehlende
     Dateien. 404 = nicht vorhanden."""
     _check_auth(x_api_key)
+    if _backend_of(active_model) == "claude":
+        r = await _claude_file(path, info=True)
+        return JSONResponse(r.json(), headers={"Cache-Control": "no-store"})
     _ollama_files_ready()
     try:
         clean = ollama_backend.clean_path(path)
@@ -2093,13 +2208,25 @@ async def upload_file(request: Request, name: str = "file", x_api_key: Optional[
     """Datei (Rohbody) in den Session-Ordner des Gesprächs laden; die Antwort {path, name, size} gehört als
     `attachments` in die nächste Nachricht. Der Ordner entsteht hier, falls das Gespräch noch keinen hat."""
     _check_auth(x_api_key)
-    _ollama_files_ready()
+    claude = _backend_of(active_model) == "claude"
+    if claude:
+        await _claude_files_ready()
+    else:
+        _ollama_files_ready()
     if int(request.headers.get("content-length") or 0) > UPLOAD_MAX:
         raise HTTPException(status_code=413, detail=_t("upload_too_large", mb=UPLOAD_MAX // (1024 * 1024)))
     body = await request.body()
     if not body or len(body) > UPLOAD_MAX:
         raise HTTPException(status_code=413 if body else 400, detail=_t("upload_too_large", mb=UPLOAD_MAX // (1024 * 1024)))
     name = re.sub(r"[\x00-\x1f\x7f/\\]+", "_", name).strip()[:150] or "file"
+    if claude:   # Arbeitsbereich des Gesprächs beim Claude-Proxy (entsteht hier, falls noch keiner da ist)
+        try:
+            async with _proxy_client(config["proxy"], 120) as client:
+                r = await client.post("/upload", params={"workspace": _claude_workspace(), "name": name}, content=body)
+                r.raise_for_status()
+        except httpx.HTTPError as e:
+            raise _proxy_error(e)
+        return r.json()
     try:
         if config["ollama"].get("file_mode", "session") == "session" and not chat_state["ollama_session"]:
             chat_state["ollama_session"] = await ollama_backend.create_session(
@@ -2246,6 +2373,13 @@ async def get_history(rev: Optional[int] = None, x_api_key: Optional[str] = Head
     """Gemeinsamer Chatverlauf. Mit ?rev=N nur {rev, unchanged} solange sich nichts geändert hat."""
     _check_auth(x_api_key)
     _cleanup()
+    c = _features_cache
+    if (_backend_of(active_model) == "claude" and config.get("claude_enabled", True)
+            and (c["proxy"] != config["proxy"] or time.time() - c["ts"] >= FEATURES_TTL)):
+        before = _claude_files_known()
+        await _refresh_proxy_features()   # features.attach (📎) folgt dem Proxy, höchstens einmal je Minute abgefragt
+        if _claude_files_known() != before:
+            chat_state["rev"] += 1
     if _backend_of(active_model) == "ollama" and ollama_switch.configured():
         await _power_state()   # Zustand höchstens alle 5 s lesen: Countdown auch nach Neustart / Reload ohne neue Nachricht
     if rev is not None and rev == chat_state["rev"]:

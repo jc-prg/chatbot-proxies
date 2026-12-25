@@ -62,6 +62,14 @@ Browser (widget) → app (`/api/chat/*`, login checked by the app: CV-App nginx 
   optional fields it behaves as before (CV-App). Options end with `--` before the prompt (variadic `--tools` /
   `--mcp-config` would swallow it). `cli_command` in the answer is masked (`<prompt N chars>`,
   `<system_prompt N chars>`, `<mcp_config kanban>`).
+- **Uploads with Claude** (proxy feature `workspace`, `proxy-claude/README.md`): `chat_state.claude_workspace` (32 hex,
+  `_claude_workspace()`, created by the first upload or the first run against a proxy that has the feature) goes as
+  `workspace` with every `/run`; the proxy adds its MCP server `workspace` (only that folder). `/api/chat/upload`,
+  `/file`, `/file/info` branch by backend: Claude → proxy `/upload` / `/file` over the socket (`_claude_files_ready()`:
+  outdated proxy → `proxy_outdated`), Ollama unchanged. `attachments` of `/api/chat/message` only with a Claude
+  workspace; the prompt gets `attachments_line` after the context line. `features.attach` for Claude =
+  `_claude_files_known()` (features cache, refreshed by `GET /api/chat/history` once a minute). Every `_chat_reset()`
+  deletes the workspace (`DELETE /workspace`, background task). System prompts: section on uploaded files.
 - Socket mode `CLAUDE_SOCKET_MODE` (default `600`: owner + root = the rootful Docker container). `GET
   /health?deep=1` runs `check_claude()` (version, `claude auth status`, 60 s cache).
 - **Ollama backend** (second backend, `service/backends/ollama.py`, concept `docs/ollama-concept.md`, phase 1 done):
@@ -173,4 +181,4 @@ page state `hideWhenVisible` / `modalSelector` + `modalExclude` / `overlapWhenVi
 - System prompts contain no personal data (placeholders `{{app_url}}`, `{{api_url}}`, `{{workdir}}`, `{{api_client}}`).
 - Tests alongside changes: `service/tests/test_chatbot_proxy.py` (context line, skill provisioning, proxy command
   line), `service/tests/test_profiles_mcp.py` (profiles, MCP hand-over, widget delivery, proxy mcp_config / tools /
-  isolated).
+  isolated, Claude uploads), `proxy-claude/tests/test_workspace.py` (proxy workspaces, `workspace_mcp.py`).

@@ -6,7 +6,7 @@ checkout and its own `.env` (template `.env.example`, sections per part – fill
 ```
 chatbot/        shared chat bot service (FastAPI) + widget for CV-App / Kanban; built by the apps   → chatbot/CLAUDE.md
 proxy-claude/   host proxies for the claude CLI (systemd --user): socket_proxy.py (chatbot),
-                http_proxy.py (n8n), shared claude_cli.py                                          → proxy-claude/README.md
+                http_proxy.py (n8n), shared claude_cli.py, workspace_mcp.py (chat uploads)         → proxy-claude/README.md
 proxy-ollama/   MCP server + admin frontend + code runner + Ollama proxy (n8n, chatbot's Ollama backend)
                                                                                                     → proxy-ollama/CLAUDE.md
 docker-compose-proxy-ollama.yml        proxy-ollama on one host (mcp-server, code-runner, proxy)

@@ -59,11 +59,11 @@ mkdir -p "$SYSTEMD_DIR"
 # after the migration (an old env file may name another claude)
 default_claude_bin() { set_default CLAUDE_BIN "$(command -v claude || echo /run/current-system/sw/bin/claude)"; }
 
-# install_unit UNIT CONFIG_DIR ENTRY: copy the code, write the unit (python path, .env path), (re)start it
+# install_unit UNIT CONFIG_DIR ENTRY [EXTRA…]: copy the code, write the unit (python path, .env path), (re)start it
 install_unit() {
-    local unit="$1" config_dir="$2" entry="$3"
+    local unit="$1" config_dir="$2" entry="$3"; shift 3
     mkdir -p "$config_dir"
-    cp "$SCRIPT_DIR/claude_cli.py" "$SCRIPT_DIR/$entry" "$config_dir/"
+    cp "$SCRIPT_DIR/claude_cli.py" "$SCRIPT_DIR/$entry" "${@/#/$SCRIPT_DIR/}" "$config_dir/"
     chmod +x "$config_dir/$entry"
     rm -f "$config_dir/proxy.py"   # the single-file proxy before the merge
     sed -e "s|^ExecStart=[^ ]*|ExecStart=$PYTHON_BIN|" -e "s|@REPO_ENV@|$ENV_FILE|" \
@@ -127,7 +127,7 @@ install_socket() {
         ;;
     esac
 
-    install_unit claude-proxy.service "$HOME/.config/claude-proxy" socket_proxy.py
+    install_unit claude-proxy.service "$HOME/.config/claude-proxy" socket_proxy.py workspace_mcp.py   # MCP server of the chat workspaces
     wait_ok claude-proxy.service --unix-socket "$socket_path" "http://proxy/health"
     echo "Check: curl --unix-socket $socket_path 'http://proxy/health?deep=1'"
 }

@@ -338,6 +338,10 @@ def test_run_sends_session_files_and_stores_session(svc, monkeypatch):
     svc.chat_state["ollama_session"] = None
 
 
+async def _no_features():
+    return []
+
+
 def test_file_endpoint(svc, monkeypatch):
     svc.active_model = "ollama:qwen:35b"
     seen = mock(svc, monkeypatch, lambda r: httpx.Response(
@@ -350,7 +354,8 @@ def test_file_endpoint(svc, monkeypatch):
     assert r.headers["x-content-type-options"] == "nosniff" and "attachment" in r.headers["content-disposition"]
     assert seen[0].url.params["session_id"] == "sess-1" and seen[0].url.params["path"] == "images/a.svg"
     assert c.get("/api/chat/file", params={"path": "../etc/passwd"}).status_code == 400
-    svc.active_model = "sonnet"
+    svc.active_model = "sonnet"   # Claude: files of the Claude proxy's workspace — this proxy has none
+    monkeypatch.setattr(svc, "_proxy_features", _no_features)
     assert c.get("/api/chat/file", params={"path": "a"}).status_code == 400
     svc.chat_state["ollama_session"] = None
 
@@ -371,7 +376,8 @@ def test_file_info_endpoint(svc, monkeypatch):
     assert seen[0].url.params["session_id"] == "sess-1"
     assert c.get("/api/chat/file/info", params={"path": "gone.md"}).status_code == 404
     assert c.get("/api/chat/file/info", params={"path": "../x"}).status_code == 400
-    svc.active_model = "sonnet"
+    svc.active_model = "sonnet"   # Claude: files of the Claude proxy's workspace — this proxy has none
+    monkeypatch.setattr(svc, "_proxy_features", _no_features)
     assert c.get("/api/chat/file/info", params={"path": "a.md"}).status_code == 400
     svc.chat_state["ollama_session"] = None
 

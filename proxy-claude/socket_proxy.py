@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import os
+import re
+import shutil
 import shlex
 import socketserver
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
@@ -45,6 +49,14 @@ CV_APP_DIR    = env("CLAUDE_SOCKET_CV_APP_DIR", "CV_APP_DIR").rstrip("/")
 ISOLATED_WORKDIR = os.path.expanduser(env("CLAUDE_SOCKET_ISOLATED_WORKDIR", "CLAUDE_ISOLATED_WORKDIR")) or os.path.join(
     os.path.expanduser("~"), ".local", "state", "claude-proxy", "isolated")
 CV_APP_ENV    = os.path.join(CV_APP_DIR, ".env") if CV_APP_DIR else ""
+# Arbeitsbereich je Chat-Gespräch (Uploads, von Claude geschriebene Dateien): <WORKSPACE_DIR>/<id>/. Claude erreicht
+# ihn über den MCP-Server workspace_mcp.py (nur dieses Verzeichnis). Der Chatbot löscht ihn bei jedem Reset.
+WORKSPACE_DIR = os.path.expanduser(env("CLAUDE_SOCKET_WORKSPACE_DIR")) or os.path.join(
+    os.path.expanduser("~"), ".local", "state", "claude-proxy", "workspaces")
+UPLOAD_MAX    = claude_cli.env_int("CLAUDE_SOCKET_UPLOAD_MAX_BYTES", default=20 * 1024 * 1024)
+WORKSPACE_MAX_AGE = 7 * 24 * 3600   # Sicherheitsnetz beim Start: Arbeitsbereiche, die so lange unberührt sind
+WORKSPACE_ID_RE = re.compile(r"[0-9a-f]{32}")
+WORKSPACE_MCP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workspace_mcp.py")
 
 # Claude (mit Bash) bekommt nur eine reduzierte Umgebung: die gemeinsame .env enthält die Schlüssel aller Teile
 # (MCP-Admin-Token, Ollama-/n8n-Proxy-Keys …). systemd --user startet mit minimalem PATH (NixOS: nur systemd/bin);
@@ -57,7 +69,7 @@ CLAUDE_ENV = claude_cli.claude_env(
     set_vars={"CV_APP_DIR": CV_APP_DIR},
 )
 
-FEATURES = ["mcp_config", "tools", "isolated"]
+FEATURES = ["mcp_config", "tools", "isolated", "workspace"]
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("claude-proxy")
@@ -104,9 +116,99 @@ def _write_mcp_config(mcp_config: dict) -> str:
     return path
 
 
+def workspace_path(ws_id) -> str | None:
+    """Verzeichnis des Arbeitsbereichs zu einer gültigen Id (32 Hex-Zeichen), sonst None."""
+    if not isinstance(ws_id, str) or not WORKSPACE_ID_RE.fullmatch(ws_id):
+        return None
+    return os.path.join(WORKSPACE_DIR, ws_id)
+
+
+def ensure_workspace(ws_id: str) -> str:
+    path = workspace_path(ws_id)
+    if not path:
+        raise ValueError("invalid workspace id")
+    os.makedirs(WORKSPACE_DIR, mode=0o700, exist_ok=True)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def _workspace_server(path: str) -> dict:
+    return {"type": "stdio", "command": sys.executable, "args": [WORKSPACE_MCP, path]}
+
+
+def safe_name(name) -> str:
+    name = re.sub(r"[\x00-\x1f\x7f/\\]+", "_", str(name or "")).strip().lstrip(".")[:150]
+    return name or "file"
+
+
+def save_upload(ws_id: str, name: str, body: bytes) -> dict:
+    """Datei nach <workspace>/uploads/<ms>-<name>; Antwort {path, name, size} (path relativ zum Arbeitsbereich)."""
+    root = ensure_workspace(ws_id)
+    name = safe_name(name)
+    up = os.path.join(root, "uploads")
+    os.makedirs(up, mode=0o700, exist_ok=True)
+    rel = f"uploads/{int(time.time() * 1000)}-{name}"
+    target = _inside(root, rel)
+    if not target:
+        raise ValueError("invalid name")
+    with open(target, "xb") as f:
+        f.write(body)
+    return {"path": rel, "name": name, "size": len(body)}
+
+
+def workspace_file(ws_id, rel) -> str | None:
+    """Datei des Arbeitsbereichs (relativer Pfad, ohne Ausbruch per .. / Symlink), None wenn ungültig / fehlt."""
+    root = workspace_path(ws_id)
+    if not root or not isinstance(rel, str) or not rel or "\x00" in rel or not os.path.isdir(root):
+        return None
+    full = _inside(root, rel.lstrip("/"))
+    return full if full and os.path.isfile(full) else None
+
+
+def _safe_type(name: str) -> str:
+    """Content-Type für Downloads: Bilder (ohne SVG), PDF, Klartext; alles andere als Binärdatei."""
+    ctype = mimetypes.guess_type(name)[0] or ""
+    if (ctype.startswith("image/") and ctype != "image/svg+xml") or ctype in ("application/pdf", "text/plain"):
+        return ctype
+    return "application/octet-stream"
+
+
+def delete_workspace(ws_id) -> bool:
+    path = workspace_path(ws_id)
+    if not path:
+        raise ValueError("invalid workspace id")
+    if not os.path.isdir(path):
+        return False
+    shutil.rmtree(path)
+    return True
+
+
+def sweep_workspaces(max_age: int = WORKSPACE_MAX_AGE) -> list:
+    """Arbeitsbereiche, die länger als max_age unberührt sind (Dienst vor dem Reset beendet …), entfernen."""
+    removed = []
+    if not os.path.isdir(WORKSPACE_DIR):
+        return removed
+    now = time.time()
+    for name in os.listdir(WORKSPACE_DIR):
+        path = workspace_path(name)
+        if not path or not os.path.isdir(path):
+            continue
+        newest = os.path.getmtime(path)
+        for dirpath, _, files in os.walk(path):
+            for f in files:
+                try:
+                    newest = max(newest, os.path.getmtime(os.path.join(dirpath, f)))
+                except OSError:
+                    pass
+        if now - newest > max_age:
+            shutil.rmtree(path, ignore_errors=True)
+            removed.append(name)
+    return removed
+
+
 def run_claude(prompt: str, claude_session_id: str | None, system_prompt: str | None, model: str | None = None,
                timeout: int = TIMEOUT, mcp_config: dict | None = None, tools: str | list | None = None,
-               isolated: bool = False) -> dict:
+               isolated: bool = False, workspace: str | None = None) -> dict:
     """
     Ruft claude --print --output-format json auf.
     Erste Nachricht: optionaler --append-system-prompt.
@@ -114,9 +216,15 @@ def run_claude(prompt: str, claude_session_id: str | None, system_prompt: str | 
     mcp_config: MCP-Server der aufrufenden App (--mcp-config <Datei>, nach dem Lauf gelöscht).
     tools: ersetzt --tools aus CLAUDE_EXTRA_ARGS ("" = keine eingebauten Werkzeuge).
     isolated: Lauf im leeren ISOLATED_WORKDIR statt in CLAUDE_WORKDIR.
+    workspace: Id des Arbeitsbereichs des Gesprächs → MCP-Server "workspace" (workspace_mcp.py, nur dieses Verzeichnis).
     Gibt { "response": str, "claude_session_id": str } zurück.
     """
     cmd = [CLAUDE_BIN, "--print", "--dangerously-skip-permissions", "--output-format", "json", *_extra_args(tools)]
+
+    if workspace:
+        servers = dict((mcp_config or {}).get("mcpServers") or {})
+        servers["workspace"] = _workspace_server(ensure_workspace(workspace))
+        mcp_config = {**(mcp_config or {}), "mcpServers": servers}
 
     mcp_file = None
     if mcp_config:
@@ -309,8 +417,57 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _query(self) -> tuple[str, dict]:
+        url = urlsplit(self.path)
+        return url.path, {k: v[0] for k, v in parse_qs(url.query).items()}
+
+    def _send_file(self, full: str):
+        name = os.path.basename(full)
+        if "-" in name and name.split("-", 1)[0].isdigit():
+            name = name.split("-", 1)[1]   # Upload-Zeitstempel weglassen
+        with open(full, "rb") as f:
+            data = f.read()
+        ascii_name = re.sub(r'[^A-Za-z0-9._ -]', "_", name) or "file"
+        self.send_response(200)
+        self.send_header("Content-Type", _safe_type(name))
+        self.send_header("Content-Disposition", f'attachment; filename="{ascii_name}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_DELETE(self):
+        path, q = self._query()
+        if path != "/workspace":
+            self._send_json(404, {"error": "not found"})
+            return
+        try:
+            removed = delete_workspace(q.get("workspace"))
+        except ValueError as e:
+            self._send_json(400, {"error": str(e)})
+            return
+        except OSError as e:
+            log.error("Arbeitsbereich nicht gelöscht: %s", e)
+            self._send_json(500, {"error": str(e)})
+            return
+        log.info("Workspace %s %s", q.get("workspace"), "deleted" if removed else "already gone")
+        self._send_json(200, {"deleted": removed})
+
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/file":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if not workspace_path(q.get("workspace")):
+                self._send_json(400, {"error": "invalid workspace id"})
+                return
+            full = workspace_file(q.get("workspace"), q.get("path"))
+            if not full:
+                self._send_json(404, {"error": "file not found"})
+                return
+            if q.get("info") == "1":
+                self._send_json(200, {"path": q.get("path"), "size": os.path.getsize(full), "exists": True})
+                return
+            self._send_file(full)
+            return
         if url.path == "/health":
             q = parse_qs(url.query)
             # features: optional /run fields this version understands (the chatbot refuses MCP profiles without them)
@@ -323,6 +480,27 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        path, q = self._query()
+        if path == "/upload":
+            if not workspace_path(q.get("workspace")):
+                self._send_json(400, {"error": "invalid workspace id"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                length = 0
+            if length <= 0:
+                self._send_json(400, {"error": "empty file"})
+                return
+            if length > UPLOAD_MAX:
+                self._send_json(413, {"error": f"file larger than {UPLOAD_MAX} bytes"})
+                return
+            try:
+                self._send_json(200, save_upload(q["workspace"], q.get("name") or "file", self.rfile.read(length)))
+            except (OSError, ValueError) as e:
+                log.error("Upload fehlgeschlagen: %s", e)
+                self._send_json(500, {"error": str(e)})
+            return
         if self.path == "/provision":
             length = int(self.headers.get("Content-Length", 0))
             try:
@@ -368,10 +546,14 @@ class Handler(BaseHTTPRequestHandler):
         if tools is not None and not (isinstance(tools, str) or (isinstance(tools, list) and all(isinstance(t, str) for t in tools))):
             self._send_json(400, {"error": "tools must be a string or a list of strings"})
             return
+        workspace = body.get("workspace") or None
+        if workspace is not None and not workspace_path(workspace):
+            self._send_json(400, {"error": "workspace must be a 32 character hex id"})
+            return
 
         try:
             result = run_claude(prompt, claude_session_id, system_prompt, model, timeout, mcp_config, tools,
-                                bool(body.get("isolated")))
+                                bool(body.get("isolated")), workspace)
             self._send_json(200, result)
         except subprocess.TimeoutExpired:
             log.error("claude timed out after %ds", timeout)
@@ -414,6 +596,9 @@ if __name__ == "__main__":
     log.info("Claude-Proxy starting on socket %s", SOCKET_PATH)
     log.info("Claude binary: %s", CLAUDE_BIN)
     log.info("Workdir: %s", WORKDIR)
+    log.info("Workspaces: %s", WORKSPACE_DIR)
+    for name in sweep_workspaces():
+        log.info("Old workspace removed: %s", name)
 
     server = UnixSocketHttpServer(SOCKET_PATH, Handler)
     # Only the owner (and root, e.g. the chatbot container of a rootful Docker) may connect: whoever can

@@ -36,9 +36,18 @@ so Docker does not create it as root after a reboot). Check:
 
 ## Socket proxy API (chatbot)
 
-`POST /run` `{prompt, claude_session_id?, system_prompt?, model?, timeout?, mcp_config?, tools?, isolated?}` →
+`POST /run` `{prompt, claude_session_id?, system_prompt?, model?, timeout?, mcp_config?, tools?, isolated?, workspace?}` →
 `{response, claude_session_id, raw, cli_command}` (masked command line); `POST /provision` (skills + `api_client.py`
 into the workdir, for profiles with `provision`); `GET /health[?deep=1]` (`features`: optional `/run` fields this version knows).
+
+**Chat workspaces** (feature `workspace`): one folder per conversation, `<CLAUDE_SOCKET_WORKSPACE_DIR>/<id>/` (id = 32
+hex chars from the chatbot, mode 700). `POST /upload?workspace=&name=` (raw body, ≤ `CLAUDE_SOCKET_UPLOAD_MAX_BYTES`)
+→ `{path: "uploads/<ms>-<name>", name, size}`; `GET /file?workspace=&path=[&info=1]` (relative path, no escape via
+`..` / symlinks; 404 = missing); `DELETE /workspace?workspace=`. A `/run` with `workspace` adds the stdio MCP server
+`workspace` (`workspace_mcp.py <dir>`: `list_files`, `read_file` — text, images —, `write_file`, `delete_file`, nothing
+outside the folder) to the MCP config, so profiles without built-in tools (Kanban, `--tools ""`) can work with uploads;
+profiles with `Read` open PDFs via the absolute path `list_files` reports. Folders untouched for 7 days are removed
+when the proxy starts.
 Details: `chatbot/CLAUDE.md` › Architecture.
 
 ## n8n proxy API

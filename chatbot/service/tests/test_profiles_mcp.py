@@ -320,7 +320,7 @@ def test_old_proxy_refused_for_mcp_profile(kanban, monkeypatch):
 
 def test_proxy_health_lists_features(proxy):
     mod, _ = proxy
-    assert set(mod.FEATURES) == {"mcp_config", "tools", "isolated"}
+    assert set(mod.FEATURES) == {"mcp_config", "tools", "isolated", "workspace"}
 
 
 # ── URL in the context line ───────────────────────────────────────────────────
@@ -447,3 +447,128 @@ def test_settings_form_has_mcp_help(kanban):
     for k in ("claudeMcpHelp", "ollamaMcpHelp", "claudeKeyEnv", "claudeKeyApp", "claudeUrlEnv",
               "claudeInternalSame", "claudeInternalFixed", "chatbot-mcp-i"):
         assert js.count(k) >= 2, k   # both languages / markup + handler
+
+
+# ── uploads with the Claude backend (workspace of the socket proxy) ──────────
+
+@pytest.fixture()
+def cvws(tmp_path):
+    mod = _load("chatbot_cvapp_ws", SERVICE, {"CHATBOT_DATA_DIR": str(tmp_path), "CHATBOT_PROFILE": "cvapp"})
+    seen = []
+
+    def handler(req):
+        import httpx
+        seen.append(req)
+        if req.url.path == "/health":
+            return httpx.Response(200, json={"features": mod._fake_features})
+        if req.url.path == "/upload":
+            return httpx.Response(200, json={"path": "uploads/1-a.pdf", "name": "a.pdf", "size": len(req.content)})
+        if req.url.path == "/file":
+            if req.url.params.get("info") == "1":
+                return httpx.Response(200, json={"path": req.url.params["path"], "size": 3, "exists": True})
+            return httpx.Response(200, content=b"pdf", headers={"content-type": "application/pdf",
+                                                                 "content-disposition": 'attachment; filename="a.pdf"'})
+        if req.url.path == "/workspace":
+            return httpx.Response(200, json={"deleted": True})
+        if req.url.path == "/run":
+            return httpx.Response(200, json={"response": "ok", "claude_session_id": "cs", "raw": {}})
+        return httpx.Response(404, json={"error": "not found"})
+
+    def client(proxy, timeout):
+        import httpx
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://proxy")
+    mod._fake_features = ["mcp_config", "tools", "isolated", "workspace"]
+    mod._proxy_client = client
+    return mod, seen
+
+
+def test_claude_attach_follows_proxy_feature(cvws):
+    from fastapi.testclient import TestClient
+    mod, _ = cvws
+    c = TestClient(mod.app)
+    assert c.get("/api/chat/history").json()["features"]["attach"] is True
+    mod._fake_features = ["mcp_config"]
+    mod._features_cache["ts"] = 0
+    assert c.get("/api/chat/history").json()["features"]["attach"] is False
+    r = c.post("/api/chat/upload", params={"name": "a.pdf"}, content=b"x")
+    assert r.status_code == 400 and "workspace" in r.json()["detail"]
+
+
+def test_claude_upload_and_file_pass_through(cvws):
+    from fastapi.testclient import TestClient
+    mod, seen = cvws
+    c = TestClient(mod.app)
+    assert mod.chat_state["claude_workspace"] is None
+    r = c.post("/api/chat/upload", params={"name": "../a.pdf"}, content=b"%PDF")
+    assert r.status_code == 200 and r.json()["path"] == "uploads/1-a.pdf"
+    ws = mod.chat_state["claude_workspace"]
+    up = [q for q in seen if q.url.path == "/upload"][0]
+    assert re.fullmatch(r"[0-9a-f]{32}", ws) and up.url.params["workspace"] == ws and up.url.params["name"] == ".._a.pdf"
+    assert up.content == b"%PDF"
+    f = c.get("/api/chat/file", params={"path": "uploads/1-a.pdf"})
+    assert f.content == b"pdf" and f.headers["x-content-type-options"] == "nosniff" and "sandbox" in f.headers["content-security-policy"]
+    assert c.get("/api/chat/file/info", params={"path": "uploads/1-a.pdf"}).json()["exists"] is True
+    assert c.get("/api/chat/file", params={"path": "../etc/passwd"}).status_code == 400
+
+
+def test_claude_file_without_workspace_is_missing(cvws):
+    from fastapi.testclient import TestClient
+    mod, seen = cvws
+    assert TestClient(mod.app).get("/api/chat/file/info", params={"path": "uploads/x"}).status_code == 404
+    assert not [q for q in seen if q.url.path == "/file"]
+
+
+def test_claude_run_gets_workspace_and_attachment_line(cvws):
+    mod, seen = cvws
+    mod.chat_state["claude_workspace"] = "d" * 32
+    mod.jobs["w1"] = {"status": "pending", "response": None, "error": None, "session_id": "s", "created_at": 0}
+    mod.chat_state["pending"] = {"job_id": "w1", "started": 0}
+    asyncio.run(mod._run_claude("w1", "Fasse zusammen", {"claude_session_id": "x", "pending_job_id": "w1"}, "s",
+                                "[Ansicht: Start]", [{"path": "uploads/1-a.pdf", "name": "a.pdf"}]))
+    body = json.loads([q for q in seen if q.url.path == "/run"][0].content)
+    assert body["workspace"] == "d" * 32
+    head, msg = body["prompt"].split("\n\n", 1)
+    assert head.splitlines()[0] == "[Ansicht: Start]" and "uploads/1-a.pdf (a.pdf)" in head.splitlines()[1]
+    assert msg == "Fasse zusammen" and mod.jobs["w1"]["status"] == "done"
+
+
+def test_claude_run_old_proxy_without_workspace(cvws):
+    mod, seen = cvws
+    mod._fake_features = []
+    mod.jobs["w2"] = {"status": "pending", "response": None, "error": None, "session_id": "s", "created_at": 0}
+    mod.chat_state["pending"] = {"job_id": "w2", "started": 0}
+    asyncio.run(mod._run_claude("w2", "hi", {"claude_session_id": "x", "pending_job_id": "w2"}, "s"))
+    body = json.loads([q for q in seen if q.url.path == "/run"][0].content)
+    assert "workspace" not in body and body["prompt"] == "hi" and mod.chat_state["claude_workspace"] is None
+
+
+def test_attachments_only_with_claude_workspace(cvws):
+    from fastapi.testclient import TestClient
+    mod, _ = cvws
+    started = []
+
+    async def fake_run(*a):
+        started.append(a)
+    mod._run_claude = fake_run
+    c = TestClient(mod.app)
+    att = [{"path": "uploads/1-a.pdf", "name": "a.pdf"}, {"path": "etc/passwd"}]
+    c.post("/api/chat/message", json={"message": "x", "attachments": att})
+    assert started[-1][5] == [] and "attachments" not in mod.chat_state["history"][-1]
+    mod._chat_reset()
+    mod.chat_state["claude_workspace"] = "e" * 32
+    c.post("/api/chat/message", json={"message": "y", "attachments": att})
+    assert started[-1][5] == [{"path": "uploads/1-a.pdf", "name": "a.pdf"}]
+    assert mod.chat_state["history"][-1]["attachments"] == [{"path": "uploads/1-a.pdf", "name": "a.pdf"}]
+
+
+def test_reset_deletes_claude_workspace(cvws):
+    mod, seen = cvws
+
+    async def go():
+        mod.chat_state["claude_workspace"] = "f" * 32
+        mod._chat_reset()
+        await asyncio.gather(*list(mod._bg_tasks))
+    asyncio.run(go())
+    d = [q for q in seen if q.url.path == "/workspace"]
+    assert d and d[0].method == "DELETE" and d[0].url.params["workspace"] == "f" * 32
+    assert mod.chat_state["claude_workspace"] is None
