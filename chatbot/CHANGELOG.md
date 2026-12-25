@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org/) (`chatbot/VERSION`, tags `chatbot-vX.Y.Z`, up to v0.2.7 `vX.Y.Z`). Release process: root `CLAUDE.md` › Release.
 
+## v0.4.2 — 2026-12-25
+
+- File uploads (📎 / drag & drop) now also work with Claude: the files go into a workspace of the conversation on
+  the Claude proxy, Claude reads them (text, images; PDFs via Read in the CV-App) and can write result files that
+  open from the chat. The workspace is deleted on every reset („Neu“, expiry, „Session löschen“).
+  Needs proxy-claude v0.1.2; with an older proxy the 📎 stays hidden for Claude.
+
 ## v0.4.1 — 2026-12-23
 
 - Live view „thinking only“: all thinking of a request now runs in one box instead of a new box after every tool call.
